@@ -174,11 +174,40 @@ differs — stated plainly, never hidden:
 | 🍎 **macOS** | CEF (Chromium Embedded Framework) | Full — Standard / Strong / Maximum as designed | ⏳ After Windows MVP |
 | 🐧 **Linux** | CEF (Chromium Embedded Framework) | Full — Standard / Strong / Maximum as designed | ✅ Engine spike proven on Linux |
 | 🤖 **Android** | Chromium-based engine | Full where the engine allows; any gap labelled in-app | ⏳ Planned after desktop MVP |
-| 📱 **iOS** | System web engine (platform limit — no alternative engine permitted) | **Reduced PawShield** — content blocking, anti-phishing, vault and privacy defaults; engine-level fingerprint uniformity and some network controls are not possible and are labelled as such in-app | ⏳ Planned after desktop MVP |
+| 📱 **iOS** | System web engine (platform limit — no alternative engine permitted) | **Best-possible PawShield for the platform** — see below; engine-level fingerprint uniformity and some network controls are not possible and are labelled as such in-app | ⏳ Planned after desktop MVP |
 
 Same branding, same three themes, same vault and backup format on every
 platform. A feature is only advertised on a platform once it is verified
 working there.
+
+### 📱 iOS: best of the best, within platform limits
+
+The system engine sets a ceiling — so everything that *can* be maximum
+on iOS, is:
+
+- **Content blocking at maximum rules** — multiple compiled rule lists
+  (ads, trackers, consent popups, cryptominers, regional lists),
+  updated daily, cosmetic hiding included
+- **Per-site brief panel** — protection level and toggles to turn
+  tracking, ads, fingerprinting, cookies or scripts off for that
+  website only, remembered per domain
+- **Full anti-phishing** — lookalike-domain detection and
+  newly-registered-domain warnings at full strength; this protection
+  is ours, not engine-bound
+- **Vault & passkeys** — master-password vault with biometric unlock,
+  passkeys first, system AutoFill integration
+- **Private mode** — memory-only data store, destroyed when closed,
+  AI hard-off, clearly labelled; per-profile containers and one-tap
+  site-data shredding
+- **Fingerprint reduction where possible** — trimmed identity signals
+  and bucketed hardware signals, honestly labelled as reduction
+- **Download quarantine** — hash and file-type verdict before anything
+  opens; protected streams refused with a clear message
+- **Encrypted DNS** option, no VPN, no telemetry, no account
+
+What the platform does not allow — engine-level fingerprint uniformity,
+network-layer request control, exact blocked counts — is stated in-app,
+never hidden or faked.
 
 ---
 
