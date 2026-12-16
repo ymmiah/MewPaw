@@ -1,0 +1,56 @@
+# MewPaw shell — feature verification matrix
+
+Rule (Yasin, 2026-12-16): no feature ships on claim alone. Status here is
+for the standalone shell only; CEF-engine features are unverified until
+tested on real platforms. Evidence = test names in `tests/v1.test.js`
+(node) and `tests/smoke_test.py` (python).
+
+## Verified in shell (automated tests)
+| Feature | Evidence |
+|---|---|
+| Lookalike: rn→m / vv→w / 1→l / 0→o | v1: rnicrosoft, faceb00k, vvhatsapp, paypa1 |
+| Typosquat (edit distance) | v1: typosquat microsft, edit distance |
+| Combosquat brand-login / brand+trust word | v1: combosquat tests |
+| Wrong TLD | v1: wrong-TLD test |
+| Punycode / homograph flag | v1: punycode flagged, homograph mixed script |
+| Real/allowed domains not flagged | v1: real/allowed domain tests |
+| Domain-age red <7 + login, amber <30, deduction <90 | v1: age red/amber/deduction/old/unknown |
+| Plain-English phishing message + real site | v1: new lookalike + age message |
+| Download categories | v1: category programs/media |
+| Quarantine: double extension, type mismatch | v1: double extension danger, type mismatch danger |
+| Quarantine: macro doc, unsigned exe, bad reputation | v1: macro/unsigned/bad reputation |
+| Clean file passes quarantine | v1: clean pdf ok |
+| Video policy: protected stream refused | v1: video protected refused, supported allowed |
+| Segmented sim tick / pause | v1: tick completes to quarantine, paused does not tick |
+| Fingerprint bucketing + letterbox | v1: bucket cores/memory, letterbox rounds |
+| Fingerprint score + deductions | v1: assess deductions, minimal signals |
+| Three themes + tokens + PawShield levels | smoke: theme/token/level checks |
+| Assets (logo, sounds, update video) present | smoke: file checks |
+| Shell UI hooks (modals, buttons) present | smoke: feature checks |
+
+## Working in shell, manual/demo only (not automated)
+- Tabs, address bar, back/forward, bookmarks, theme switch, launch
+  animation, update popup + video, security-alert sound, backup
+  export/import JSON, reader/magnifier/eyedropper (browser-dependent),
+  phishing interstitial UI, download manager UI + speed graph,
+  fingerprint test page (real browser values), video popup on demo page.
+  No headless browser in sandbox — visual check needs Yasin's machine.
+
+## Verified in CEF spike only (not in shell, not a product yet)
+Evidence: `../cef-spike/SPIKE-REPORT.md`, `run-demo.log`, `run-off.log`,
+`screenshot-demo.png` (2026-12-16, Linux sandbox).
+- Real Chromium (CEF 158) renders + screenshots a page
+- Request blocking: tracker + ad-network requests blocked (3 blocked / 1 allowed)
+- Cosmetic hiding + JS injection; separate request context/cookie manager
+- Per-site tracking-off toggle: blocked=0 / allowed=3 (brief-panel UI is
+  shell work; the engine hook it feeds is proven)
+- CDP method sent with no open debugging port (response handling unwired)
+
+## Unverified / not built (never marketed as done)
+- CEF integrated into shell, video-site ad blocking, farbling, production
+  sandbox helper, download/permission handlers triggered, extensions,
+  passkeys, codecs, DRM
+- Live domain-age (RDAP), CT logs, phishing blocklists, ML classifier
+- Real segmented downloading, hash computation, reputation service
+- AutoMoto offline tunnel (mock), OSINT data (placeholder), screenshot
+- Vault, sync, extensions, anonymous browsing, mobile/tablet apps, signed updates

@@ -1,0 +1,321 @@
+<!doctype html>
+<html lang="en" data-theme="midnight">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MewPaw — browser by Mewlith</title>
+<link rel="icon" href="assets/logo.webp">
+<style>
+/* Central theme tokens — the ONLY place themes are defined (BRANDING.md) */
+:root{--accent:#8B5CF6;--radius:12px}
+html[data-theme="midnight"]{--bg:#0D1117;--surface:#161b26;--surface2:#1e2534;--text:#F3F4F6;--muted:#9aa3b2;--border:#262f42}
+html[data-theme="cloud"]{--bg:#F3F4F6;--surface:#ffffff;--surface2:#e9ebf1;--text:#14161c;--muted:#5b6472;--border:#d6dae3}
+html[data-theme="violet"]{--bg:#1b1030;--surface:#261743;--surface2:#32205a;--text:#f4efff;--muted:#bda9e8;--border:#453073}
+@media (prefers-color-scheme:light){html[data-theme="system"]{--bg:#F3F4F6;--surface:#fff;--surface2:#e9ebf1;--text:#14161c;--muted:#5b6472;--border:#d6dae3}}
+@media (prefers-color-scheme:dark){html[data-theme="system"]{--bg:#0D1117;--surface:#161b26;--surface2:#1e2534;--text:#F3F4F6;--muted:#9aa3b2;--border:#262f42}}
+*{box-sizing:border-box;font-family:Inter,system-ui,sans-serif}
+body{margin:0;background:var(--bg);color:var(--text);height:100vh;display:flex;flex-direction:column;overflow:hidden}
+button{background:var(--surface2);color:var(--text);border:1px solid var(--border);border-radius:9px;padding:7px 11px;cursor:pointer;font-size:13px}
+button:hover{border-color:var(--accent)}
+#tabs{display:flex;gap:6px;padding:8px 10px 0;align-items:flex-end}
+.tab{background:var(--surface);color:var(--muted);padding:8px 12px;border-radius:10px 10px 0 0;font-size:13px;display:flex;gap:8px;align-items:center;max-width:220px;cursor:pointer;border:1px solid var(--border);border-bottom:none}
+.tab.on{background:var(--surface2);color:var(--text);border-top:2px solid var(--accent)}
+.tab .x{opacity:.6}.tab .x:hover{opacity:1;color:#f87171}
+#bar{display:flex;gap:8px;align-items:center;background:var(--surface2);padding:9px 12px;border-bottom:1px solid var(--border)}
+#bar img{width:26px;height:26px;border-radius:7px}
+#url{flex:1;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:10px;padding:9px 12px;font-size:14px}
+#url:focus{outline:2px solid var(--accent)}
+#shieldBadge{background:var(--accent);color:#fff;font-weight:700;border:none}
+#main{flex:1;display:flex;min-height:0}
+#viewWrap{flex:1;overflow:hidden;background:#fff;position:relative}
+iframe{width:100%;height:100%;border:0;transform-origin:0 0}
+#side{width:290px;background:var(--surface);border-left:1px solid var(--border);padding:16px;overflow:auto}
+#side h3{margin:0 0 2px;font-size:14px}.sub{color:var(--muted);font-size:12px}
+.score{font-size:44px;font-weight:800;color:var(--accent);line-height:1.1}
+.row{display:flex;justify-content:space-between;font-size:13px;padding:6px 0;border-bottom:1px solid var(--border)}
+.levels{display:flex;gap:6px;margin:12px 0}.levels button{flex:1}.levels button.on{background:var(--accent);color:#fff;border-color:var(--accent)}
+#chatLog{font-size:13px;display:flex;flex-direction:column;gap:8px;margin:10px 0}
+.msg{background:var(--surface2);border-radius:10px;padding:8px 10px}.msg.me{align-self:flex-end;background:var(--accent);color:#fff}
+#chatRow{display:flex;gap:6px}#chatIn{flex:1;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:9px;padding:8px}
+#tools{display:flex;gap:6px;padding:8px 12px;background:var(--surface);border-top:1px solid var(--border);flex-wrap:wrap;align-items:center}
+#tools .sp{flex:1}
+select{background:var(--surface2);color:var(--text);border:1px solid var(--border);border-radius:9px;padding:7px}
+.modal{position:fixed;inset:0;background:rgba(0,0,0,.6);display:none;place-items:center;z-index:50}
+.modal.open{display:grid}
+.card{background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:16px;padding:22px;width:min(480px,92vw);max-height:88vh;overflow:auto}
+.card video{width:100%;border-radius:12px}
+#toast{position:fixed;bottom:64px;left:50%;transform:translateX(-50%);background:var(--surface2);color:var(--text);border:1px solid var(--accent);padding:10px 16px;border-radius:999px;display:none;z-index:60;font-size:13px}
+/* Launch animation: paw stamps -> shield -> ring, <1.2s, skippable */
+#launch{position:fixed;inset:0;background:#0D1117;z-index:100;display:grid;place-items:center;cursor:pointer}
+#launch svg{width:180px;height:180px}
+.pad{fill:#8B5CF6;opacity:0;transform-origin:center;animation:stamp .18s forwards}
+.pad:nth-child(1){animation-delay:.05s}.pad:nth-child(2){animation-delay:.22s}.pad:nth-child(3){animation-delay:.39s}.pad:nth-child(4){animation-delay:.56s}
+@keyframes stamp{from{opacity:0;transform:scale(1.8)}to{opacity:1;transform:scale(1)}}
+#shieldPath{fill:none;stroke:#8B5CF6;stroke-width:5;stroke-dasharray:600;stroke-dashoffset:600;animation:draw .45s .6s forwards}
+@keyframes draw{to{stroke-dashoffset:0}}
+#ring{fill:none;stroke:#8B5CF6;stroke-width:2;opacity:0;transform-origin:center;animation:ring .4s .85s forwards}
+@keyframes ring{from{opacity:.9;transform:scale(.6)}to{opacity:0;transform:scale(1.5)}}
+@media (prefers-reduced-motion:reduce){.pad,#shieldPath,#ring{animation:none;opacity:1;stroke-dashoffset:0}}
+</style></head>
+<body>
+<div id="launch" title="Click to skip" aria-label="MewPaw launching">
+ <svg viewBox="0 0 200 200"><ellipse class="pad" cx="55" cy="62" rx="15" ry="20"/><ellipse class="pad" cx="88" cy="46" rx="15" ry="21"/><ellipse class="pad" cx="120" cy="46" rx="15" ry="21"/><ellipse class="pad" cx="150" cy="64" rx="15" ry="20"/><path id="shieldPath" d="M100 78 L152 96 V128 C152 158 128 176 100 188 C72 176 48 158 48 128 V96 Z"/><circle id="ring" cx="100" cy="115" r="72"/></svg>
+</div>
+
+<nav id="tabs" aria-label="Tabs"></nav>
+<header id="bar">
+ <img src="assets/logo.webp" alt="MewPaw logo">
+ <button id="back" title="Back">←</button><button id="fwd" title="Forward">→</button><button id="reload" title="Reload">↻</button>
+ <span id="lock" title="Connection">🔒</span>
+ <input id="url" value="pages/start.html" aria-label="Address bar" spellcheck="false">
+ <button id="shieldBadge" title="PawShield report">🛡 PawShield <span id="badgeScore">94</span></button>
+ <button id="bookmark" title="Bookmark">☆</button>
+ <select id="themeSel" aria-label="Theme">
+  <option value="midnight">Midnight</option><option value="cloud">Cloud</option>
+  <option value="violet">Electric Violet</option><option value="system">System</option>
+ </select>
+</header>
+
+<div id="main">
+ <div id="viewWrap"><iframe id="view" title="Web page" sandbox="allow-scripts allow-same-origin allow-forms allow-popups"></iframe></div>
+ <aside id="side">
+  <h3>🛡 PawShield report</h3><div class="sub">Demo data — real blocking arrives with the CEF engine.</div>
+  <div class="score"><span id="score">94</span><span style="font-size:16px;color:var(--muted)">/100</span></div>
+  <div class="levels" role="group" aria-label="PawShield level">
+   <button data-level="standard">Standard</button><button data-level="strong">Strong</button><button data-level="maximum">Maximum</button>
+  </div>
+  <div id="shieldRows"></div>
+  <h3 style="margin-top:18px">Ask AutoMoto</h3>
+  <div class="sub">Offline tunnel: <b id="tunnelState">mock — Mewlith not connected</b>. In the real build this talks to installed Mewlith over local IPC; page content stays on your machine.</div>
+  <div id="chatLog"><div class="msg">Hi, I'm AutoMoto (mock). Ask about this page.</div></div>
+  <div id="chatRow"><input id="chatIn" placeholder="Ask about this page…"><button id="chatSend">Send</button></div>
+ </aside>
+</div>
+
+<footer id="tools">
+ <button id="tEyedropper">🎨 Eyedropper</button>
+ <button id="tOsint">🔍 OSINT</button>
+ <button id="tShot">📸 Screenshot</button>
+ <button id="tMag">🔎 Magnifier</button>
+ <button id="tReader">📖 Reader</button>
+ <button id="tExternal">↗ Default browser</button>
+ <button id="tDownloads">⬇ Downloads</button>
+ <button id="tFingerprint">🖐 Fingerprint test</button>
+ <button id="tPhishDemo">🎣 Phishing demo</button>
+ <span class="sp"></span>
+ <button id="tAlert">⚠ Security alert demo</button>
+ <button id="tUpdate">⬆ Update demo</button>
+ <button id="tExport">⬇ Export backup</button>
+ <label><button id="tImportBtn">⬆ Import backup</button><input id="tImport" type="file" accept="application/json" hidden></label>
+</footer>
+
+<div class="modal" id="updateModal"><div class="card">
+ <h3 style="margin-top:0">MewPaw update ready</h3>
+ <video id="updateVideo" src="assets/update.mp4" controls muted playsinline></video>
+ <p class="sub">Demo popup. Real build: checks for releases, hash-verifies the signed package before install, keeps rollback. Security fixes flagged here.</p>
+ <div style="display:flex;gap:8px"><button id="updNow" style="background:var(--accent);color:#fff">Update now</button><button data-close>Later</button><button data-close>Skip version</button></div>
+</div></div>
+
+<div class="modal" id="infoModal"><div class="card"><h3 id="infoTitle" style="margin-top:0"></h3><div id="infoBody" style="font-size:14px;line-height:1.6"></div><p><button data-close>Close</button></p></div></div>
+<div class="modal" id="phishModal"><div class="card" style="border:2px solid #ef4444">
+ <h3 style="margin-top:0">⚠ PawShield phishing warning</h3>
+ <p id="phishMsg" style="font-size:15px;line-height:1.6"></p>
+ <div id="phishFindings" style="font-size:13px"></div>
+ <p class="sub">Demo check runs locally in the shell. Real build adds live domain-age (RDAP), certificate and blocklist checks.</p>
+ <div style="display:flex;gap:8px;flex-wrap:wrap"><button id="phishReal" style="background:var(--accent);color:#fff">Go to the real site</button><button id="phishBack">Go back</button><button id="phishProceed">I understand, proceed anyway</button></div>
+</div></div>
+
+<div class="modal" id="dlModal"><div class="card" style="width:min(640px,94vw)">
+ <h3 style="margin-top:0">⬇ Download manager <span class="sub">(demo simulation — real segmented fetching arrives with CEF)</span></h3>
+ <div style="display:flex;gap:6px;flex-wrap:wrap"><input id="dlName" value="mewlith-setup.exe" style="flex:1;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:9px;padding:8px"><button id="dlAdd">Add download</button><button id="dlAddVideo">Add demo video</button></div>
+ <canvas id="dlGraph" width="560" height="70" style="width:100%;background:var(--bg);border-radius:10px;margin:10px 0"></canvas>
+ <div id="dlList"></div>
+ <div id="dlQuarantine" style="font-size:13px;margin-top:10px"></div>
+ <p><button data-close>Close</button></p>
+</div></div>
+
+<div class="modal" id="fpModal"><div class="card" style="width:min(560px,94vw)">
+ <h3 style="margin-top:0">🖐 Fingerprint test — what sites see</h3>
+ <div class="score" id="fpScore">–</div><div class="sub" id="fpNote"></div>
+ <div id="fpRows" style="margin:10px 0"></div><div id="fpDeductions" style="font-size:13px"></div>
+ <p><button data-close>Close</button></p>
+</div></div>
+<div id="toast" role="status"></div>
+
+<script src="js/antiphishing.js"></script><script src="js/downloads.js"></script><script src="js/fingerprint.js"></script>
+<script>
+const $=s=>document.querySelector(s);
+const store={get(k,d){try{return JSON.parse(localStorage.getItem('mewpaw.'+k))??d}catch{return d}},set(k,v){localStorage.setItem('mewpaw.'+k,JSON.stringify(v))}};
+let settings=Object.assign({theme:'midnight',level:'standard',bookmarks:[]},store.get('settings',{}));
+const save=()=>store.set('settings',settings);
+function toast(m){const t=$('#toast');t.textContent=m;t.style.display='block';setTimeout(()=>t.style.display='none',3200)}
+function info(title,html){$('#infoTitle').textContent=title;$('#infoBody').innerHTML=html;$('#infoModal').classList.add('open')}
+document.querySelectorAll('[data-close]').forEach(b=>b.onclick=()=>b.closest('.modal').classList.remove('open'));
+
+/* Launch animation */
+const launch=$('#launch');
+const hideLaunch=()=>launch.remove();
+launch.onclick=hideLaunch;
+setTimeout(hideLaunch, matchMedia('(prefers-reduced-motion: reduce)').matches?150:1150);
+
+/* Themes (central tokens) */
+function applyTheme(){document.documentElement.dataset.theme=settings.theme;$('#themeSel').value=settings.theme}
+$('#themeSel').onchange=e=>{settings.theme=e.target.value;save();applyTheme()};
+
+/* Tabs + per-tab history */
+let tabs=[],active=0,nextId=1;
+function newTab(url='pages/start.html'){tabs.push({id:nextId++,url,hist:[url],hi:0});active=tabs.length-1;render()}
+function cur(){return tabs[active]}
+const DEMO_AGES={'rnicrosoft.com':2,'faceb00k.com':5,'microsoft-login.com':3,'paypa1.com':12};
+let pendingNav=null;
+function navigate(url,force){
+  if(!/^(https?:\/\/|pages\/)/.test(url)) url='https://'+url;
+  if(!force && /^https?:\/\//.test(url)){
+    const host=MewPawAntiPhishing.parseHost(url);
+    const r=MewPawAntiPhishing.checkDomain(url,{ageDays:DEMO_AGES[host]??null,hasLogin:/login|signin/.test(url)});
+    if(r.verdict!=='ok'){pendingNav={url,r};showPhish(r);return}
+  }
+  const t=cur();t.hist=t.hist.slice(0,t.hi+1);t.hist.push(url);t.hi++;t.url=url;render();
+}
+function render(){
+  $('#tabs').innerHTML=tabs.map((t,i)=>`<div class="tab ${i===active?'on':''}" data-i="${i}"><span>${t.url.replace(/^https?:\/\//,'').slice(0,26)}</span><span class="x" data-x="${i}" title="Close tab">✕</span></div>`).join('')+'<button id="newTab" title="New tab">+</button>';
+  document.querySelectorAll('.tab').forEach(el=>el.onclick=e=>{if(e.target.dataset.x!==undefined)return;active=+el.dataset.i;render()});
+  document.querySelectorAll('[data-x]').forEach(el=>el.onclick=()=>{tabs.splice(+el.dataset.x,1);if(!tabs.length)newTab();active=Math.min(active,tabs.length-1);render()});
+  $('#newTab').onclick=()=>newTab();
+  const t=cur();$('#view').src=t.url;$('#url').value=t.url;
+  $('#lock').textContent=t.url.startsWith('https://')||t.url.startsWith('pages/')?'🔒':'⚠';
+  $('#back').disabled=t.hi===0;$('#fwd').disabled=t.hi>=t.hist.length-1;
+}
+$('#url').addEventListener('keydown',e=>{if(e.key==='Enter')navigate(e.target.value.trim())});
+$('#back').onclick=()=>{const t=cur();if(t.hi>0){t.hi--;t.url=t.hist[t.hi];render()}};
+$('#fwd').onclick=()=>{const t=cur();if(t.hi<t.hist.length-1){t.hi++;t.url=t.hist[t.hi];render()}};
+$('#reload').onclick=()=>{$('#view').src=cur().url};
+$('#bookmark').onclick=()=>{if(!settings.bookmarks.includes(cur().url))settings.bookmarks.push(cur().url);save();toast('Bookmarked: '+cur().url)};
+
+/* PawShield levels (demo data, §13) */
+const SHIELD={
+ standard:{score:94,rows:[['Trackers blocked','17'],['Cross-site cookies','Blocked + partitioned'],['HTTPS-first','On'],['Tracking parameters','Stripped'],['CNAME uncloaking','Cross-site'],['Fingerprinting','Scripts blocked']]},
+ strong:{score:97,rows:[['Trackers blocked','23'],['First-party blocking','Aggressive'],['CNAME uncloaking','Same-site too'],['Fingerprint farbling','Per-site seed*'],['WebRTC IP leak','Guarded'],['Encrypted DNS','No fallback'],['Shred / New Identity','Available']]},
+ maximum:{score:99,rows:[['Uniformity fingerprint','UTC, pinned UA'],['Letterboxing','Window sizes rounded'],['JavaScript','Off / click-to-play'],['Canvas/WebGL readback','Blocked'],['Private mode','Permanent'],['Downloads','Quarantined + hashed'],['Note','Sites may break — downgrade per site']]}
+};
+function applyShield(){
+  const s=SHIELD[settings.level];
+  $('#score').textContent=s.score;$('#badgeScore').textContent=s.score;
+  $('#shieldRows').innerHTML=s.rows.map(r=>`<div class="row"><span>${r[0]}</span><b>${r[1]}</b></div>`).join('')+'<div class="sub" style="margin-top:6px">*Engine-level in real build; JS patching is detectable and never sold as protection.</div>';
+  document.querySelectorAll('.levels button').forEach(b=>b.classList.toggle('on',b.dataset.level===settings.level));
+}
+document.querySelectorAll('.levels button').forEach(b=>b.onclick=()=>{settings.level=b.dataset.level;save();applyShield();toast('PawShield level: '+settings.level)});
+$('#shieldBadge').onclick=()=>toast('PawShield '+settings.level+' — score '+SHIELD[settings.level].score+'/100 (demo data)');
+
+/* Ask AutoMoto (mock offline tunnel) */
+function sendChat(){
+  const v=$('#chatIn').value.trim();if(!v)return;$('#chatIn').value='';
+  $('#chatLog').insertAdjacentHTML('beforeend',`<div class="msg me"></div>`);
+  $('#chatLog').lastChild.textContent=v;
+  setTimeout(()=>{$('#chatLog').insertAdjacentHTML('beforeend','<div class="msg">Mock reply — Mewlith offline tunnel not connected in shell v0. In the real build I answer locally through Mewlith, with page content redacted on your machine.</div>')},350);
+}
+$('#chatSend').onclick=sendChat;$('#chatIn').addEventListener('keydown',e=>{if(e.key==='Enter')sendChat()});
+
+/* Tools */
+$('#tEyedropper').onclick=async()=>{
+  if(!window.EyeDropper){info('Eyedropper','EyeDropper API not available in this browser. In MewPaw (CEF) it is built in.');return}
+  try{const r=await new EyeDropper().open();toast('Picked colour: '+r.sRGBHex);navigator.clipboard?.writeText(r.sRGBHex)}catch{}
+};
+$('#tShot').onclick=()=>info('Screenshot','Shell v0 has no html2canvas and cannot capture cross-origin iframes. Real MewPaw captures the CEF surface natively, with annotate + redaction before sharing.');
+let zoom=1;
+$('#tMag').onclick=()=>{zoom=zoom>=2?1:zoom+0.5;const f=$('#view');f.style.transform=`scale(${zoom})`;f.style.width=(100/zoom)+'%';f.style.height=(100/zoom)+'%';toast('Magnifier: '+zoom+'×')};
+$('#tReader').onclick=()=>{
+  try{const d=$('#view').contentDocument;const text=d.body.innerText.trim();
+    info('Reader mode',text.split(/\n+/).map(p=>`<p>${p.replace(/</g,'&lt;')}</p>`).join(''));
+  }catch{info('Reader mode','Cannot extract cross-origin page text in the iframe shell. CEF build extracts locally.')}
+};
+$('#tOsint').onclick=()=>{
+  let host='local demo page';try{host=new URL(cur().url).hostname}catch{}
+  info('OSINT (demo data)',`<div class="row"><span>Domain</span><b>${host}</b></div><div class="row"><span>TLS</span><b>placeholder — not checked</b></div><div class="row"><span>Tech stack</span><b>placeholder</b></div><p class="sub">Real build: local tech/version detection, TLS + network inspector, sanitised HAR export. Nothing here was looked up.</p>`);
+};
+$('#tExternal').onclick=()=>window.open(cur().url,'_blank');
+
+/* Security alert + update demos */
+$('#tAlert').onclick=()=>{new Audio('assets/mewpaw-security-alert.wav').play().catch(()=>{});
+  info('⚠ PawShield blocked a threat (demo)','Phishing/malware block, injection attempt or vault lockout plays the hazard alert once — mutable, never loops. No real threat was detected; this is the demo button.');};
+$('#tUpdate').onclick=()=>{new Audio('assets/mewpaw-update-ready.wav').play().catch(()=>{});
+  $('#updateModal').classList.add('open');$('#updateVideo').play().catch(()=>{})};
+$('#updNow').onclick=()=>{$('#updateModal').classList.remove('open');toast('Demo only — no update installed. Real build hash-verifies before install.')};
+
+/* Backup export / import (JSON: bookmarks + settings) */
+$('#tExport').onclick=()=>{
+  const blob=new Blob([JSON.stringify({app:'MewPaw',version:0,exported:new Date().toISOString(),settings},null,2)],{type:'application/json'});
+  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='mewpaw-backup.json';a.click();URL.revokeObjectURL(a.href);
+  toast('Backup exported (unencrypted demo — real build: Argon2id + XChaCha20-Poly1305)');
+};
+$('#tImportBtn').onclick=()=>$('#tImport').click();
+$('#tImport').onchange=async e=>{
+  try{const data=JSON.parse(await e.target.files[0].text());
+    if(data.app!=='MewPaw'||!data.settings)throw new Error('not a MewPaw backup');
+    settings=Object.assign(settings,data.settings);save();applyTheme();applyShield();toast('Backup imported: theme, PawShield level, bookmarks restored.');
+  }catch(err){info('Import failed','That file is not a valid MewPaw backup. Nothing was changed.')}
+};
+
+
+/* ---- v1: anti-phishing interstitial ---- */
+function showPhish(r){
+  new Audio('assets/mewpaw-security-alert.wav').play().catch(()=>{});
+  $('#phishMsg').textContent=r.message;
+  $('#phishFindings').innerHTML=r.findings.map(f=>`<div class="row"><span>${f.type}</span><b style="text-align:right;max-width:65%">${f.detail}</b></div>`).join('');
+  $('#phishReal').style.display=r.realSite?'':'none';
+  $('#phishModal').classList.add('open');
+}
+$('#phishReal').onclick=()=>{$('#phishModal').classList.remove('open');if(pendingNav?.r.realSite)navigate('https://'+pendingNav.r.realSite,true)};
+$('#phishBack').onclick=()=>{$('#phishModal').classList.remove('open');pendingNav=null;toast('Stayed on the safe page')};
+$('#phishProceed').onclick=()=>{$('#phishModal').classList.remove('open');if(pendingNav)navigate(pendingNav.url,true);pendingNav=null};
+$('#tPhishDemo').onclick=()=>{navigate('https://rnicrosoft.com/login')};
+
+/* ---- v1: download manager (demo simulation) ---- */
+let downloads=[],dlTimer=null,speedHist=[];
+function renderDownloads(){
+  $('#dlList').innerHTML=downloads.length?downloads.map((d,i)=>`
+   <div class="row" style="align-items:center"><span><b>${d.name}</b><br><span class="sub">${d.category} · ${d.segments} segments (demo) · ${d.state} · ${d.doneMB.toFixed(1)}/${d.sizeMB} MB ${d.state==='downloading'?'· '+d.speedMBs.toFixed(1)+' MB/s (simulated)':''}</span>
+   <div style="background:var(--surface2);border-radius:6px;height:8px;width:280px;margin-top:4px"><div style="background:var(--accent);height:8px;border-radius:6px;width:${Math.round(d.doneMB/d.sizeMB*100)}%"></div></div></span>
+   <span>${d.state==='downloading'?`<button data-dl="pause" data-i="${i}">Pause</button>`:''}${['paused','queued'].includes(d.state)?`<button data-dl="resume" data-i="${i}">Resume</button>`:''}${d.state!=='done'?`<button data-dl="cancel" data-i="${i}">Cancel</button>`:''}</span></div>`).join('')
+   :'<p class="sub">Queue empty. Add a download above.</p>';
+  document.querySelectorAll('[data-dl]').forEach(b=>b.onclick=()=>{const d=downloads[+b.dataset.i];
+    if(b.dataset.dl==='pause')d.state='paused'; if(b.dataset.dl==='resume')d.state='downloading';
+    if(b.dataset.dl==='cancel'){downloads.splice(+b.dataset.i,1)} renderDownloads()});
+  const c=$('#dlGraph').getContext('2d');c.clearRect(0,0,560,70);c.strokeStyle='#8B5CF6';c.lineWidth=2;c.beginPath();
+  speedHist.slice(-60).forEach((v,i)=>{const x=i*9.3,y=66-Math.min(60,v*3);i?c.lineTo(x,y):c.moveTo(x,y)});c.stroke();
+}
+function addDownload(name,sizeMB,declaredType){
+  const d=MewPawDownloads.createDownload({name,sizeMB:sizeMB||120});
+  d.declaredType=declaredType||'';d.state='downloading';downloads.push(d);renderDownloads();
+  if(!dlTimer)dlTimer=setInterval(()=>{
+    let total=0;
+    downloads.forEach(d=>{if(d.state==='downloading'){const rate=6+Math.random()*10;total+=rate;MewPawDownloads.tick(d,0.5,rate);
+      if(d.state==='quarantine'){const v=MewPawDownloads.quarantineVerdict({name:d.name,declaredType:d.declaredType,signed:false});
+        d.state='done';
+        $('#dlQuarantine').innerHTML=`<b>Quarantine verdict for ${d.name}: ${v.level.toUpperCase()}</b><br>${v.reasons.join('<br>')}<br><span class="sub">${v.hashNote}</span>`;
+        if(v.level==='danger')new Audio('assets/mewpaw-security-alert.wav').play().catch(()=>{});
+      }}});
+    speedHist.push(total);renderDownloads();
+  },500);
+}
+$('#tDownloads').onclick=()=>{$('#dlModal').classList.add('open');renderDownloads()};
+$('#dlAdd').onclick=()=>addDownload($('#dlName').value.trim()||'file.bin',120);
+$('#dlAddVideo').onclick=()=>addDownload('demo-video.mp4',240,'mp4');
+
+/* ---- v1: fingerprint test ---- */
+$('#tFingerprint').onclick=()=>{
+  const c=document.createElement('canvas');const ctx=c.getContext('2d');
+  ctx.fillText('MewPaw fingerprint probe',10,10);
+  const a=MewPawFingerprint.assess({ua:navigator.userAgent,language:navigator.language,
+    languages:navigator.languages,screenW:screen.width,screenH:screen.height,
+    cores:navigator.hardwareConcurrency,memoryGB:navigator.deviceMemory,
+    timezone:Intl.DateTimeFormat().resolvedOptions().timeZone,
+    canvasHash:MewPawFingerprint.hashString(c.toDataURL()),dpr:devicePixelRatio,touch:navigator.maxTouchPoints});
+  $('#fpScore').textContent=a.score+'/100';$('#fpNote').textContent=a.note;
+  $('#fpRows').innerHTML=a.rows.map(r=>`<div class="row"><span>${r.label}</span><b style="text-align:right;max-width:65%;word-break:break-all">${String(r.value).replace(/</g,'&lt;')}</b></div>`).join('');
+  $('#fpDeductions').innerHTML='<b>PawShield deductions</b>'+a.deductions.map(d=>`<div class="row"><span>${d.label} — ${d.note}</span><b>-${d.points}</b></div>`).join('');
+  $('#fpModal').classList.add('open');
+};
+
+applyTheme();applyShield();newTab();newTab('pages/demo.html');active=0;render();
+</script>
+</body></html>

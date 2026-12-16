@@ -1,0 +1,26 @@
+# CEF distribution and builds (downloaded, never committed)
+cef-spike/cef/
+cef-spike/build/
+*.tar.bz2
+build/
+out/
+dist/
+
+# Node / Python
+node_modules/
+__pycache__/
+*.pyc
+.venv/
+
+# Local profiles, caches, downloads
+mewpaw-cef-profile/
+mewpaw-cef-root/
+*.ppm
+*.log
+
+# OS / editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.user

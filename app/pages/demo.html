@@ -1,0 +1,27 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Demo Article</title>
+<style>body{font-family:Georgia,serif;max-width:680px;margin:40px auto;padding:0 20px;line-height:1.7;color:#1a1a1a}
+.vid{position:relative;background:#0D1117;color:#F3F4F6;border-radius:14px;padding:36px;text-align:center;margin:24px 0;font-family:system-ui}
+.pop{position:absolute;top:12px;right:12px;background:#8B5CF6;color:#fff;border:0;border-radius:999px;padding:9px 16px;font-weight:700;cursor:pointer}
+#msg{font-family:system-ui;font-size:14px}</style></head>
+<body><h1>Why local-first browsing matters</h1>
+<p>An AI browser that sends every page to a cloud provider sees everything you read. A local-first browser keeps page content on your machine, redacts before anything leaves, and shows receipts for every agent action.</p>
+<p>Reader mode in MewPaw extracts this text. The magnifier zooms it. The eyedropper picks colours from it.</p>
+
+<div class="vid"><button class="pop" id="dlVid">⬇ Download video</button>
+<div style="font-size:44px">▶</div><p>Demo video (supported stream)</p><p id="msg"></p></div>
+
+<div class="vid"><button class="pop" id="dlProtected">⬇ Download video</button>
+<div style="font-size:44px">🔒</div><p>Demo protected stream (DRM)</p><p id="msg2"></p></div>
+
+<script src="../js/downloads.js"></script>
+<script>
+document.getElementById('dlVid').onclick=()=>{
+  const p=MewPawDownloads.videoPolicy({});
+  document.getElementById('msg').textContent=p.message+' (Demo: open Downloads in the toolbar to see the segmented simulation.)';
+};
+document.getElementById('dlProtected').onclick=()=>{
+  const p=MewPawDownloads.videoPolicy({drm:true});
+  document.getElementById('msg2').textContent=p.message;
+};
+</script>
+</body></html>
