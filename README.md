@@ -1,82 +1,231 @@
-# MewPaw
+<div align="center">
 
-**The browser by [Mewlith](https://mewlith.com).** Security and privacy
-first, with **PawShield** protection built in — and an AI that works
-locally, in a sandbox, with receipts.
+<img src="app/assets/logo.webp" alt="MewPaw logo — violet paw pads over a shield" width="190" />
 
-> Build. Automate. Evolve.
+# 🐾 MewPaw
 
-## Honest status (16 December 2026)
+### The privacy-first browser by [Mewlith](https://mewlith.com)
 
-MewPaw is **in development — there is no downloadable release yet.**
+**Security and privacy first. PawShield protection built in.
+An AI that works locally, in a sandbox, with receipts.**
 
-What is real today:
+*Build. Automate. Evolve.*
 
-- **Shell v1** (`app/`) — a runnable prototype of the desktop concept:
-  tabs, address bar, PawShield report panel with per-site toggles,
-  anti-phishing engine (lookalike domains such as `rnicrosoft.com`,
-  typos, combosquats, domain-age warnings), download-manager UI with
-  quarantine verdicts, video-download popup, fingerprint test page,
-  three Mewlith themes (Midnight / Cloud / Electric Violet), launch
-  animation and branded sounds. Tests: 38/38 node + 49/49 python.
-  Demo/mock data is labelled as such in the UI and in
-  [`app/FEATURES.md`](app/FEATURES.md). The shell loads pages in an
-  iframe; the real engine is CEF (below).
-- **CEF spike proven** (`cef-spike/`, see
-  [`cef-spike/SPIKE-REPORT.md`](cef-spike/SPIKE-REPORT.md)) — real
-  Chromium (CEF 158) rendered a page, blocked tracker/ad-network
-  requests, hid an ad banner with cosmetic filtering, honoured the
-  per-site PawShield tracking toggle (off → blocked = 0), and sent a
-  CDP method with **no open debugging port**.
-- **MVP in progress** — next step is the desktop build in CI
-  (`.github/workflows/windows-build.yml`), then wiring the
-  shell to the CEF engine.
+[![Licence: AGPL-3.0-only](https://img.shields.io/badge/licence-AGPL--3.0--only-8B5CF6?style=for-the-badge)](LICENSE)
+[![Status: MVP in progress](https://img.shields.io/badge/status-MVP%20in%20progress-8B5CF6?style=for-the-badge)](#-honest-status)
+[![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20Linux%20%7C%20macOS-0D1117?style=for-the-badge)](#-roadmap)
+[![Telemetry: none](https://img.shields.io/badge/telemetry-none-8B5CF6?style=for-the-badge)](#-privacy-by-design)
+[![Account: not required](https://img.shields.io/badge/account-not%20required-0D1117?style=for-the-badge)](#-privacy-by-design)
 
-What is **not** done yet: production sandbox, download/permission
-handlers triggered end-to-end, passkeys, codecs, DRM,
-extensions, sync, mobile. Nothing is marketed as working until it is
-verified — see the feature matrix in `app/FEATURES.md`.
+[**PawShield**](#-pawshield) · [**Features**](#-features) · [**Anti-phishing**](#-anti-phishing) · [**Downloads**](#-download-manager) · [**Fingerprint**](#-fingerprint-reduction) · [**Status**](#-honest-status) · [**Roadmap**](#-roadmap) · [**Build**](#-build--run)
 
-## What MewPaw will be
+</div>
 
-- **PawShield** — ad/tracker blocking (including video sites), cross-site
-  cookie blocking and partitioning, HTTPS-first, fingerprint
-  reduction, per-site brief panel: turn tracking off for one website,
-  remembered per domain. Standard / Strong / Maximum levels.
-- **Anti-phishing** — lookalike-domain detection for major login
-  platforms worldwide (major login, banking, government and
-  delivery services), newly-registered-domain warnings in plain
-  English, suspicious-download quarantine before anything runs.
-- **Advanced download manager** — segmented downloads, pause/resume,
-  queue, scheduler, checksum verify, and a "Download video" popup
-  on supported media. Supported streams only: no circumventing
-  copyright protection or DRM.
-- **AutoMoto built in** — ask the Mewlith agent about the page over
-  local IPC, offline with local models; agent browsing runs in a
-  separate sandbox profile behind a permission broker. Your saved
-  data is never exposed to the model.
-- **No telemetry, no account required**, encrypted backup/import,
-  signed auto-updates with a 72-hour Chromium security train.
+---
 
-**Deliberately not included:** no VPN, no crypto wallet, no Rewards.
-MewPaw focuses on security and privacy only.
+> [!IMPORTANT]
+> **MewPaw is in development — there is no downloadable release yet.**
+> The shell prototype and engine spike in this repository are real and
+> tested. Everything else is labelled honestly below: nothing is marketed
+> as working until it is verified.
 
-## Run the shell prototype
+## 🎨 Brand
 
-```
+| | Colour | Hex | Used for |
+|---|---|---|---|
+| 🌑 | **Midnight** | `#0D1117` | Dark theme, logo background |
+| 💜 | **Electric Violet** | `#8B5CF6` | Accent, PawShield, highlights |
+| ☁️ | **Cloud** | `#F3F4F6` | Light theme |
+
+Three themes — **Midnight / Cloud / Electric Violet** (+ System) — through
+one central set of design tokens. Launch animation, branded sounds and an
+update video ship with the shell prototype in [`app/assets/`](app/assets).
+
+---
+
+## 🛡️ PawShield
+
+PawShield is MewPaw's built-in security system. One badge in the address
+bar opens a **brief panel for the website you are on**: protection level,
+what was blocked, and toggles to turn tracking, ads, fingerprinting,
+cookies or scripts off **for that site only** — remembered per domain, one
+tap to restore.
+
+| Level | What it does | Best for |
+|---|---|---|
+| **Standard** | Ad/tracker blocking, cross-site cookie blocking + partitioning, HTTPS-first, tracking-parameter stripping, referrer trimming, consent-popup blocking | Everyday browsing |
+| **Strong** | Everything in Standard, plus aggressive first-party blocking, fingerprint reduction, network-leak guards, encrypted DNS with no silent fallback, prefetch off, sensor/battery access gated, one-tap site-data shredding | Privacy-conscious browsing |
+| **Maximum** | Everything in Strong, plus uniformity fingerprinting, JavaScript off / click-to-play, canvas & graphics readback blocked, permanent private mode, download quarantine, extension lockdown | High-risk situations — some sites will break, one tap downgrades |
+
+**Always on, at every level:** strict site isolation, sandboxed rendering,
+no remote debugging in the human profile, signed updates, no telemetry,
+encrypted vault, containers, passkeys, local phishing lists first.
+
+---
+
+## ✨ Features
+
+| | |
+|---|---|
+| 🛡️ **PawShield** | Ad/tracker blocking (including video sites), cookie partitioning, HTTPS-first, per-site brief panel with tracking on/off per website |
+| 🎣 **Anti-phishing** | Lookalike-domain detection, newly-registered-domain warnings, suspicious-download quarantine |
+| ⬇️ **Download manager** | Segmented downloads, pause/resume, queue, scheduler, checksum verify, "Download video" popup on supported media |
+| 🖐️ **Fingerprint reduction** | Bucketed hardware signals, trimmed identity signals, built-in fingerprint test that shows what sites see |
+| 🤖 **AutoMoto built in** | Ask the Mewlith agent about the page over local IPC, offline with local models — agent browsing in a separate sandbox profile behind a permission broker |
+| 🔐 **Vault & backup** | Master-password vault, encrypted backup/import/export, your saved data never exposed to the model |
+| 🧰 **Built-in tools** | Colour eyedropper, site technology inspector, network inspector, screenshot, magnifier, reader view, split view |
+| 🔄 **Signed auto-updates** | Update popup with what's new, hash-verified downloads, rollback kept, 72-hour engine security train |
+| 🚪 **Blocked-site handoff** | One tap to open a page in your default browser — no cookies or passwords copied |
+| ♿ **Accessible** | Reader view, large print, magnifier, reduced-motion support |
+
+**Deliberately not included:** 🚫 no VPN · 🚫 no crypto wallet · 🚫 no
+Rewards. MewPaw focuses on **security and privacy only**.
+
+---
+
+## 🎣 Anti-phishing
+
+Fake login pages are the number-one way people lose accounts. MewPaw
+checks every site before you type a password:
+
+- **Lookalike detection** — domains that swap letters to imitate a real
+  login page, typos, brand-plus-"login" combinations, wrong endings,
+  and lookalike characters from other alphabets. Real sites never flag.
+- **Worldwide coverage** — major login, banking, government, delivery
+  and telecom services, per region and language. Add your own bank,
+  work or school.
+- **Newly-registered-domain warnings** — a login page on a domain
+  registered days ago gets a full-page warning in plain language,
+  with one tap to the real site:
+
+  > ⚠️ *"This domain was registered 2 days ago. Careful — do not
+  > enter your password here."*
+
+- **Suspicious downloads quarantined** — hash, signature, publisher and
+  file-type checks before anything is released to open or run.
+
+Age alone never blocks a genuine new website — it takes a login form or
+brand claim too, so real new businesses are not punished.
+
+---
+
+## ⬇️ Download manager
+
+An advanced download manager, built in — not bolted on:
+
+- **Segmented multi-connection** downloads with dynamic rebalancing
+- **Pause/resume** across restarts, queue, scheduler, speed limits
+- Categories with auto-sort folders, duplicate detection
+- **SHA-256 checksum verify**, mirror fallback, retry with backoff
+- Bandwidth graph, completion notification, import/export list
+- Floating **"Download video"** popup on supported media, with quality
+  picker, audio-only option and subtitles where offered
+
+> Speed never bypasses security: every download passes the PawShield
+> quarantine verdict first. Supported streams only — no circumventing
+> copyright protection or DRM, and protected streams are refused with a
+> clear message.
+
+---
+
+## 🖐️ Fingerprint reduction
+
+Sites identify you without cookies. MewPaw shrinks that fingerprint:
+
+- Identity signals trimmed — reduced user-agent, minimised client
+  hints, language list cut to one, no device-model leak
+- Hardware signals bucketed — cores, memory, screen, pixel ratio
+- Canvas / graphics / audio readback noised or blocked by level
+- Font list capped, timers coarsened, battery access off
+- Network leaks closed — IP-leak guard, prefetch and speculative
+  connections off, strict referrer
+- Respawn tracking killed — partitioned caches, supercookie clearing,
+  bounce-tracking purge
+- **Built-in fingerprint test** — see your own score and exactly what
+  sites see. PawShield doesn't just protect; it proves it.
+
+---
+
+## 🔒 Privacy by design
+
+- **No telemetry. No account required.** Nothing to phone home with.
+- **Local-first AI** — page questions answered on your machine, offline
+  with local models, with a redaction preview before anything is sent.
+- **Agent sandbox** — AI browsing runs in a separate profile behind a
+  permission broker: typed tools only, approval before submit / pay /
+  send / delete, audit log with replay.
+- **Vault the model can't see** — credentials fill forms without ever
+  being revealed to the AI.
+- **Private windows** — AI hard-off, nothing stored, clearly labelled.
+- **Encrypted backup** — bookmarks, passwords, settings and rules in an
+  encrypted file you control.
+
+---
+
+## 📍 Honest status
+
+*16 December 2026 — verified, not promised.*
+
+| Piece | Status | Evidence |
+|---|---|---|
+| Shell prototype (`app/`) | ✅ Runnable | Tabs, PawShield panel with per-site toggles, anti-phishing engine, download-manager UI, fingerprint test, three themes, launch animation, sounds — **38/38 + 49/49 tests pass** |
+| Engine spike (`cef-spike/`) | ✅ Proven | Real engine rendered a page, blocked tracker/ad requests, hid an ad banner, honoured the per-site tracking toggle, agent control with **no open debugging port** — see [`cef-spike/SPIKE-REPORT.md`](cef-spike/SPIKE-REPORT.md) |
+| Desktop build in CI | 🔄 In progress | [`.github/workflows/windows-build.yml`](.github/workflows/windows-build.yml) |
+| MVP browser | 🔄 In progress | Shell wired to the real engine |
+| Production sandbox, passkeys, codecs, DRM, extensions, sync, mobile | ⏳ Not yet | Labelled, never marketed as done |
+
+Demo/mock data in the prototype is labelled as such in the UI and in the
+feature matrix: [`app/FEATURES.md`](app/FEATURES.md). Every advertised
+feature must be verified working on that platform before release — that
+is a release rule, not a slogan.
+
+---
+
+## 🗺️ Roadmap
+
+| Phase | Goal |
+|---|---|
+| **0 — Engine spike** | ✅ Proven: rendering, blocking, cosmetic filtering, per-site toggle, agent control |
+| **1 — MVP** | Desktop shell on the real engine, PawShield Standard, vault, updater |
+| **2 — PawShield Strong** | Fingerprint reduction, containers, anti-phishing lists, download manager |
+| **3 — Maximum + mobile** | Uniformity mode, reduced mobile/tablet mode labelled honestly |
+| **4 — Hardening** | Passkeys, extensions decision, sync, independent security review |
+
+---
+
+## 🔨 Build & run
+
+**Shell prototype** (no install needed):
+
+```bash
 python3 app/server.py
 # open http://127.0.0.1:8765
 ```
 
-## Test
+**Tests:**
 
-```
+```bash
 node app/tests/v1.test.js
 python3 app/tests/smoke_test.py
 ```
 
-## Licence
+**Engine spike:** see [`cef-spike/SPIKE-REPORT.md`](cef-spike/SPIKE-REPORT.md)
+and the CI workflow for the desktop build.
 
-AGPL-3.0-only (see [`LICENSE`](LICENSE)), with commercial licensing
-available from Mewlith. CEF/Chromium components are BSD-licensed;
-their notices ship with builds.
+---
+
+## 📄 Licence
+
+**AGPL-3.0-only** — see [`LICENSE`](LICENSE). Commercial licensing
+available from Mewlith. Engine components are BSD-licensed; their notices
+ship with builds.
+
+<div align="center">
+
+<img src="app/assets/logo.webp" alt="MewPaw" width="72" />
+
+**MewPaw** — the browser by [Mewlith](https://mewlith.com)
+
+*Build. Automate. Evolve.*
+
+</div>
