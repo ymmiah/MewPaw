@@ -1,0 +1,70 @@
+name: Platform CI (all platforms)
+
+# MewPaw targets Windows, macOS, Linux, Android and iOS.
+# Desktop jobs run the real shell test suites on each OS.
+# Android/iOS jobs currently run the shell tests plus a clearly
+# labelled placeholder step — they are NOT native builds yet.
+# Replace the placeholder steps with real native builds when the
+# mobile apps land; do not remove the labels before then.
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  desktop-shell-tests:
+    name: Shell tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Shell v1 node tests
+        run: node app/tests/v1.test.js
+      - name: Shell smoke tests
+        run: python app/tests/smoke_test.py
+
+  android:
+    name: Android (shell tests + placeholder, not a native build yet)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Shell v1 node tests
+        run: node app/tests/v1.test.js
+      - name: Shell smoke tests
+        run: python app/tests/smoke_test.py
+      - name: PLACEHOLDER — Android native build not yet implemented
+        run: echo "Android app (Chromium-based engine) is planned after the desktop MVP. This step builds nothing and must not be read as an Android build."
+
+  ios:
+    name: iOS (shell tests + placeholder, not a native build yet)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Shell v1 node tests
+        run: node app/tests/v1.test.js
+      - name: Shell smoke tests
+        run: python app/tests/smoke_test.py
+      - name: PLACEHOLDER — iOS native build not yet implemented
+        run: echo "iOS app (system web engine, reduced PawShield) is planned after the desktop MVP. This step builds nothing and must not be read as an iOS build."
