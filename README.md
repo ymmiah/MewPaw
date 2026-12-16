@@ -13,11 +13,11 @@ An AI that works locally, in a sandbox, with receipts.**
 
 [![Licence: AGPL-3.0-only](https://img.shields.io/badge/licence-AGPL--3.0--only-8B5CF6?style=for-the-badge)](LICENSE)
 [![Status: MVP in progress](https://img.shields.io/badge/status-MVP%20in%20progress-8B5CF6?style=for-the-badge)](#-honest-status)
-[![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20Linux%20%7C%20macOS-0D1117?style=for-the-badge)](#-roadmap)
+[![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20macOS%20%7C%20Linux%20%7C%20Android%20%7C%20iOS-0D1117?style=for-the-badge)](#-roadmap)
 [![Telemetry: none](https://img.shields.io/badge/telemetry-none-8B5CF6?style=for-the-badge)](#-privacy-by-design)
 [![Account: not required](https://img.shields.io/badge/account-not%20required-0D1117?style=for-the-badge)](#-privacy-by-design)
 
-[**PawShield**](#-pawshield) · [**Features**](#-features) · [**Anti-phishing**](#-anti-phishing) · [**Downloads**](#-download-manager) · [**Fingerprint**](#-fingerprint-reduction) · [**Status**](#-honest-status) · [**Roadmap**](#-roadmap) · [**Build**](#-build--run)
+[**PawShield**](#-pawshield) · [**Features**](#-features) · [**Anti-phishing**](#-anti-phishing) · [**Downloads**](#-download-manager) · [**Fingerprint**](#-fingerprint-reduction) · [**Platforms**](#-platforms) · [**Status**](#-honest-status) · [**Roadmap**](#-roadmap) · [**Build**](#-build--run)
 
 </div>
 
@@ -162,6 +162,26 @@ Sites identify you without cookies. MewPaw shrinks that fingerprint:
 
 ---
 
+## 📱 Platforms
+
+MewPaw is being built for **Windows, macOS, Linux, Android and iOS**.
+Protection differs by platform because the available browser engine
+differs — stated plainly, never hidden:
+
+| Platform | Engine | PawShield | Status |
+|---|---|---|---|
+| 🪟 **Windows** | CEF (Chromium Embedded Framework) | Full — Standard / Strong / Maximum as designed | 🔄 Desktop build in CI |
+| 🍎 **macOS** | CEF (Chromium Embedded Framework) | Full — Standard / Strong / Maximum as designed | ⏳ After Windows MVP |
+| 🐧 **Linux** | CEF (Chromium Embedded Framework) | Full — Standard / Strong / Maximum as designed | ✅ Engine spike proven on Linux |
+| 🤖 **Android** | Chromium-based engine | Full where the engine allows; any gap labelled in-app | ⏳ Planned after desktop MVP |
+| 📱 **iOS** | System web engine (platform limit — no alternative engine permitted) | **Reduced PawShield** — content blocking, anti-phishing, vault and privacy defaults; engine-level fingerprint uniformity and some network controls are not possible and are labelled as such in-app | ⏳ Planned after desktop MVP |
+
+Same branding, same three themes, same vault and backup format on every
+platform. A feature is only advertised on a platform once it is verified
+working there.
+
+---
+
 ## 📍 Honest status
 
 *16 December 2026 — verified, not promised.*
@@ -172,7 +192,8 @@ Sites identify you without cookies. MewPaw shrinks that fingerprint:
 | Engine spike (`cef-spike/`) | ✅ Proven | Real engine rendered a page, blocked tracker/ad requests, hid an ad banner, honoured the per-site tracking toggle, agent control with **no open debugging port** — see [`cef-spike/SPIKE-REPORT.md`](cef-spike/SPIKE-REPORT.md) |
 | Desktop build in CI | 🔄 In progress | [`.github/workflows/windows-build.yml`](.github/workflows/windows-build.yml) |
 | MVP browser | 🔄 In progress | Shell wired to the real engine |
-| Production sandbox, passkeys, codecs, DRM, extensions, sync, mobile | ⏳ Not yet | Labelled, never marketed as done |
+| Android / iOS apps | ⏳ Not yet | Planned after desktop MVP; iOS reduced PawShield labelled (see Platforms) |
+| Production sandbox, passkeys, codecs, DRM, extensions, sync | ⏳ Not yet | Labelled, never marketed as done |
 
 Demo/mock data in the prototype is labelled as such in the UI and in the
 feature matrix: [`app/FEATURES.md`](app/FEATURES.md). Every advertised
@@ -183,13 +204,13 @@ is a release rule, not a slogan.
 
 ## 🗺️ Roadmap
 
-| Phase | Goal |
-|---|---|
-| **0 — Engine spike** | ✅ Proven: rendering, blocking, cosmetic filtering, per-site toggle, agent control |
-| **1 — MVP** | Desktop shell on the real engine, PawShield Standard, vault, updater |
-| **2 — PawShield Strong** | Fingerprint reduction, containers, anti-phishing lists, download manager |
-| **3 — Maximum + mobile** | Uniformity mode, reduced mobile/tablet mode labelled honestly |
-| **4 — Hardening** | Passkeys, extensions decision, sync, independent security review |
+| Phase | Windows | macOS | Linux | Android | iOS |
+|---|---|---|---|---|---|
+| **0 — Engine spike** | Build in CI | — | ✅ Proven | — | — |
+| **1 — MVP** | Shell on CEF, PawShield Standard, vault, updater | CEF build + shell | CEF build + shell | — | — |
+| **2 — PawShield Strong** | Fingerprint reduction, containers, anti-phishing lists, download manager | Same | Same | Chromium-based app, PawShield Standard | System-engine app, reduced PawShield labelled |
+| **3 — Maximum + mobile** | Uniformity mode | Uniformity mode | Uniformity mode | PawShield Strong, download manager | Anti-phishing, vault, content blocking |
+| **4 — Hardening** | Passkeys, extensions decision, sync, independent security review — all platforms, verified per platform before release | | | | |
 
 ---
 
