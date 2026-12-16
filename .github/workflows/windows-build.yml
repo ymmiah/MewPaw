@@ -14,12 +14,23 @@ env:
 jobs:
   build:
     runs-on: windows-2022
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+
+      - name: Cache CEF download
+        id: cef-cache
+        uses: actions/cache@v4
+        with:
+          path: cef.tar.bz2
+          key: cef-windows64-minimal-${{ env.CEF_VERSION }}
 
       - name: Download CEF 158 windows64 minimal (hash-checked)
         shell: pwsh
         run: |
+          $stepStart = Get-Date
+          Write-Host "Step started: $($stepStart.ToString('o'))"
+          Write-Host "CEF cache hit: ${{ steps.cef-cache.outputs.cache-hit }}"
           $index = Invoke-RestMethod "https://cef-builds.spotifycdn.com/index.json"
           $version = $index.windows64.versions |
             Where-Object { $_.cef_version -eq $env:CEF_VERSION } |
@@ -28,33 +39,54 @@ jobs:
           $file = $version.files | Where-Object { $_.type -eq "minimal" } |
             Select-Object -First 1
           if (-not $file) { throw "No minimal windows64 file for $env:CEF_VERSION" }
-          Write-Host "Downloading $($file.name) ($($file.size) bytes)"
-          # NOTE: [System.Web.HttpUtility] is not available in pwsh 7 on
-          # the runner (that was the 24s failure). EscapeDataString is.
-          $url = "https://cef-builds.spotifycdn.com/" +
-            [uri]::EscapeDataString($file.name)
-          curl.exe -L --fail --retry 3 --retry-delay 5 -o cef.tar.bz2 $url
-          if ($LASTEXITCODE -ne 0) { throw "CEF download failed ($LASTEXITCODE)" }
+          if (Test-Path cef.tar.bz2) {
+            Write-Host "Using cached $($file.name) ($((Get-Item cef.tar.bz2).Length) bytes)"
+          } else {
+            Write-Host "Downloading $($file.name) ($($file.size) bytes)"
+            # NOTE: [System.Web.HttpUtility] is not available in pwsh 7 on
+            # the runner (that was the 24s failure). EscapeDataString is.
+            $url = "https://cef-builds.spotifycdn.com/" +
+              [uri]::EscapeDataString($file.name)
+            curl.exe -L --fail --retry 3 --retry-delay 5 -o cef.tar.bz2 $url
+            if ($LASTEXITCODE -ne 0) { throw "CEF download failed ($LASTEXITCODE)" }
+          }
           $sha1 = (Get-FileHash cef.tar.bz2 -Algorithm SHA1).Hash.ToLower()
           Write-Host "SHA1 expected $($file.sha1) actual $sha1"
           if ($sha1 -ne $file.sha1.ToLower()) { throw "CEF SHA1 mismatch" }
           tar -xf cef.tar.bz2
+          if ($LASTEXITCODE -ne 0) { throw "CEF extract failed ($LASTEXITCODE)" }
           $dir = Get-ChildItem -Directory -Filter "cef_binary_*" |
             Select-Object -First 1
           Move-Item $dir.FullName "cef-spike/cef"
-          Remove-Item cef.tar.bz2
+          # Keep cef.tar.bz2 in place so actions/cache can save it.
+          $elapsed = (Get-Date) - $stepStart
+          Write-Host "Step finished: $((Get-Date).ToString('o')) elapsed $($elapsed.TotalSeconds)s"
 
       - name: Configure (Visual Studio 2022, x64)
-        run: >
-          cmake -S cef-spike -B cef-spike/build
-          -G "Visual Studio 17 2022" -A x64
+        shell: pwsh
+        run: |
+          $stepStart = Get-Date
+          Write-Host "Step started: $($stepStart.ToString('o'))"
+          cmake -S cef-spike -B cef-spike/build -G "Visual Studio 17 2022" -A x64
+          if ($LASTEXITCODE -ne 0) { throw "CMake configure failed ($LASTEXITCODE)" }
+          $elapsed = (Get-Date) - $stepStart
+          Write-Host "Step finished: $((Get-Date).ToString('o')) elapsed $($elapsed.TotalSeconds)s"
 
       - name: Build Release
-        run: cmake --build cef-spike/build --config Release --parallel
+        shell: pwsh
+        run: |
+          $stepStart = Get-Date
+          Write-Host "Step started: $($stepStart.ToString('o'))"
+          cmake --build cef-spike/build --config Release --parallel
+          if ($LASTEXITCODE -ne 0) { throw "CMake build failed ($LASTEXITCODE)" }
+          $elapsed = (Get-Date) - $stepStart
+          Write-Host "Step finished: $((Get-Date).ToString('o')) elapsed $($elapsed.TotalSeconds)s"
 
       - name: Stage artifact
         shell: pwsh
         run: |
+          $stepStart = Get-Date
+          Write-Host "Step started: $($stepStart.ToString('o'))"
           New-Item -ItemType Directory -Force stage | Out-Null
           Copy-Item cef-spike/build/Release/mewpaw_cef_spike.exe stage/
           Copy-Item cef-spike/cef/Release/* stage/ -Recurse `
@@ -71,10 +103,16 @@ jobs:
           This is the engine spike (windowless render + hooks test),
           not the finished browser. See cef-spike/SPIKE-REPORT.md.
           "@ | Set-Content stage/README.txt
-          Compress-Archive stage/* mewpaw-cef-spike-windows-x64.zip
+          $stageBytes = (Get-ChildItem stage -Recurse -File |
+            Measure-Object Length -Sum).Sum
+          Write-Host "Staged $stageBytes bytes in stage/"
+          $elapsed = (Get-Date) - $stepStart
+          Write-Host "Step finished: $((Get-Date).ToString('o')) elapsed $($elapsed.TotalSeconds)s"
 
+      # upload-artifact zips the folder itself; no Compress-Archive needed
+      # (that was slow on the large CEF binaries).
       - uses: actions/upload-artifact@v4
         with:
           name: mewpaw-cef-spike-windows-x64
-          path: mewpaw-cef-spike-windows-x64.zip
+          path: stage
           if-no-files-found: error
