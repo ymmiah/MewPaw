@@ -9,7 +9,7 @@
 **Security and privacy first. PawShield protection built in.
 An AI that works locally, in a sandbox, with receipts.**
 
-*Build. Automate. Evolve.*
+*Browse safe. Stay private.*
 
 [![Licence: AGPL-3.0-only](https://img.shields.io/badge/licence-AGPL--3.0--only-8B5CF6?style=for-the-badge)](LICENSE)
 [![Status: MVP in progress](https://img.shields.io/badge/status-MVP%20in%20progress-8B5CF6?style=for-the-badge)](#-honest-status)
@@ -226,6 +226,6 @@ ship with builds.
 
 **MewPaw** — the browser by [Mewlith](https://mewlith.com)
 
-*Build. Automate. Evolve.*
+*Browse safe. Stay private.*
 
 </div>
