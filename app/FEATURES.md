@@ -28,6 +28,17 @@ tested on real platforms. Evidence = test names in `tests/v1.test.js`
 | Assets (logo, sounds, update video) present | smoke: file checks |
 | Shell UI hooks (modals, buttons) present | smoke: feature checks |
 
+## Verified in MVP core (src/, automated tests)
+Evidence: `../src/tests/pawshield.test.js` (18/18).
+- Filter-list parsing: domain-anchored, wildcard/separator, regex,
+  exception and important rules
+- Rule options: third-party, resource type, per-source-domain
+- Cosmetic rules with per-site exceptions
+- Settings store: global level, per-site toggles remembered per domain,
+  subdomain inheritance, shields-down + one-tap restore, serialise
+  round-trip with junk dropped, brief-panel counts never invented
+- Not yet wired into the engine; list fetching/updating not built
+
 ## Working in shell, manual/demo only (not automated)
 - Tabs, address bar, back/forward, bookmarks, theme switch, launch
   animation, update popup + video, security-alert sound, backup

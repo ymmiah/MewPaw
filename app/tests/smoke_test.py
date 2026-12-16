@@ -2,7 +2,7 @@
 """Smoke test: files, themes, PawShield levels, assets exist. No deps."""
 import pathlib, sys
 root = pathlib.Path(__file__).resolve().parent.parent
-html = (root / "index.html").read_text()
+html = (root / "index.html").read_text(encoding="utf-8")
 checks = []
 def check(name, ok): checks.append((name, bool(ok)))
 for f in ["index.html","server.py","pages/start.html","pages/demo.html",

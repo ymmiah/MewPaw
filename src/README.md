@@ -1,0 +1,38 @@
+# MewPaw MVP source layout
+
+*Browse safe. Stay private.*
+
+This folder is where the real browser grows, piece by piece, each piece
+tested before it is wired into the engine. The shell prototype in
+[`../app/`](../app) stays the visual reference; the engine spike in
+[`../cef-spike/`](../cef-spike) proved the desktop engine primitives.
+
+## Layout
+
+| Folder | What lives there | Status |
+|---|---|---|
+| `pawshield/` | Filter-list engine (network + cosmetic rules, exceptions, options) and the settings store (global level, per-site toggles, brief-panel data) | ✅ Built + tested |
+| `antiphishing/` | Lookalike/domain-age engine — currently in `app/js/`, moves here when list fetching lands | 🔄 In shell |
+| `downloads/` | Segmented download engine + quarantine verdicts — UI logic currently in `app/js/` | 🔄 In shell |
+| `fingerprint/` | Signal bucketing + fingerprint test — currently in `app/js/` | 🔄 In shell |
+| `vault/` | Master-password vault, encrypted backup/import/export | ⏳ Planned |
+| `agent/` | Permission broker for agent browsing in a separate sandbox profile | ⏳ Planned |
+| `platform/` | Per-platform shells: desktop (engine component), Android, iOS (system web engine, best-possible PawShield, limits labelled) | ⏳ Planned |
+| `tests/` | Node test suites for everything in `src/` | ✅ Running |
+
+## Rules
+
+- No feature is advertised until it is verified working on that
+  platform (feature matrix with evidence).
+- Counts the platform cannot report exactly are labelled estimated,
+  never invented.
+- Demo/mock data is labelled in the UI.
+- Security and privacy only: no VPN, no wallet, no Rewards.
+
+## Tests
+
+```bash
+node src/tests/pawshield.test.js   # PawShield filter list + settings
+node app/tests/v1.test.js          # shell v1
+python3 app/tests/smoke_test.py    # shell smoke
+```

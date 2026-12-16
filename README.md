@@ -221,6 +221,7 @@ never hidden or faked.
 | Engine spike (`cef-spike/`) | ✅ Proven | Real engine rendered a page, blocked tracker/ad requests, hid an ad banner, honoured the per-site tracking toggle, agent control with **no open debugging port** — see [`cef-spike/SPIKE-REPORT.md`](cef-spike/SPIKE-REPORT.md) |
 | Desktop build in CI | 🔄 In progress | [`.github/workflows/windows-build.yml`](.github/workflows/windows-build.yml) |
 | MVP browser | 🔄 In progress | Shell wired to the real engine |
+| PawShield core (`src/`) | ✅ Built + tested | Filter-list engine (network/cosmetic rules, exceptions, per-site options) + settings store (levels, per-site toggles, brief-panel data) — **18/18 tests pass**; not yet wired into the engine |
 | Android / iOS apps | ⏳ Not yet | Planned after desktop MVP; iOS reduced PawShield labelled (see Platforms) |
 | Production sandbox, passkeys, codecs, DRM, extensions, sync | ⏳ Not yet | Labelled, never marketed as done |
 
