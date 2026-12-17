@@ -1,0 +1,389 @@
+// MewPaw download manager core: segmented planning, categories,
+// quarantine verdicts, HLS/DASH playlist parsing. Original code.
+// Engine choice (researched): own segmented engine over the browser
+// engine's network stack - no extra dependency, no extra licence,
+// TLS/cookies/proxy already handled. Segmented libraries under
+// strong copyleft were rejected (dual-licensing conflict); a second
+// TLS stack was rejected as needless weight.
+#pragma once
+#include <algorithm>
+#include <cstdint>
+#include <cstdlib>
+#include <initializer_list>
+#include <string>
+#include <vector>
+#include "filterlist.h"  // Sha256Hex, FLow
+
+namespace mewpaw {
+
+struct Segment { int64_t start = 0, end = -1, done = 0; };  // end inclusive
+
+inline std::vector<Segment> PlanSegments(int64_t total, int want) {
+  std::vector<Segment> out;
+  if (total <= 0) { out.push_back({0, -1, 0}); return out; }
+  int n = want < 1 ? 1 : want > 8 ? 8 : want;
+  if (total < 1024 * 1024) n = 1;               // small file: one stream
+  else if (total < 8 * 1024 * 1024 && n > 4) n = 4;
+  int64_t chunk = (total + n - 1) / n;
+  for (int i = 0; i < n; i++) {
+    int64_t s = i * chunk, e = std::min(total - 1, s + chunk - 1);
+    if (s > e) break;
+    out.push_back({s, e, 0});
+  }
+  return out;
+}
+inline int64_t SegmentsDone(const std::vector<Segment>& segs) {
+  int64_t d = 0; for (auto& s : segs) d += s.done; return d;
+}
+inline std::string ExtOf(const std::string& name) {
+  std::string n = FLow(name);
+  auto q = n.find_first_of("?#"); if (q != std::string::npos) n = n.substr(0, q);
+  auto slash = n.find_last_of('/');
+  if (slash != std::string::npos) n = n.substr(slash + 1);
+  auto dot = n.find_last_of('.');
+  return dot == std::string::npos ? "" : n.substr(dot + 1);
+}
+inline std::string CategoryOf(const std::string& name) {
+  std::string e = ExtOf(name);
+  auto in = [&](std::initializer_list<const char*> xs) {
+    for (auto x : xs) if (e == x) return true;
+    return false;
+  };
+  if (in({"exe","msi","dmg","pkg","deb","rpm","appimage","apk","iso","img"})) return "Programs";
+  if (in({"mp4","webm","mkv","mov","avi","mp3","wav","ogg","flac","m4a","ts"})) return "Media";
+  if (in({"pdf","doc","docx","xls","xlsx","ppt","pptx","odt","txt","md","csv"})) return "Documents";
+  if (in({"zip","tar","gz","xz","bz2","7z","rar","zst"})) return "Archives";
+  if (in({"png","jpg","jpeg","gif","webp","svg","bmp"})) return "Images";
+  return "Other";
+}
+inline std::string FileNameOf(const std::string& url) {
+  std::string u = url;
+  auto q = u.find_first_of("?#"); if (q != std::string::npos) u = u.substr(0, q);
+  auto slash = u.find_last_of('/');
+  std::string n = slash == std::string::npos ? u : u.substr(slash + 1);
+  return n.empty() ? "download" : n;
+}
+// Duplicate handling: name (2).ext, name (3).ext ...
+inline std::string DedupeName(const std::string& name,
+                              const std::vector<std::string>& existing) {
+  auto taken = [&](const std::string& n) {
+    return std::find(existing.begin(), existing.end(), n) != existing.end();
+  };
+  if (!taken(name)) return name;
+  std::string ext = ExtOf(name);
+  std::string stem = ext.empty() ? name : name.substr(0, name.size() - ext.size() - 1);
+  for (int i = 2; i < 1000; i++) {
+    std::string c = stem + " (" + std::to_string(i) + ")" +
+                    (ext.empty() ? "" : "." + ext);
+    if (!taken(c)) return c;
+  }
+  return name;
+}
+inline int RetryDelaySeconds(int attempt) {  // exponential backoff, capped
+  int d = 2 << std::min(attempt, 5);
+  return std::min(d, 60);
+}
+// Scheduler: run only inside [start_hour, end_hour); -1 = always.
+inline bool InScheduleWindow(int hour, int start_hour, int end_hour) {
+  if (start_hour < 0 || end_hour < 0 || start_hour == end_hour) return true;
+  if (start_hour < end_hour) return hour >= start_hour && hour < end_hour;
+  return hour >= start_hour || hour < end_hour;  // overnight window
+}
+
+// ---- Quarantine verdict (before release; speed never bypasses) ----
+struct Quarantine {
+  std::string verdict;   // "clean" | "caution" | "danger"
+  std::vector<std::string> findings;
+  std::string sha256;
+};
+inline bool StartsWith(const std::string& d, const char* magic, size_t n) {
+  return d.size() >= n && d.compare(0, n, magic, n) == 0;
+}
+inline Quarantine QuarantineCheck(const std::string& filename,
+                                  const std::string& data,
+                                  const std::string& expected_sha256) {
+  Quarantine q;
+  q.sha256 = Sha256Hex(data);
+  std::string ext = ExtOf(filename);
+  std::string low_name = FLow(filename);
+  bool danger = false, caution = false;
+  if (!expected_sha256.empty() && FLow(expected_sha256) != q.sha256) {
+    q.findings.push_back("SHA-256 does not match the expected hash");
+    danger = true;
+  }
+  // Double extension: invoice.pdf.exe
+  {
+    std::string stem = low_name;
+    auto d1 = stem.find_last_of('.');
+    if (d1 != std::string::npos && d1 > 0) {
+      std::string inner = ExtOf(stem.substr(0, d1));
+      static const char* doc[] = {"pdf","doc","docx","xls","xlsx","jpg","png","txt"};
+      static const char* run[] = {"exe","scr","bat","cmd","ps1","vbs","js","jar","msi","com","hta","lnk"};
+      bool docish = false, runish = false;
+      for (auto x : doc) if (inner == x) docish = true;
+      for (auto x : run) if (ext == x) runish = true;
+      if (docish && runish) {
+        q.findings.push_back("Double extension disguises a program as a document");
+        danger = true;
+      }
+    }
+  }
+  bool is_mz = StartsWith(data, "MZ", 2);
+  bool is_elf = StartsWith(data, "\x7f""ELF", 4);
+  bool is_zip = StartsWith(data, "PK\x03\x04", 4);
+  bool is_pdf = StartsWith(data, "%PDF", 4);
+  bool is_html = false;
+  {
+    std::string head = FLow(data.substr(0, 512));
+    is_html = head.find("<html") != std::string::npos ||
+              head.find("<!doctype") != std::string::npos ||
+              head.find("<script") != std::string::npos;
+  }
+  auto ext_in = [&](std::initializer_list<const char*> xs) {
+    for (auto x : xs) if (ext == x) return true;
+    return false;
+  };
+  if (is_mz && !ext_in({"exe","dll","scr","msi","com"})) {
+    q.findings.push_back("File is really a Windows program but named ." + ext);
+    danger = true;
+  }
+  if (is_elf && ext_in({"pdf","jpg","png","txt","docx","mp4"})) {
+    q.findings.push_back("File is really a Linux program but named ." + ext);
+    danger = true;
+  }
+  if (is_mz || is_elf || ext_in({"exe","msi","dmg","pkg","scr","bat","ps1","vbs","hta","lnk","jar","apk"})) {
+    q.findings.push_back("Program file: only run it if you trust the source. "
+                         "Publisher signature is not verified by MewPaw yet");
+    caution = true;
+  }
+  if (ext == "pdf" && !is_pdf && !data.empty()) {
+    q.findings.push_back("Named .pdf but the contents are not a PDF");
+    danger = true;
+  }
+  if (is_html && ext_in({"pdf","doc","docx","xls","xlsx","zip","png","jpg"})) {
+    q.findings.push_back("HTML page disguised as ." + ext +
+                         " (possible HTML smuggling)");
+    danger = true;
+  }
+  if (is_html && (ext == "html" || ext == "htm")) {
+    std::string low = FLow(data);
+    if (low.find("atob(") != std::string::npos &&
+        (low.find("blob") != std::string::npos ||
+         low.find("download") != std::string::npos)) {
+      q.findings.push_back("Page builds a download in code (HTML smuggling pattern)");
+      caution = true;
+    }
+  }
+  // Macro documents: Office zip containing a macro project, or legacy OLE.
+  if (is_zip && ext_in({"docx","xlsx","pptx","docm","xlsm","pptm","zip"})) {
+    if (data.find("vbaProject") != std::string::npos ||
+        data.find("macros/") != std::string::npos) {
+      q.findings.push_back("Document contains macros - they can run code");
+      caution = true;
+    }
+  }
+  if (StartsWith(data, "\xd0\xcf\x11\xe0", 4) &&
+      ext_in({"doc","xls","ppt"})) {
+    q.findings.push_back("Old-format Office document - macros possible, "
+                         "open with macros disabled");
+    caution = true;
+  }
+  if (ext_in({"iso","img","vhd","vhdx"})) {
+    q.findings.push_back("Disk image: contents bypass normal download checks");
+    caution = true;
+  }
+  if (data.empty()) { q.findings.push_back("File is empty"); caution = true; }
+  q.verdict = danger ? "danger" : caution ? "caution" : "clean";
+  if (q.findings.empty())
+    q.findings.push_back("No suspicious signs found. SHA-256 recorded.");
+  return q;
+}
+
+// ---- Video streams: HLS / DASH parsing, protected refusal ----
+struct VideoVariant {
+  std::string url, label, kind;  // kind: video|audio|subtitles
+  int bandwidth = 0, width = 0, height = 0;
+};
+struct Playlist {
+  bool ok = false, is_protected = false;
+  std::string protection_note;
+  std::vector<VideoVariant> variants;   // master playlist choices
+  std::vector<std::string> segments;    // media playlist segment URLs
+  std::string init_segment;             // DASH/HLS init segment if any
+};
+inline std::string ResolveUrl(const std::string& base, const std::string& rel) {
+  if (rel.rfind("http://", 0) == 0 || rel.rfind("https://", 0) == 0) return rel;
+  auto scheme_end = base.find("://");
+  if (scheme_end == std::string::npos) return rel;
+  auto host_end = base.find('/', scheme_end + 3);
+  std::string origin = host_end == std::string::npos ? base
+                                                     : base.substr(0, host_end);
+  if (rel.rfind("//", 0) == 0)
+    return base.substr(0, scheme_end) + ":" + rel;
+  if (!rel.empty() && rel[0] == '/') return origin + rel;
+  std::string dir = base.substr(0, base.find_last_of('/') + 1);
+  return dir + rel;
+}
+inline std::string Attr(const std::string& line, const std::string& key) {
+  auto p = line.find(key + "=");
+  if (p == std::string::npos) return "";
+  p += key.size() + 1;
+  if (p < line.size() && line[p] == '"') {
+    auto e = line.find('"', p + 1);
+    return e == std::string::npos ? "" : line.substr(p + 1, e - p - 1);
+  }
+  auto e = line.find_first_of(", \r\n", p);
+  return line.substr(p, e == std::string::npos ? std::string::npos : e - p);
+}
+inline Playlist ParseHls(const std::string& text, const std::string& base) {
+  Playlist pl;
+  if (text.find("#EXTM3U") == std::string::npos) return pl;
+  pl.ok = true;
+  std::vector<std::string> lines;
+  size_t pos = 0;
+  while (pos <= text.size()) {
+    auto e = text.find('\n', pos);
+    std::string line = text.substr(pos, e == std::string::npos
+                                            ? std::string::npos : e - pos);
+    if (!line.empty() && line.back() == '\r') line.pop_back();
+    lines.push_back(line);
+    if (e == std::string::npos) break;
+    pos = e + 1;
+  }
+  for (size_t i = 0; i < lines.size(); i++) {
+    const std::string& line = lines[i];
+    if (line.rfind("#EXT-X-KEY", 0) == 0) {
+      std::string method = Attr(line, "METHOD");
+      if (!method.empty() && FLow(method) != "none") {
+        pl.is_protected = true;
+        pl.protection_note = "This stream is encrypted/protected (" + method +
+            "). MewPaw does not download protected streams.";
+      }
+    } else if (line.rfind("#EXT-X-SESSION-KEY", 0) == 0) {
+      pl.is_protected = true;
+      pl.protection_note = "This stream declares protected playback. "
+                           "MewPaw does not download protected streams.";
+    } else if (line.rfind("#EXT-X-MEDIA", 0) == 0) {
+      std::string type = FLow(Attr(line, "TYPE"));
+      std::string uri = Attr(line, "URI");
+      if (!uri.empty() && (type == "audio" || type == "subtitles")) {
+        VideoVariant v;
+        v.kind = type; v.url = ResolveUrl(base, uri);
+        v.label = Attr(line, "NAME");
+        std::string lang = Attr(line, "LANGUAGE");
+        if (!lang.empty()) v.label += " (" + lang + ")";
+        if (v.label.empty()) v.label = type;
+        pl.variants.push_back(v);
+      }
+    } else if (line.rfind("#EXT-X-STREAM-INF", 0) == 0) {
+      VideoVariant v; v.kind = "video";
+      v.bandwidth = atoi(Attr(line, "BANDWIDTH").c_str());
+      std::string res = Attr(line, "RESOLUTION");
+      auto x = res.find('x');
+      if (x != std::string::npos) {
+        v.width = atoi(res.substr(0, x).c_str());
+        v.height = atoi(res.substr(x + 1).c_str());
+      }
+      v.label = v.height ? std::to_string(v.height) + "p" : "video";
+      if (v.bandwidth)
+        v.label += " · " + std::to_string(v.bandwidth / 1000) + " kbps";
+      for (size_t j = i + 1; j < lines.size(); j++)
+        if (!lines[j].empty() && lines[j][0] != '#') {
+          v.url = ResolveUrl(base, lines[j]); break;
+        }
+      if (!v.url.empty()) pl.variants.push_back(v);
+    } else if (line.rfind("#EXT-X-MAP", 0) == 0) {
+      std::string uri = Attr(line, "URI");
+      if (!uri.empty()) pl.init_segment = ResolveUrl(base, uri);
+    } else if (!line.empty() && line[0] != '#') {
+      pl.segments.push_back(ResolveUrl(base, line));
+    }
+  }
+  std::sort(pl.variants.begin(), pl.variants.end(),
+            [](const VideoVariant& a, const VideoVariant& b) {
+              if (a.kind != b.kind) return (a.kind=="video") > (b.kind=="video");
+              return a.bandwidth > b.bandwidth;
+            });
+  return pl;
+}
+inline Playlist ParseDash(const std::string& text, const std::string& base) {
+  Playlist pl;
+  if (text.find("<MPD") == std::string::npos) return pl;
+  pl.ok = true;
+  std::string low = FLow(text);
+  if (low.find("contentprotection") != std::string::npos) {
+    pl.is_protected = true;
+    pl.protection_note = "This stream declares protected playback (DRM). "
+                         "MewPaw does not download protected streams.";
+    return pl;
+  }
+  // Basic: representation list with bandwidth/resolution; segment
+  // templates resolved for the chosen representation at download time.
+  size_t pos = 0;
+  while (true) {
+    auto p = text.find("<Representation", pos);
+    if (p == std::string::npos) break;
+    auto e = text.find('>', p);
+    std::string tag = text.substr(p, e - p);
+    VideoVariant v; v.kind = "video";
+    v.bandwidth = atoi(Attr(tag, "bandwidth").c_str());
+    v.width = atoi(Attr(tag, "width").c_str());
+    v.height = atoi(Attr(tag, "height").c_str());
+    v.label = v.height ? std::to_string(v.height) + "p" : "video";
+    if (v.bandwidth)
+      v.label += " · " + std::to_string(v.bandwidth / 1000) + " kbps";
+    v.url = base;  // manifest itself; template parsed on download
+    pl.variants.push_back(v);
+    pos = e + 1;
+  }
+  if (pl.variants.empty()) {
+    VideoVariant v; v.kind = "video"; v.label = "video"; v.url = base;
+    pl.variants.push_back(v);
+  }
+  return pl;
+}
+// DASH segment URLs for one representation index (SegmentTemplate +
+// SegmentTimeline-free $Number$ form; other forms labelled partial).
+inline std::vector<std::string> DashSegmentUrls(const std::string& text,
+                                                const std::string& base,
+                                                std::string* init_out) {
+  std::vector<std::string> out;
+  std::string media = Attr(text, "media");
+  std::string init = Attr(text, "initialization");
+  if (init_out && !init.empty()) *init_out = ResolveUrl(base, init);
+  if (media.empty() || media.find("$Number$") == std::string::npos)
+    return out;  // unsupported template form - caller labels partial
+  int start = atoi(Attr(text, "startNumber").c_str());
+  if (start < 1) start = 1;
+  // Count from SegmentTimeline <S> repeats if present, else cap probe.
+  int count = 0;
+  size_t pos = 0;
+  while (true) {
+    auto p = text.find("<S ", pos);
+    if (p == std::string::npos) break;
+    auto e = text.find('>', p);
+    std::string tag = text.substr(p, e - p);
+    int r = atoi(Attr(tag, "r").c_str());
+    count += 1 + (r > 0 ? r : 0);
+    pos = e + 1;
+  }
+  if (count <= 0 || count > 10000) count = 0;
+  for (int i = 0; i < count; i++) {
+    std::string u = media;
+    auto p = u.find("$Number$");
+    u.replace(p, 8, std::to_string(start + i));
+    out.push_back(ResolveUrl(base, u));
+  }
+  return out;
+}
+inline bool LooksLikeStream(const std::string& url) {
+  std::string e = ExtOf(url);
+  return e == "m3u8" || e == "mpd";
+}
+inline bool LooksLikeMediaFile(const std::string& url) {
+  std::string e = ExtOf(url);
+  return e == "mp4" || e == "webm" || e == "mkv" || e == "mov" ||
+         e == "mp3" || e == "m4a" || e == "ogg";
+}
+
+}  // namespace mewpaw

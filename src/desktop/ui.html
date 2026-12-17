@@ -72,6 +72,17 @@ h3{font-size:13px;margin:16px 0 9px;color:var(--muted);text-transform:uppercase;
 .entry button{border:1px solid var(--violet);border-radius:999px;padding:4px 10px;font-size:11.5px}
 .entry button.del{border-color:var(--border);color:var(--muted)}
 #update video{width:100%;border-radius:12px;margin:8px 0;background:var(--input)}
+.dlItem{border:1px solid var(--border);border-radius:12px;padding:9px 10px;margin:7px 0;font-size:12.5px}
+.dlItem b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dlItem small{color:var(--muted);display:block;margin:2px 0;line-height:1.45}
+.dlBar{height:8px;background:var(--panel2);border-radius:99px;overflow:hidden;margin:6px 0}
+.dlBar i{display:block;height:100%;background:linear-gradient(90deg,var(--violet),var(--violet2))}
+.dlItem .row{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}
+.dlItem button{border:1px solid var(--violet);border-radius:999px;padding:4px 11px;font-size:11.5px}
+.dlItem button.del{border-color:var(--border);color:var(--muted)}
+.verdict-clean{color:var(--good);font-weight:700}.verdict-caution{color:#f59e0b;font-weight:700}.verdict-danger{color:#f87171;font-weight:700}
+#dlGraph{width:100%;height:54px;background:var(--input);border:1px solid var(--border);border-radius:12px;margin-top:6px}
+#videoPop{border:1.5px solid var(--violet)}
 .filterBtn{width:100%;margin-top:10px;padding:9px;border-radius:12px;border:1px solid var(--border);font-size:12.5px;color:var(--muted)}
 /* dock */
 #dock{display:flex;align-items:center;justify-content:center;background:var(--bg);padding:6px;height:100%}
@@ -156,6 +167,30 @@ h3{font-size:13px;margin:16px 0 9px;color:var(--muted);text-transform:uppercase;
   </div>
   <p id="vaultMsg"></p>
  </div>
+ <div class="vault" id="videoPop" style="display:none">
+  <h4><img class="logo" alt=""> ⬇ Download video</h4>
+  <p id="videoMsg"></p>
+  <div id="videoVariants"></div>
+  <div class="row"><button class="act" onclick="send('video-off-site')">Off for this site</button>
+  <button class="act" onclick="send('video-off-global')">Off everywhere</button>
+  <button class="act" onclick="send('video-dismiss')">Dismiss</button></div>
+  <p>Supported streams only. Protected/DRM videos are refused — no circumvention. You are responsible for rights and site terms.</p>
+ </div>
+ <div class="vault" id="downloadsBox">
+  <h4><img class="logo" alt=""> Downloads</h4>
+  <p>Segmented multi-connection, pause/resume across restarts, queue of 2, categories, SHA-256 + PawShield quarantine verdict before release.</p>
+  <div class="row"><input id="dlUrl" placeholder="Paste a download address…" style="flex:2">
+  <button class="act primary" onclick="dlAdd()">Download</button></div>
+  <canvas id="dlGraph" width="260" height="54"></canvas>
+  <div id="dlList"></div>
+  <p id="dlMsg"></p>
+  <h3>Speed &amp; schedule</h3>
+  <div class="row"><input id="dlSpeed" type="number" min="0" placeholder="Limit KB/s (0 = none)">
+  <input id="dlFrom" type="number" min="-1" max="23" placeholder="From hour">
+  <input id="dlTo" type="number" min="-1" max="23" placeholder="To hour"></div>
+  <button class="act" style="width:100%" onclick="dlSettings()">Save download settings</button>
+  <button class="act" style="width:100%" id="videoToggleBtn" onclick="send(window._videoPopup?'video-off-global':'video-on')"></button>
+ </div>
  <div class="vault">
   <h4><img class="logo" alt=""> Passkeys</h4>
   <p id="passkeyStatus">Check whether this device can create/use passkeys. Private keys stay with the device — MewPaw never sees or stores them, and cannot list or delete device passkeys; manage those in your device settings and on each site. Record passkeys you create in the vault above.</p>
@@ -213,6 +248,49 @@ function renderVault(){const q=(document.getElementById('vaultSearch').value||''
   (e.type==='passkey'?'':`<button onclick="send('vault-fill|${enc(e.id)}')">Fill</button>`)+
   `<button class="del" onclick="send('vault-delete|${enc(e.id)}')">Delete</button></div>`).join('')
   :'<p>No entries yet.</p>'}
+function dlAdd(){const u=document.getElementById('dlUrl').value.trim();if(u)send('dl-add|'+enc(u));document.getElementById('dlUrl').value=''}
+function dlSettings(){const g=id=>enc(document.getElementById(id).value||'-1');
+ send('dl-settings|'+[enc(document.getElementById('dlSpeed').value||'0'),g('dlFrom'),g('dlTo')].join('|'))}
+const fmtB=n=>n<1024?n+' B':n<1048576?(n/1024).toFixed(1)+' KB':n<1073741824?(n/1048576).toFixed(1)+' MB':(n/1073741824).toFixed(2)+' GB';
+function renderDownloads(s){
+ document.getElementById('dlMsg').textContent=s.dlMsg||'';
+ window._videoPopup=s.videoPopup;
+ document.getElementById('videoToggleBtn').textContent=s.videoPopup?'⬇ Video popup ON — tap to turn off everywhere':'⬇ Video popup OFF — tap to turn on';
+ const list=s.downloads||[];
+ document.getElementById('dlList').innerHTML=list.length?list.map(d=>{
+  const pct=d.total>0?Math.min(100,Math.round(d.done/d.total*100)):0;
+  let btns='';
+  if(d.status==='downloading'||d.status==='queued'||d.status==='scheduled')
+    btns=`<button onclick="send('dl-pause|${enc(d.id)}')">Pause</button>`;
+  if(d.status==='paused'||d.status==='error')
+    btns=`<button onclick="send('dl-resume|${enc(d.id)}')">Resume</button>`;
+  if(d.status==='quarantine')
+    btns=`<button onclick="send('dl-release|${enc(d.id)}')">${d.verdict==='danger'?'Release anyway':'Release'}</button>`;
+  btns+=`<button class="del" onclick="send('dl-cancel|${enc(d.id)}')">Remove</button>`;
+  return `<div class="dlItem"><b>${esc(d.name)}</b>
+   <small>${esc(d.category)} · ${esc(d.status)} · ${fmtB(d.done)}${d.total>0?' / '+fmtB(d.total)+' ('+pct+'%)':''}${d.speed?' · '+fmtB(d.speed)+'/s':''}</small>
+   <div class="dlBar"><i style="width:${pct}%"></i></div>
+   ${d.verdict?`<small class="verdict-${esc(d.verdict)}">PawShield: ${esc(d.verdict)}</small><small>${esc(d.findings)}</small><small>SHA-256 ${esc((d.sha256||'').slice(0,16))}…</small>`:''}
+   ${d.error?`<small>${esc(d.error)}</small>`:''}
+   ${d.status==='done'?`<small>Saved: ${esc(d.path)}</small>`:''}
+   <div class="row">${btns}</div></div>`}).join('')
+  :'<p>No downloads yet.</p>';
+ const cv=document.getElementById('dlGraph'),ctx=cv.getContext('2d');
+ ctx.clearRect(0,0,cv.width,cv.height);
+ const hist=(list.find(d=>d.hist&&d.hist.length>1)||{}).hist||[];
+ if(hist.length>1){const mx=Math.max(...hist,1);ctx.beginPath();
+  hist.forEach((v,i)=>{const x=i/(hist.length-1)*(cv.width-8)+4,y=cv.height-5-(v/mx)*(cv.height-12);
+   i?ctx.lineTo(x,y):ctx.moveTo(x,y)});
+  ctx.strokeStyle=getComputedStyle(document.documentElement).getPropertyValue('--violet')||'#8B5CF6';
+  ctx.lineWidth=2;ctx.stroke();
+  ctx.fillStyle='#9aa7bd';ctx.font='10px system-ui';
+  ctx.fillText('speed '+fmtB(hist[hist.length-1])+'/s',6,12);}
+ const v=s.video||{},pop=document.getElementById('videoPop');
+ pop.style.display=(v.msg||(v.variants||[]).length)?'block':'none';
+ document.getElementById('videoMsg').textContent=v.msg||'';
+ document.getElementById('videoVariants').innerHTML=(v.variants||[]).map((x,i)=>
+  `<div class="entry"><div><b>${x.kind==='audio'?'🔊':x.kind==='subtitles'?'💬':'🎬'} ${esc(x.label)}</b><small>${esc(x.kind)}</small></div><button onclick="send('video-download|${i}')">Download</button></div>`).join('');
+}
 function hideUpdate(){document.getElementById('update').classList.remove('on')}
 window.mewpawUpdate=()=>{document.getElementById('update').classList.add('on')};
 window.mewpawState=s=>{
@@ -259,6 +337,7 @@ window.mewpawState=s=>{
  if(s.updateAvailable){document.getElementById('updateTitle').textContent='MewPaw '+s.updateVersion+' ready';
   document.getElementById('updateText').textContent=(s.updateNotes||'')+' Signature verified. Update downloads, verifies hash, and stages it — nothing installs silently.';
   const v=document.getElementById('updateVideo'); if(v.paused)v.play().catch(()=>{})}
+ renderDownloads(s);
  document.getElementById('muteBtn').textContent=s.muted?'🔇 Sounds off — tap to unmute':'🔊 Sounds on — tap to mute';
  const dockOn=s.dock!==false, dt=document.getElementById('dockToggle');
  dt.setAttribute('aria-pressed',dockOn); dt.textContent=dockOn?'⌄':'⌃';

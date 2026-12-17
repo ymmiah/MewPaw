@@ -62,7 +62,22 @@ Evidence: `../cef-spike/SPIKE-REPORT.md`, `run-demo.log`, `run-off.log`,
   sandbox helper, download/permission handlers triggered, extensions,
   codecs, DRM (passkey probe built; real-device ceremony unverified)
 - Live domain-age (RDAP), CT logs, phishing blocklists, ML classifier
-- Real segmented downloading, hash computation, reputation service
+- Reputation service (hash computation + quarantine verdict built in desktop; see README)
 - AutoMoto offline tunnel (mock), OSINT data (placeholder), screenshot
 - Sync, extensions, anonymous browsing, mobile/tablet apps
 - Desktop vault/passkeys/signed updater built in `src/desktop/` (see README honest status); real-device passkey ceremony, production update signing key and install step still to verify
+
+## Desktop download manager + video popup (src/desktop/)
+Evidence: `../src/desktop/tests/downloads_test.cc` (44/44) + Linux
+selftest against a local range/playlist server.
+- Segment planning exact cover, categories, duplicate renaming,
+  retry backoff, scheduler windows (incl. overnight)
+- Quarantine: double extension, program-disguised-as-document,
+  HTML smuggling, macro documents, hash mismatch = danger;
+  programs/macros/disk images = caution; clean passes
+- HLS master variants (quality/audio/subtitles), media segments,
+  encrypted-stream refusal; DASH representations, protected refusal,
+  segment-template URLs
+- Partial/labelled: publisher signature not verified yet; DASH
+  segment forms beyond $Number$ labelled unsupported; live-site
+  video detection needs real-site verification

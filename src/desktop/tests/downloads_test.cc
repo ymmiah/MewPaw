@@ -1,0 +1,96 @@
+#include "../downloads.h"
+#include <cassert>
+#include <cstdio>
+int main() {
+  int n = 0;
+  auto check = [&](bool ok) { assert(ok); n++; };
+  // Segment planning covers exactly, no gaps/overlaps.
+  auto segs = mewpaw::PlanSegments(100 * 1024 * 1024, 8);
+  check(segs.size() == 8);
+  int64_t expect = 0;
+  for (auto& s : segs) { check(s.start == expect); expect = s.end + 1; }
+  check(expect == 100 * 1024 * 1024);
+  check(mewpaw::PlanSegments(500, 8).size() == 1);
+  check(mewpaw::PlanSegments(-1, 8).size() == 1);
+  check(mewpaw::CategoryOf("setup.exe") == "Programs");
+  check(mewpaw::CategoryOf("film.MP4?x=1") == "Media");
+  check(mewpaw::CategoryOf("report.pdf") == "Documents");
+  check(mewpaw::DedupeName("a.pdf", {"a.pdf", "a (2).pdf"}) == "a (3).pdf");
+  check(mewpaw::RetryDelaySeconds(0) == 2);
+  check(mewpaw::RetryDelaySeconds(99) == 60);
+  check(mewpaw::InScheduleWindow(3, 22, 6));    // overnight
+  check(!mewpaw::InScheduleWindow(12, 22, 6));
+  check(mewpaw::InScheduleWindow(12, -1, -1));
+  // Quarantine.
+  auto q1 = mewpaw::QuarantineCheck("invoice.pdf.exe", "MZ....", "");
+  check(q1.verdict == "danger");
+  auto q2 = mewpaw::QuarantineCheck("photo.jpg", "MZ....", "");
+  check(q2.verdict == "danger");
+  auto q3 = mewpaw::QuarantineCheck("doc.pdf", "<html><script>x</script>", "");
+  check(q3.verdict == "danger");
+  std::string zip = std::string("PK\x03\x04", 4) + "word/vbaProject.bin";
+  auto q4 = mewpaw::QuarantineCheck("letter.docx", zip, "");
+  check(q4.verdict == "caution");
+  auto q5 = mewpaw::QuarantineCheck("notes.txt", "hello", "");
+  check(q5.verdict == "clean" && q5.sha256.size() == 64);
+  auto q6 = mewpaw::QuarantineCheck("notes.txt", "hello",
+                                     std::string(64, '0'));
+  check(q6.verdict == "danger");  // hash mismatch
+  auto q7 = mewpaw::QuarantineCheck("setup.exe", "MZ....", "");
+  check(q7.verdict == "caution");
+  // HLS master with audio + subtitles.
+  std::string master =
+      "#EXTM3U\n"
+      "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a\",NAME=\"English\","
+      "LANGUAGE=\"en\",URI=\"audio/en.m3u8\"\n"
+      "#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"s\",NAME=\"Subs\","
+      "LANGUAGE=\"en\",URI=\"subs/en.m3u8\"\n"
+      "#EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=640x360\n360/index.m3u8\n"
+      "#EXT-X-STREAM-INF:BANDWIDTH=2500000,RESOLUTION=1280x720\n720/index.m3u8\n";
+  auto pl = mewpaw::ParseHls(master, "https://cdn.example.com/v/master.m3u8");
+  check(pl.ok && !pl.is_protected && pl.variants.size() == 4);
+  check(pl.variants[0].label.find("720p") == 0);  // best first
+  bool has_audio = false, has_subs = false;
+  for (auto& v : pl.variants) {
+    if (v.kind == "audio") has_audio = true;
+    if (v.kind == "subtitles") has_subs = true;
+    check(v.url.rfind("https://cdn.example.com/v/", 0) == 0);
+  }
+  check(has_audio && has_subs);
+  // HLS media playlist + protected refusal.
+  auto media = mewpaw::ParseHls(
+      "#EXTM3U\n#EXTINF:6,\nseg1.ts\n#EXTINF:6,\nseg2.ts\n",
+      "https://cdn.example.com/v/720/index.m3u8");
+  check(media.segments.size() == 2);
+  check(media.segments[0] == "https://cdn.example.com/v/720/seg1.ts");
+  auto prot = mewpaw::ParseHls(
+      "#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"key.bin\"\n#EXTINF:6,\nseg1.ts\n",
+      "https://cdn.example.com/v/index.m3u8");
+  check(prot.is_protected);
+  auto clear = mewpaw::ParseHls(
+      "#EXTM3U\n#EXT-X-KEY:METHOD=NONE\n#EXTINF:6,\nseg1.ts\n",
+      "https://cdn.example.com/v/index.m3u8");
+  check(!clear.is_protected);
+  // DASH protected + clear.
+  auto dash_prot = mewpaw::ParseDash(
+      "<MPD><Period><AdaptationSet><ContentProtection/></AdaptationSet>"
+      "</Period></MPD>", "https://cdn.example.com/manifest.mpd");
+  check(dash_prot.is_protected);
+  std::string dash =
+      "<MPD><Period><AdaptationSet>"
+      "<SegmentTemplate media=\"seg-$Number$.m4s\" "
+      "initialization=\"init.mp4\" startNumber=\"1\">"
+      "<SegmentTimeline><S t=\"0\" d=\"6000\" r=\"2\"/></SegmentTimeline>"
+      "</SegmentTemplate>"
+      "<Representation bandwidth=\"1500000\" width=\"1280\" height=\"720\"/>"
+      "</AdaptationSet></Period></MPD>";
+  auto dash_pl = mewpaw::ParseDash(dash, "https://cdn.example.com/v/manifest.mpd");
+  check(dash_pl.ok && !dash_pl.is_protected && dash_pl.variants.size() == 1);
+  std::string init;
+  auto urls = mewpaw::DashSegmentUrls(dash, "https://cdn.example.com/v/manifest.mpd", &init);
+  check(urls.size() == 3 && init == "https://cdn.example.com/v/init.mp4");
+  check(mewpaw::LooksLikeStream("https://x/a.m3u8?token=1"));
+  check(mewpaw::LooksLikeMediaFile("https://x/a.mp4"));
+  printf("DOWNLOADS TESTS %d/%d passed\n", n, n);
+  return 0;
+}
