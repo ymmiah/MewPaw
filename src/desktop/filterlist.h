@@ -228,7 +228,7 @@ inline std::string Sha256Hex(const std::string& data) {
                    0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19};
   std::string msg = data;
   uint64_t bits = (uint64_t)data.size() * 8;
-  msg += (char)0x80;
+  msg += static_cast<char>(-128);  // 0x80 padding byte; -128 avoids MSVC C4310
   while (msg.size() % 64 != 56) msg += (char)0;
   for (int i = 7; i >= 0; i--) msg += (char)(bits >> (i * 8));
   auto rotr = [](uint32_t x, int n) { return (x >> n) | (x << (32 - n)); };
