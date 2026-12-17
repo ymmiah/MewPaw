@@ -1,0 +1,170 @@
+<!doctype html><html lang="en" data-theme="midnight"><head><meta charset="utf-8">
+<title>MewPaw</title><style>
+*{box-sizing:border-box;margin:0;font-family:Inter,system-ui,"Segoe UI",sans-serif}
+:root,[data-theme=midnight]{--bg:#0D1117;--panel:#121826;--panel2:#171f31;--text:#F3F4F6;--muted:#9aa7bd;--violet:#8B5CF6;--violet2:#a78bfa;--border:#26314a;--input:#0a0e16;--good:#34d399}
+[data-theme=cloud]{--bg:#F3F4F6;--panel:#ffffff;--panel2:#eef0ff;--text:#0D1117;--muted:#5b6474;--violet:#8B5CF6;--violet2:#7c3aed;--border:#d8dce8;--input:#ffffff;--good:#059669}
+[data-theme=violet]{--bg:#1b1035;--panel:#25174a;--panel2:#2e1c5c;--text:#F3F4F6;--muted:#c4b5fd;--violet:#8B5CF6;--violet2:#c4b5fd;--border:#4c2f8f;--input:#170b30;--good:#34d399}
+body{background:var(--bg);color:var(--text);overflow:hidden;height:100vh}
+button{cursor:pointer;border:0;background:none;color:inherit;font:inherit}
+.panel{display:none;height:100%}.panel.on{display:block}
+/* launch animation */
+#splash{position:fixed;inset:0;background:var(--bg);z-index:50;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;animation:splashOut .4s ease 1.15s forwards}
+#splash img{width:74px;height:74px;border-radius:20px;animation:stamp .55s cubic-bezier(.2,1.6,.4,1)}
+#splash .ring{width:110px;height:110px;border:3px solid var(--violet);border-radius:50%;position:absolute;animation:ring .9s ease-out}
+@keyframes stamp{0%{transform:scale(2.2) rotate(-14deg);opacity:0}60%{transform:scale(.92)}100%{transform:scale(1)}}
+@keyframes ring{from{transform:scale(.5);opacity:1}to{transform:scale(1.5);opacity:0}}
+@keyframes splashOut{to{opacity:0;visibility:hidden}}
+@media(prefers-reduced-motion:reduce){#splash{animation:none;display:none}}
+/* top */
+#top{padding:6px 12px 8px;background:linear-gradient(180deg,var(--panel),var(--bg))}
+#tabs{display:flex;gap:6px;align-items:center;height:34px;overflow:hidden}
+.tab{display:flex;gap:8px;align-items:center;background:var(--panel2);border:1px solid var(--border);border-bottom:0;border-radius:12px 12px 0 0;padding:7px 12px;font-size:12.5px;max-width:230px;white-space:nowrap}
+.tab.active{background:var(--input);box-shadow:inset 0 2px 0 var(--violet)}
+.tab .x{color:var(--muted);padding:0 2px}.tab span{overflow:hidden;text-overflow:ellipsis}
+#newtab{font-size:18px;color:var(--muted);padding:2px 8px}
+#bar{display:flex;gap:10px;align-items:center}
+.brand{display:flex;align-items:center;gap:7px;font-weight:800;font-size:19px;letter-spacing:-.02em}
+.brand img{width:30px;height:30px;border-radius:9px}.brand i{color:var(--violet);font-style:normal}
+.nav{width:32px;height:32px;border-radius:50%;font-size:17px;color:var(--muted)}.nav:hover{background:var(--panel2);color:var(--text)}
+#addr{flex:1;display:flex;align-items:center;gap:9px;background:var(--input);border:1.5px solid var(--border);border-radius:999px;padding:0 16px;height:42px}
+#addr:focus-within{border-color:var(--violet);box-shadow:0 0 0 3px color-mix(in srgb,var(--violet) 25%,transparent)}
+#addr .lock{color:var(--muted);font-size:13px}
+#url{flex:1;background:none;border:0;outline:0;color:var(--text);font-size:14.5px}
+#shieldPill{display:flex;align-items:center;gap:7px;border:1.5px solid var(--violet);color:var(--text);border-radius:999px;padding:8px 15px;font-weight:700;font-size:13.5px;background:color-mix(in srgb,var(--violet) 14%,transparent)}
+#shieldPill b{background:var(--violet);color:#fff;border-radius:999px;padding:1px 8px}
+.dots{display:flex;gap:5px}.dots button{width:16px;height:16px;border-radius:50%;border:2px solid var(--border)}
+.dots [data-t=midnight]{background:#0D1117}.dots [data-t=cloud]{background:#F3F4F6}.dots [data-t=violet]{background:#8B5CF6}
+.dots button.on{border-color:var(--violet);transform:scale(1.15)}
+/* sidebar */
+#sidebar{padding:16px;background:var(--panel);border-left:1px solid var(--border);overflow-y:auto}
+.sb-head{display:flex;gap:11px;align-items:center}.sb-head img{width:38px;height:38px;border-radius:11px}
+.sb-head h2{font-size:17px}.sb-head p{color:var(--muted);font-size:12px}
+.scoreRow{display:flex;gap:16px;align-items:center;margin:18px 0}
+.ringWrap{position:relative;width:104px;height:104px;flex:none}
+.ringWrap svg{transform:rotate(-90deg)}.ringWrap .num{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center}
+.ringWrap .num b{font-size:30px}.ringWrap .num small{color:var(--muted)}
+.stats{font-size:13px;display:grid;gap:11px}.stats b{float:right;font-size:16px}.stats .good{color:var(--good);font-weight:700;float:right}
+h3{font-size:13px;margin:16px 0 9px;color:var(--muted);text-transform:uppercase;letter-spacing:.06em}
+.barRow{display:grid;grid-template-columns:82px 1fr 22px;gap:9px;align-items:center;font-size:12.5px;margin:7px 0}
+.track{height:7px;background:var(--panel2);border-radius:99px;overflow:hidden}.fill{height:100%;background:linear-gradient(90deg,var(--violet),var(--violet2));border-radius:99px;transition:width .4s}
+.toggle{width:100%;margin-top:14px;padding:11px;border-radius:13px;border:1.5px solid var(--violet);font-weight:700;font-size:13px}
+.toggle.off{border-color:#f59e0b;color:#f59e0b}
+.ask{margin-top:16px;background:var(--panel2);border:1px solid var(--border);border-radius:16px;padding:13px}
+.ask .who{display:flex;gap:9px;align-items:center;font-weight:700;font-size:14px}.ask .who img{width:30px;height:30px;border-radius:9px}
+.ask .who small{display:block;color:var(--muted);font-weight:500}
+.askRow{display:flex;gap:8px;margin-top:11px}.askRow input{flex:1;background:var(--input);border:1px solid var(--border);border-radius:999px;padding:9px 13px;color:var(--text);outline:0;font-size:13px}
+.askRow button{background:var(--violet);color:#fff;width:38px;border-radius:50%}
+.chips{display:flex;gap:7px;margin-top:10px;flex-wrap:wrap}.chips button{border:1px solid var(--border);border-radius:999px;padding:5px 11px;font-size:12px;color:var(--muted)}
+#toast{margin-top:12px;font-size:12.5px;color:var(--violet2);min-height:18px}
+.mute{margin-top:10px;font-size:12px;color:var(--muted)}
+/* dock */
+#dock{display:flex;align-items:center;justify-content:center;background:var(--bg);padding:6px}
+.dockPill{display:flex;gap:4px;background:var(--panel);border:1px solid var(--border);border-radius:20px;padding:6px 14px;box-shadow:0 8px 30px rgba(0,0,0,.35)}
+.tool{display:flex;flex-direction:column;align-items:center;gap:2px;padding:5px 13px;border-radius:14px;font-size:11px;color:var(--muted)}
+.tool:hover{background:var(--panel2);color:var(--text)}.tool svg{width:20px;height:20px;stroke:var(--violet2);fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.tool img{width:24px;height:24px;border-radius:7px}
+/* update popup */
+#update{position:fixed;right:14px;bottom:14px;width:280px;background:var(--panel);border:1.5px solid var(--violet);border-radius:18px;padding:14px;z-index:60;display:none;box-shadow:0 16px 44px rgba(0,0,0,.45)}
+#update.on{display:block}#update img{width:34px;height:34px;border-radius:10px;vertical-align:middle}
+#update p{font-size:12.5px;color:var(--muted);margin:8px 0}
+#update .row{display:flex;gap:8px}#update button{flex:1;padding:8px;border-radius:10px;border:1px solid var(--border);font-size:12.5px}
+#update .primary{background:var(--violet);color:#fff;border:0;font-weight:700}
+</style></head><body>
+<div id="splash"><div class="ring"></div><img class="logo" alt="MewPaw"><b style="font-size:22px">MewPaw<i style="color:var(--violet)">.</i></b><small style="color:var(--muted)">Browse safe. Stay private.</small></div>
+
+<section class="panel" id="p-top"><div id="top">
+ <div id="tabs"></div>
+ <div id="bar">
+  <div class="brand"><img class="logo" alt="">MewPaw<i>.</i></div>
+  <button class="nav" onclick="send('back')" title="Back">‹</button>
+  <button class="nav" onclick="send('forward')" title="Forward">›</button>
+  <button class="nav" onclick="send('reload')" title="Reload">↻</button>
+  <div id="addr"><span class="lock">🔒</span><input id="url" spellcheck="false" placeholder="Search or enter address"><button class="nav" onclick="send('reload')">↻</button></div>
+  <button id="shieldPill" onclick="send('shield')">🛡 PawShield <b id="pillScore">–</b></button>
+  <div class="dots" title="Theme: Midnight / Cloud / Electric Violet">
+    <button data-t="midnight" onclick="send('theme|midnight')"></button>
+    <button data-t="cloud" onclick="send('theme|cloud')"></button>
+    <button data-t="violet" onclick="send('theme|violet')"></button></div>
+  <button class="nav" onclick="send('tool|menu')">⋯</button>
+ </div></div></section>
+
+<section class="panel" id="p-sidebar"><div id="sidebar">
+ <div class="sb-head"><img class="logo" alt=""><div><h2>PawShield</h2><p>Privacy Report · <span id="host">—</span></p></div></div>
+ <div class="scoreRow"><div class="ringWrap">
+   <svg width="104" height="104"><circle cx="52" cy="52" r="45" stroke="var(--panel2)" stroke-width="9" fill="none"/>
+   <circle id="ring" cx="52" cy="52" r="45" stroke="var(--violet)" stroke-width="9" fill="none" stroke-linecap="round" stroke-dasharray="283" stroke-dashoffset="283"/></svg>
+   <div class="num"><b id="score">–</b><small>/ 100</small></div></div>
+  <div class="stats">
+   <div>👁 Trackers blocked <b id="blocked">0</b></div>
+   <div>🍪 Cookies <span class="good" id="cookies">Protected</span></div>
+   <div>🧬 Fingerprinting <span class="good" id="finger">Protected</span></div>
+   <div>✓ Allowed <b id="allowed">0</b></div></div></div>
+ <div id="verdict" style="font-weight:700;color:var(--violet2)"></div>
+ <h3>Breakdown</h3>
+ <div class="barRow"><span>Analytics</span><div class="track"><div class="fill" id="bAnalytics"></div></div><b id="nAnalytics">0</b></div>
+ <div class="barRow"><span>Advertising</span><div class="track"><div class="fill" id="bAdvertising"></div></div><b id="nAdvertising">0</b></div>
+ <div class="barRow"><span>Third-party</span><div class="track"><div class="fill" id="bThird"></div></div><b id="nThird">0</b></div>
+ <button class="toggle" id="toggleBtn" onclick="send('toggle-tracking')"></button>
+ <div class="ask"><div class="who"><img class="logo" alt=""><div>Ask AutoMoto<small>AI Privacy Assistant</small></div></div>
+  <div class="askRow"><input id="askInput" placeholder="Ask about trackers, cookies, privacy…"><button onclick="ask()">➤</button></div>
+  <div class="chips"><button onclick="askText('Why were these blocked?')">Why blocked?</button>
+  <button onclick="askText('Is this site safe?')">Is this site safe?</button></div>
+  <div id="toast"></div></div>
+ <button class="mute" id="muteBtn" onclick="send('mute')"></button>
+</div></section>
+
+<section class="panel" id="p-dock"><div id="dock"><div class="dockPill" id="dockPill"></div></div></section>
+
+<div id="update"><img class="logo" alt=""> <b>MewPaw update ready</b>
+ <p id="updateText">A new version is ready. (Demo popup — real updater next.)</p>
+ <div class="row"><button class="primary" onclick="hideUpdate();send('tool|update-now')">Update</button>
+ <button onclick="hideUpdate()">Later</button><button onclick="hideUpdate()">Skip</button></div></div>
+
+<script>
+const q=new URLSearchParams(location.search), panel=q.get('panel')||'top';
+document.getElementById('p-'+panel).classList.add('on');
+if(panel!=='top')document.getElementById('splash').remove();
+document.querySelectorAll('img.logo').forEach(im=>{im.onerror=()=>{im.onerror=null;im.src='../../app/assets/logo.webp'};im.src='logo.webp'});
+function send(req){if(window.cefQuery)cefQuery({request:req,onSuccess:()=>{},onFailure:()=>{}});else console.log(req)}
+const tools=[['eyedropper','Eyedropper','M14 4l6 6-9 9H5v-6zM12 6l6 6'],['osint','OSINT','M12 3a9 9 0 100 18 9 9 0 000-18zM3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18'],
+['network','Network','M4 18V8M10 18V4M16 18v-8M21 18H3'],['screenshot','Screenshot','M4 8h3l2-3h6l2 3h3v11H4zM12 16a3.5 3.5 0 100-7 3.5 3.5 0 000 7z'],
+['magnifier','Magnifier','M11 5a6 6 0 104 10l5 5M11 8v6M8 11h6'],['reader','Reader','M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6']];
+document.getElementById('dockPill').innerHTML=tools.map(t=>
+ `<button class="tool" onclick="send('tool|${t[0]}')"><svg viewBox="0 0 24 24"><path d="${t[2]}"/></svg>${t[1]}</button>`).join('')
+ +`<button class="tool" onclick="send('shield')"><img class="logo" alt="">PawShield</button>`;
+document.querySelectorAll('#dockPill img.logo').forEach(im=>{im.onerror=()=>{im.onerror=null;im.src='../../app/assets/logo.webp'};im.src='logo.webp'});
+const urlEl=document.getElementById('url');
+urlEl.addEventListener('keydown',e=>{if(e.key==='Enter')send('navigate|'+urlEl.value)});
+function ask(){askText(document.getElementById('askInput').value)}
+function askText(t){if(t)send('ask|'+t)}
+document.getElementById('askInput')?.addEventListener('keydown',e=>{if(e.key==='Enter')ask()});
+function hideUpdate(){document.getElementById('update').classList.remove('on')}
+window.mewpawUpdate=()=>{document.getElementById('update').classList.add('on')};
+window.mewpawState=s=>{
+ document.documentElement.dataset.theme=s.theme||'midnight';
+ document.querySelectorAll('.dots button').forEach(b=>b.classList.toggle('on',b.dataset.t===s.theme));
+ if(document.activeElement!==urlEl)urlEl.value=s.url||'';
+ document.getElementById('pillScore').textContent=s.score;
+ const tabs=document.getElementById('tabs');
+ tabs.innerHTML=(s.tabs||[]).map((t,i)=>`<div class="tab ${i===s.active?'active':''}" onclick="send('tab|${i}')"><span>${t.title||t.host||'New tab'}</span><button class="x" onclick="event.stopPropagation();send('closetab|${i}')">×</button></div>`).join('')
+  +`<button id="newtab" onclick="send('newtab')">+</button>`;
+ document.getElementById('host').textContent=s.host||'—';
+ document.getElementById('score').textContent=s.score;
+ document.getElementById('ring').style.strokeDashoffset=283-(283*s.score/100);
+ document.getElementById('blocked').textContent=s.blocked;
+ document.getElementById('allowed').textContent=s.allowed;
+ document.getElementById('verdict').textContent=s.verdict+(s.host?' · '+s.host:'');
+ const mx=Math.max(1,s.analytics,s.advertising,s.third);
+ for(const[k,v]of[['Analytics',s.analytics],['Advertising',s.advertising],['Third',s.third]]){
+   document.getElementById('n'+k).textContent=v;
+   document.getElementById('b'+k).style.width=(v/mx*100)+'%';}
+ const tb=document.getElementById('toggleBtn');
+ tb.textContent=s.tracking?'🛡 Tracking protection ON for this site — tap to turn off':'⚠ Tracking protection OFF for this site — tap to turn on';
+ tb.classList.toggle('off',!s.tracking);
+ document.getElementById('cookies').textContent=s.tracking?'Protected':'Off';
+ document.getElementById('finger').textContent=s.tracking?'Protected':'Off';
+ document.getElementById('toast').textContent=s.toast||'';
+ document.getElementById('muteBtn').textContent=s.muted?'🔇 Sounds off — tap to unmute':'🔊 Sounds on — tap to mute';
+};
+send('ready');
+</script></body></html>

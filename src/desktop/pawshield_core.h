@@ -20,6 +20,7 @@ struct PawShield {
     "quantserve.com","amazon-adsystem.com","taboola.com","outbrain.com"};
   std::map<std::string,bool> site_tracking; // host -> enabled (default true)
   int blocked_count=0, allowed_count=0;
+  int analytics_count=0, advertising_count=0, thirdparty_count=0;
   bool TrackingEnabledFor(const std::string& site) const {
     auto it=site_tracking.find(site); return it==site_tracking.end()||it->second;}
   void SetTracking(const std::string& site,bool on){site_tracking[site]=on;}
@@ -27,7 +28,11 @@ struct PawShield {
     std::string host=HostOf(url);
     if(host.empty()||host==top_site||HostMatches(host,top_site)){allowed_count++;return false;}
     if(!TrackingEnabledFor(top_site)){allowed_count++;return false;}
-    for(auto&d:blocked_domains) if(HostMatches(host,d)){blocked_count++;return true;}
+    for(auto&d:blocked_domains) if(HostMatches(host,d)){blocked_count++;
+      if(d.find("scorecard")!=std::string::npos||d.find("quantserve")!=std::string::npos)analytics_count++;
+      else if(d.find("ads")!=std::string::npos||d.find("doubleclick")!=std::string::npos||d.find("taboola")!=std::string::npos||d.find("outbrain")!=std::string::npos)advertising_count++;
+      else thirdparty_count++;
+      return true;}
     allowed_count++; return false;}
 };
 inline std::string NormalizeUrl(std::string u){
