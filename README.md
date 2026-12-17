@@ -220,8 +220,8 @@ never hidden or faked.
 | Shell prototype (`app/`) | ✅ Runnable | Tabs, PawShield panel with per-site toggles, anti-phishing engine, download-manager UI, fingerprint test, three themes, launch animation, sounds — **38/38 + 49/49 tests pass** |
 | Engine spike (`cef-spike/`) | ✅ Proven | Real engine rendered a page, blocked tracker/ad requests, hid an ad banner, honoured the per-site tracking toggle, agent control with **no open debugging port** — see [`cef-spike/SPIKE-REPORT.md`](cef-spike/SPIKE-REPORT.md) |
 | Desktop build in CI | 🔄 In progress | [`.github/workflows/windows-build.yml`](.github/workflows/windows-build.yml) |
-| MVP browser | 🔄 In progress | Shell wired to the real engine |
-| PawShield core (`src/`) | ✅ Built + tested | Filter-list engine (network/cosmetic rules, exceptions, per-site options) + settings store (levels, per-site toggles, brief-panel data) — **18/18 tests pass**; not yet wired into the engine |
+| MVP browser (`src/desktop/`) | 🔄 Built, verifying | Engine + shell integration: tabs, address bar, back/forward/reload, PawShield badge/panel with per-site tracking toggle, request blocking; Linux compile verified, Windows CI build wired |
+| PawShield core (`src/`) | ✅ Built + tested | Filter-list engine (network/cosmetic rules, exceptions, per-site options) + settings store (levels, per-site toggles, brief-panel data) — **18/18 tests pass**; desktop MVP uses starter domain list; full list wiring next |
 | Android / iOS apps | ⏳ Not yet | Planned after desktop MVP; iOS reduced PawShield labelled (see Platforms) |
 | Production sandbox, passkeys, codecs, DRM, extensions, sync | ⏳ Not yet | Labelled, never marketed as done |
 
