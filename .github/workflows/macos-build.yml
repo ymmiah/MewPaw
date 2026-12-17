@@ -1,4 +1,6 @@
 name: macOS build (desktop)
+permissions:
+  contents: read
 
 # Prepared locally, ready for browser upload (workflow files cannot be
 # snapshot-pushed). First run is unproven: CEF on macOS normally wants
@@ -36,6 +38,8 @@ jobs:
             cef_platform: macosx64
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       # Cache the extracted CEF tree per arch + pinned version, same
       # lesson as Windows: extraction once, not every run.

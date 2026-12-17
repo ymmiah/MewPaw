@@ -1,4 +1,6 @@
 name: Windows build (CEF spike)
+permissions:
+  contents: read
 
 on:
   workflow_dispatch:
@@ -18,6 +20,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       # Cache the EXTRACTED CEF tree, not the .tar.bz2. Extraction is the
       # slow step on Windows (run 50004404729: download 2s, tar extract
