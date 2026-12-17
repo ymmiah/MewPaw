@@ -26,7 +26,10 @@ jobs:
       matrix:
         include:
           - arch: arm64
-            runner: macos-14
+            # macos-14 was retired 2026-11-02 ("configuration
+            # 'macos-14-arm64-us-default' is not supported" in run #1);
+            # macos-15 is the arm64 replacement.
+            runner: macos-15
             cef_platform: macosarm64
           - arch: x64
             runner: macos-15-intel
