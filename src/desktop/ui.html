@@ -58,7 +58,11 @@ h3{font-size:13px;margin:16px 0 9px;color:var(--muted);text-transform:uppercase;
 #toast{margin-top:12px;font-size:12.5px;color:var(--violet2);min-height:18px}
 .mute{margin-top:10px;font-size:12px;color:var(--muted)}
 /* dock */
-#dock{display:flex;align-items:center;justify-content:center;background:var(--bg);padding:6px}
+#dock{display:flex;align-items:center;justify-content:center;background:var(--bg);padding:6px;height:100%}
+.dockPill{transition:transform .22s ease,opacity .22s ease}
+#dock.dockHidden .dockPill{transform:translateY(130%);opacity:0}
+#dockToggle[aria-pressed=false]{opacity:.55}
+@media(prefers-reduced-motion:reduce){.dockPill{transition:none}}
 .dockPill{display:flex;gap:4px;background:var(--panel);border:1px solid var(--border);border-radius:20px;padding:6px 14px;box-shadow:0 8px 30px rgba(0,0,0,.35)}
 .tool{display:flex;flex-direction:column;align-items:center;gap:2px;padding:5px 13px;border-radius:14px;font-size:11px;color:var(--muted)}
 .tool:hover{background:var(--panel2);color:var(--text)}.tool svg{width:20px;height:20px;stroke:var(--violet2);fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
@@ -85,6 +89,7 @@ h3{font-size:13px;margin:16px 0 9px;color:var(--muted);text-transform:uppercase;
     <button data-t="midnight" onclick="send('theme|midnight')"></button>
     <button data-t="cloud" onclick="send('theme|cloud')"></button>
     <button data-t="violet" onclick="send('theme|violet')"></button></div>
+  <button class="nav" id="dockToggle" aria-pressed="true" title="Hide tool dock (Ctrl+Shift+D)" onclick="toggleDock()">⌄</button>
   <button class="nav" onclick="send('tool|menu')">⋯</button>
  </div></div></section>
 
@@ -126,6 +131,9 @@ document.getElementById('p-'+panel).classList.add('on');
 if(panel!=='top')document.getElementById('splash').remove();
 document.querySelectorAll('img.logo').forEach(im=>{im.onerror=()=>{im.onerror=null;im.src='../../app/assets/logo.webp'};im.src='logo.webp'});
 function send(req){if(window.cefQuery)cefQuery({request:req,onSuccess:()=>{},onFailure:()=>{}});else console.log(req)}
+const reducedMotion=()=>matchMedia('(prefers-reduced-motion: reduce)').matches;
+function toggleDock(){send('toggle-dock|'+(reducedMotion()?'reduced':'motion'))}
+addEventListener('keydown',e=>{if(e.ctrlKey&&e.shiftKey&&e.key.toLowerCase()==='d'){e.preventDefault();toggleDock()}});
 const tools=[['eyedropper','Eyedropper','M14 4l6 6-9 9H5v-6zM12 6l6 6'],['osint','OSINT','M12 3a9 9 0 100 18 9 9 0 000-18zM3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18'],
 ['network','Network','M4 18V8M10 18V4M16 18v-8M21 18H3'],['screenshot','Screenshot','M4 8h3l2-3h6l2 3h3v11H4zM12 16a3.5 3.5 0 100-7 3.5 3.5 0 000 7z'],
 ['magnifier','Magnifier','M11 5a6 6 0 104 10l5 5M11 8v6M8 11h6'],['reader','Reader','M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6']];
@@ -165,6 +173,10 @@ window.mewpawState=s=>{
  document.getElementById('finger').textContent=s.tracking?'Protected':'Off';
  document.getElementById('toast').textContent=s.toast||'';
  document.getElementById('muteBtn').textContent=s.muted?'🔇 Sounds off — tap to unmute':'🔊 Sounds on — tap to mute';
+ const dockOn=s.dock!==false, dt=document.getElementById('dockToggle');
+ dt.setAttribute('aria-pressed',dockOn); dt.textContent=dockOn?'⌄':'⌃';
+ dt.title=(dockOn?'Hide':'Show')+' tool dock (Ctrl+Shift+D)';
+ document.getElementById('dock').classList.toggle('dockHidden',!dockOn);
 };
-send('ready');
+send('ready|'+(reducedMotion()?'reduced':'motion'));
 </script></body></html>

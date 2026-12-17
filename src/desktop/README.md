@@ -6,7 +6,10 @@ Electric Violet `#8B5CF6`, same paw logo everywhere (window icon,
 toolbar, sidebar, dock, start page), rounded address bar, PawShield
 pill with score, right PawShield sidebar (score ring, trackers /
 cookies / fingerprinting, breakdown, Ask AutoMoto), bottom tool dock
-(eyedropper, OSINT, network, screenshot, magnifier, reader).
+(eyedropper, OSINT, network, screenshot, magnifier, reader) —
+hide/show with the chevron in the toolbar or **Ctrl+Shift+D**,
+smooth slide animation (reduced-motion respected), choice persisted
+in settings (`--dock=shown|hidden` overrides for one run).
 
 Three themes inspired by Mewlith AI: **Midnight / Cloud / Electric
 Violet** — switch with the dots in the toolbar, persisted to settings.
@@ -23,7 +26,7 @@ summary from real blocked counts). Native broadcasts state back to
 all shell views. Request blocking via PawShield core (starter list).
 
 Build: `cmake -S src/desktop -B build -DCEF_ROOT=path/to/cef`
-Run: `./mewpaw [--url=https://example.com] [--theme=midnight|cloud|violet] [--mute] [--selftest]`
+Run: `./mewpaw [--url=https://example.com] [--theme=midnight|cloud|violet] [--mute] [--dock=shown|hidden] [--selftest]`
 Tests: `g++ -std=c++20 tests/pawshield_core_test.cc && ./a.out`
 
 Verified on Linux: compile, selftest `blocked=3 allowed=1`,

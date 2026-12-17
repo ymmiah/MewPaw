@@ -28,6 +28,7 @@
 #include "include/cef_display_handler.h"
 #include "include/cef_image.h"
 #include "include/cef_life_span_handler.h"
+#include "include/cef_keyboard_handler.h"
 #include "include/cef_load_handler.h"
 #include "include/cef_render_process_handler.h"
 #include "include/cef_request_handler.h"
@@ -50,6 +51,10 @@ static bool g_selftest = false;
 static std::string g_theme = "midnight";
 static bool g_muted = false;
 static bool g_sidebar = true;
+static bool g_dock_visible = true;
+static bool g_reduced_motion = false;
+static int g_dock_height = 72;
+static const int kDockHeight = 72;
 static std::string g_toast;
 static CefRefPtr<CefWindow> g_window;
 static CefRefPtr<CefMessageRouterBrowserSide> g_router;
@@ -103,7 +108,8 @@ static std::string SettingsPath() {
 }
 static void SaveSettings() {
   std::ofstream f(SettingsPath());
-  f << "theme=" << g_theme << "\nmuted=" << (g_muted ? 1 : 0) << "\n";
+  f << "theme=" << g_theme << "\nmuted=" << (g_muted ? 1 : 0)
+    << "\ndock=" << (g_dock_visible ? 1 : 0) << "\n";
 }
 static void LoadSettings() {
   std::ifstream f(SettingsPath());
@@ -111,6 +117,7 @@ static void LoadSettings() {
   while (std::getline(f, line)) {
     if (line.rfind("theme=", 0) == 0) g_theme = line.substr(6);
     if (line.rfind("muted=", 0) == 0) g_muted = line.substr(6) == "1";
+    if (line.rfind("dock=", 0) == 0) g_dock_visible = line.substr(5) == "1";
   }
   if (g_theme != "cloud" && g_theme != "violet") g_theme = "midnight";
 }
@@ -134,6 +141,7 @@ static std::vector<Tab> g_tabs;
 static int g_active = 0;
 static CefRefPtr<CefPanel> g_content;
 static CefRefPtr<CefBrowserView> g_sidebar_view;
+static CefRefPtr<CefBrowserView> g_dock_view;
 static std::vector<CefRefPtr<CefBrowser>> g_shell_browsers;
 static CefRefPtr<CefBrowser> ActiveBrowser() {
   if (g_tabs.empty() || !g_tabs[g_active].view) return nullptr;
@@ -161,6 +169,7 @@ static void Broadcast() {
      << ",third:" << g_shield.thirdparty_count
      << ",tracking:" << (g_shield.TrackingEnabledFor(ActiveHost()) ? "true" : "false")
      << ",muted:" << (g_muted ? "true" : "false")
+     << ",dock:" << (g_dock_visible ? "true" : "false")
      << ",verdict:\"" << (Score() >= 85 ? "Excellent" : Score() >= 60 ? "Good" : "At risk")
      << "\",toast:\"" << JsonEscape(g_toast) << "\",active:" << g_active
      << ",tabs:[";
@@ -183,6 +192,37 @@ static void ShowTab(int idx) {
 }
 void AddTab(const std::string& url);
 
+struct DockAnimTask : CefTask {
+  int target, step;
+  DockAnimTask(int t, int st) : target(t), step(st) {}
+  void Execute() override {
+    g_dock_height += step;
+    if ((step > 0 && g_dock_height >= target) ||
+        (step < 0 && g_dock_height <= target)) {
+      g_dock_height = target;
+      if (target == 0 && g_dock_view) g_dock_view->SetVisible(false);
+    } else {
+      CefPostDelayedTask(TID_UI, new DockAnimTask(target, step), 16);
+    }
+    if (g_window) g_window->Layout();
+  }
+  IMPLEMENT_REFCOUNTING(DockAnimTask);
+};
+static void ToggleDock() {
+  g_dock_visible = !g_dock_visible;
+  SaveSettings();
+  int target = g_dock_visible ? kDockHeight : 0;
+  if (g_reduced_motion || !g_dock_view) {
+    g_dock_height = target;
+    if (g_dock_view) g_dock_view->SetVisible(g_dock_visible);
+    if (g_window) g_window->Layout();
+  } else {
+    if (g_dock_visible) g_dock_view->SetVisible(true);
+    int step = (target > g_dock_height) ? 8 : -8;  // ~144ms slide
+    CefPostDelayedTask(TID_UI, new DockAnimTask(target, step), 16);
+  }
+  Broadcast();
+}
 class ShellHandler : public CefMessageRouterBrowserSide::Handler {
  public:
   bool OnQuery(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>,
@@ -207,6 +247,11 @@ class ShellHandler : public CefMessageRouterBrowserSide::Handler {
         g_tabs.erase(g_tabs.begin() + i);
         ShowTab(g_active >= (int)g_tabs.size() ? (int)g_tabs.size() - 1 : g_active);
       }
+    } else if (action == "ready") {
+      g_reduced_motion = arg == "reduced";
+    } else if (action == "toggle-dock") {
+      g_reduced_motion = arg == "reduced";
+      ToggleDock();
     } else if (action == "shield") {
       g_sidebar = !g_sidebar;
       if (g_sidebar_view) g_sidebar_view->SetVisible(g_sidebar);
@@ -267,12 +312,26 @@ class ResourceHandler : public CefResourceRequestHandler {
 
 class Client : public CefClient, public CefLifeSpanHandler,
                public CefLoadHandler, public CefDisplayHandler,
-               public CefRequestHandler {
+               public CefKeyboardHandler, public CefRequestHandler {
  public:
   CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler() override { return this; }
   CefRefPtr<CefLoadHandler> GetLoadHandler() override { return this; }
   CefRefPtr<CefDisplayHandler> GetDisplayHandler() override { return this; }
   CefRefPtr<CefRequestHandler> GetRequestHandler() override { return this; }
+  CefRefPtr<CefKeyboardHandler> GetKeyboardHandler() override { return this; }
+  bool OnPreKeyEvent(CefRefPtr<CefBrowser>, const CefKeyEvent& e,
+                     CefEventHandle, bool* is_keyboard_shortcut) override {
+    // Ctrl+Shift+D toggles the tool dock from any view (shell or content).
+    if (e.type == KEYEVENT_RAWKEYDOWN &&
+        (e.modifiers & EVENTFLAG_CONTROL_DOWN) &&
+        (e.modifiers & EVENTFLAG_SHIFT_DOWN) &&
+        (e.windows_key_code == 'D' || e.windows_key_code == 'd')) {
+      if (is_keyboard_shortcut) *is_keyboard_shortcut = true;
+      ToggleDock();
+      return true;
+    }
+    return false;
+  }
   bool OnProcessMessageReceived(CefRefPtr<CefBrowser> browser,
       CefRefPtr<CefFrame> frame, CefProcessId source,
       CefRefPtr<CefProcessMessage> message) override {
@@ -333,8 +392,11 @@ class Client : public CefClient, public CefLifeSpanHandler,
 
 class SizedDelegate : public CefBrowserViewDelegate {
  public:
-  explicit SizedDelegate(CefSize size) : size_(size) {}
-  CefSize GetPreferredSize(CefRefPtr<CefView>) override { return size_; }
+  explicit SizedDelegate(CefSize size, int* height = nullptr)
+      : size_(size), height_(height) {}
+  CefSize GetPreferredSize(CefRefPtr<CefView>) override {
+    return height_ ? CefSize(size_.width, *height_) : size_;
+  }
   cef_runtime_style_t GetBrowserRuntimeStyle() override { return CEF_RUNTIME_STYLE_ALLOY; }
   void OnBrowserCreated(CefRefPtr<CefBrowserView>,
                         CefRefPtr<CefBrowser> browser) override {
@@ -344,6 +406,7 @@ class SizedDelegate : public CefBrowserViewDelegate {
   IMPLEMENT_REFCOUNTING(SizedDelegate);
  private:
   CefSize size_;
+  int* height_;
 };
 
 class ContentDelegate : public CefBrowserViewDelegate {
@@ -404,10 +467,12 @@ class WindowDelegate : public CefWindowDelegate {
     window->AddChildView(mid);
     window->GetLayout()->AsBoxLayout()->SetFlexForView(mid, 1);
 
-    auto dock = CefBrowserView::CreateBrowserView(
+    g_dock_height = g_dock_visible ? kDockHeight : 0;
+    g_dock_view = CefBrowserView::CreateBrowserView(
         g_client, ui + "?panel=dock", settings, nullptr, nullptr,
-        new SizedDelegate(CefSize(1280, 72)));
-    window->AddChildView(dock);
+        new SizedDelegate(CefSize(1280, kDockHeight), &g_dock_height));
+    g_dock_view->SetVisible(g_dock_visible);
+    window->AddChildView(g_dock_view);
 
     AddTab(g_start_url.empty() ? FileUrl(FindAsset("start.html")) : g_start_url);
     window->CenterWindow(CefSize(1440, 900));
@@ -475,6 +540,8 @@ int main(int argc, char* argv[]) {
     else if (a.rfind("--url=", 0) == 0) g_start_url = a.substr(6);
     else if (a.rfind("--theme=", 0) == 0) g_theme = a.substr(8);
     else if (a == "--mute") g_muted = true;
+    else if (a == "--dock=hidden") g_dock_visible = false;
+    else if (a == "--dock=shown") g_dock_visible = true;
   }
   CefSettings settings;
   settings.no_sandbox = true;  // MVP: production sandbox is an open item
