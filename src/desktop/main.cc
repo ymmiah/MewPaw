@@ -2562,13 +2562,14 @@ static std::string ExeDirEarly(const char* argv0) {
   (void)argv0; return ".";
 #endif
 }
+#if !defined(_WIN32)
+// Only macOS/Linux probe for a helper binary; on Windows the sandbox
+// library is linked in-process, so this helper would be unreferenced
+// (MSVC C4505 under /WX).
 static bool PathExistsEarly(const std::string& p) {
-#ifdef _WIN32
-  return GetFileAttributesA(p.c_str()) != INVALID_FILE_ATTRIBUTES;
-#else
   struct stat st; return stat(p.c_str(), &st) == 0;
-#endif
 }
+#endif
 
 int main(int argc, char* argv[]) {
 #ifdef _WIN32
