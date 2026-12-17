@@ -81,6 +81,7 @@
 #include "vault.h"
 #include "agent.h"
 #include "security.h"
+#include "../map/map.h"
 
 static mewpaw::PawShield g_shield;
 static std::string g_start_url;
@@ -2993,7 +2994,51 @@ static bool PathExistsEarly(const std::string& p) {
 }
 #endif
 
+// MAP v1 local demo: AutoMoto <-> MewPaw typed exchange, serious
+// payload sealed for recipient + owner audit key, plain-English audit.
+static int RunMapDemo() {
+  using namespace mewpaw::map;
+  if (sodium_init() < 0) return 1;
+  Identity automoto, mewpaw_id, owner;
+  automoto.Generate("AutoMoto"); mewpaw_id.Generate("MewPaw");
+  owner.Generate("Owner");
+  Registry reg; reg.Add(automoto); reg.Add(mewpaw_id); reg.Add(owner);
+  Message m; m.id = "01JMAPDEMO1"; m.from = "AutoMoto"; m.to = "MewPaw";
+  m.task = "demo"; m.type = "task.request"; m.sens = "serious";
+  m.ts = 1000; m.seq = 1; m.expires = 4102444800LL; m.nonce = "demo-n1";
+  m.action = "check"; m.target = "example.com/account";
+  m.note = "flag mismatch over 5"; m.constraints = {"no_submit"};
+  m.allowed_hosts = {"example.com"};
+  std::string english = "AutoMoto, please ask MewPaw to open "
+      "example.com/account and check the invoice total, flagging any "
+      "mismatch over five pounds, and do not submit anything.";
+  SizeReport sr = Measure(m, english);
+  printf("MAP sizes compact=%zu cbor=%zu verbose=%zu english=%zu\n",
+         sr.compact_json, sr.cbor, sr.verbose_json, sr.english);
+  if (!Seal(&m, automoto, *reg.Find("MewPaw"), *reg.Find("Owner"))) {
+    printf("MAP demo seal failed\n"); return 1;
+  }
+  AuditLog log; log.Append(m);
+  std::string rendered; Render(m, &rendered);
+  printf("MAP audit: %s\n", rendered.c_str());
+  Message wire_msg; std::string why;
+  if (!FromCbor(ToCbor(m), &wire_msg, &why) ||
+      !Open(&wire_msg, reg, mewpaw_id, false, &why)) {
+    printf("MAP demo open failed: %s\n", why.c_str()); return 1;
+  }
+  Render(wire_msg, &rendered);
+  printf("MAP received: %s\n", rendered.c_str());
+  Message audit_msg = m;
+  if (!Open(&audit_msg, reg, owner, true, &why)) {
+    printf("MAP demo owner audit failed: %s\n", why.c_str()); return 1;
+  }
+  printf("MAP owner audit decrypt ok action=%s chain=%d\n",
+         audit_msg.action.c_str(), log.Verify() ? 1 : 0);
+  return 0;
+}
 int main(int argc, char* argv[]) {
+  for (int i = 1; i < argc; i++)
+    if (std::string(argv[i]) == "--map-demo") return RunMapDemo();
 #ifdef _WIN32
   CefMainArgs main_args(GetModuleHandle(nullptr));
 #else

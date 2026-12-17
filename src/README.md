@@ -16,6 +16,7 @@ tested before it is wired into the engine. The shell prototype in
 | `downloads/` | Segmented download engine + quarantine verdicts — UI logic currently in `app/js/` | 🔄 In shell |
 | `fingerprint/` | Signal bucketing + fingerprint test — currently in `app/js/` | 🔄 In shell |
 | `vault/` | Master-password vault, encrypted backup/import/export | ⏳ Planned |
+| `map/` | Agent language MAP v1: typed intents, compact JSON + CBOR, plain-English audit, encrypted serious payloads with owner audit recipient | ✅ Built + tested (74/74) |
 | `agent/` | Permission broker for agent browsing in a separate sandbox profile | ⏳ Planned |
 | `platform/` | Per-platform shells: desktop (engine component), Android, iOS (system web engine, best-possible PawShield, limits labelled) | ⏳ Planned |
 | `tests/` | Node test suites for everything in `src/` | ✅ Running |

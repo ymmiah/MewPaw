@@ -127,3 +127,19 @@ selftest against a local range/playlist server.
 - Residuals: DNS-rebinding hostnames resolving to private addresses
   are not detectable at URL level; sandbox-on runtime still needs a
   real machine; code signing/notarisation still secret-gated.
+
+## Agent language MAP v1 (verified 2026-12-17)
+- Tests `../src/map/tests/map_test.cc` 74/74: schema, every type
+  renders to plain English, unknown type/field quarantine, compact
+  JSON + deterministic CBOR round-trips, serious payload seal/open
+  for recipient and owner audit key, wrong-key/tamper/transplant/
+  forged-sender rejection, hash-bound single-use approval, replay
+  (id/nonce/seq/expiry), hash-chained audit tamper detection,
+  key revoke/rotate.
+- Desktop `--map-demo`: local AutoMoto to MewPaw serious exchange
+  over CBOR, owner audit decrypt, chain verified.
+- Measured sizes (reference message): compact JSON 245 B, CBOR
+  179 B, verbose JSON 381 B, English 152 B.
+- Limits: no live session handshake/forward secrecy yet, no
+  multi-device pairing, no external adapters, no post-quantum
+  hybrid yet - planned, not claimed. Spec: `../src/map/README.md`.
