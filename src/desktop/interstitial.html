@@ -15,6 +15,20 @@ a.btn{flex:1;text-align:center;text-decoration:none;padding:14px 16px;border-rad
 a.primary{background:var(--violet);border-color:var(--violet);color:#fff}
 a.danger{color:var(--danger);border-color:var(--danger)}
 ul{margin:8px 0 8px 20px;color:var(--muted);line-height:1.6;font-size:14px}
+
+/* silk scroller — thin violet thumb, expands on hover, gutter reserved (no layout shift) */
+:root{--scroll-thumb:color-mix(in srgb,var(--violet) 55%,transparent);--scroll-thumb-hover:var(--violet2)}
+[data-theme=cloud]{--scroll-thumb:color-mix(in srgb,var(--violet) 45%,transparent);--scroll-thumb-hover:#7c3aed}
+[data-theme=violet]{--scroll-thumb:color-mix(in srgb,#c4b5fd 55%,transparent);--scroll-thumb-hover:#e9d5ff}
+.silk,html{scrollbar-gutter:stable;scrollbar-width:thin;scrollbar-color:var(--scroll-thumb) transparent;overscroll-behavior:contain;scroll-behavior:smooth;-webkit-overflow-scrolling:touch}
+.silk::-webkit-scrollbar,html::-webkit-scrollbar,html::-webkit-scrollbar,html::-webkit-scrollbar{width:10px;height:10px}
+.silk::-webkit-scrollbar-track,html::-webkit-scrollbar-track,html::-webkit-scrollbar-track,html::-webkit-scrollbar-track{background:transparent}
+.silk::-webkit-scrollbar-thumb,html::-webkit-scrollbar-thumb,html::-webkit-scrollbar-thumb,html::-webkit-scrollbar-thumb{background:linear-gradient(180deg,var(--violet),var(--violet2));background-clip:padding-box;border:3px solid transparent;border-radius:99px;min-height:44px;transition:border-width .18s ease,background .18s ease}
+.silk:hover::-webkit-scrollbar-thumb,html:hover::-webkit-scrollbar-thumb,html:hover::-webkit-scrollbar-thumb,html:hover::-webkit-scrollbar-thumb{border-width:1.5px}
+.silk::-webkit-scrollbar-thumb:active,html::-webkit-scrollbar-thumb:active,html::-webkit-scrollbar-thumb:active,html::-webkit-scrollbar-thumb:active{border-width:1px;background:var(--scroll-thumb-hover);background-clip:padding-box}
+.silk::-webkit-scrollbar-corner,html::-webkit-scrollbar-corner{background:transparent}
+.silk:focus-visible,html:focus-visible,html:focus-visible,html:focus-visible{outline:2px solid var(--violet);outline-offset:-2px}
+@media(prefers-reduced-motion:reduce){.silk,html{scroll-behavior:auto}.silk::-webkit-scrollbar-thumb,html::-webkit-scrollbar-thumb{transition:none}}
 </style></head><body><div class="card">
 <div class="brand"><img id="logo" alt="">MewPaw<i>.</i>&nbsp;<svg class="ic" style="width:16px;height:16px;fill:none;stroke:#a78bfa;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;vertical-align:-3px" viewBox="0 0 24 24"><path d="M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6zM9 12l2 2 4-4"/></svg> PawShield</div>
 <h1>⚠ Careful — possible fake login page</h1>

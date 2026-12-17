@@ -105,6 +105,15 @@ logo, version text, Update / Later / Skip, update chime.
 | Tablet 768–1023px | Desktop layout, PawShield sidebar as overlay, tool dock centred |
 | Desktop ≥1024px | Tabs + top bar, content centre, PawShield sidebar right, tool dock centred |
 
+### Silk scroller
+
+Every scrollable shell surface (PawShield sidebar, tool/agent panels, start
+and warning pages) uses the same silk scroller: 10px transparent track,
+thin violet-gradient pill thumb that expands on hover/active, reserved
+gutter so content never shifts, gentle wheel inertia with edge chaining,
+keyboard-focusable panels with a violet focus ring, and instant native
+scrolling under reduced-motion. Thumb colour follows the theme accent.
+
 ## Platform adaptations (only where the OS requires)
 
 - **Windows / Linux:** OS window controls in the title-bar area. Nothing
