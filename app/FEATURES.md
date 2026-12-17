@@ -60,8 +60,9 @@ Evidence: `../cef-spike/SPIKE-REPORT.md`, `run-demo.log`, `run-off.log`,
 ## Unverified / not built (never marketed as done)
 - CEF integrated into shell, video-site ad blocking, farbling, production
   sandbox helper, download/permission handlers triggered, extensions,
-  passkeys, codecs, DRM
+  codecs, DRM (passkey probe built; real-device ceremony unverified)
 - Live domain-age (RDAP), CT logs, phishing blocklists, ML classifier
 - Real segmented downloading, hash computation, reputation service
 - AutoMoto offline tunnel (mock), OSINT data (placeholder), screenshot
-- Vault, sync, extensions, anonymous browsing, mobile/tablet apps, signed updates
+- Sync, extensions, anonymous browsing, mobile/tablet apps
+- Desktop vault/passkeys/signed updater built in `src/desktop/` (see README honest status); real-device passkey ceremony, production update signing key and install step still to verify

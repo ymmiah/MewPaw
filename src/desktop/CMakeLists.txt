@@ -30,7 +30,59 @@ set(CEF_ROOT "${CEF_ROOT}" CACHE PATH "CEF binary distribution" FORCE)
 list(APPEND CMAKE_MODULE_PATH "${CEF_ROOT}/cmake")
 find_package(CEF REQUIRED)
 add_subdirectory(${CEF_LIBCEF_DLL_WRAPPER_PATH} libcef_dll_wrapper)
+# Audited crypto library (ISC licence), pinned + hash-checked, built
+# static from source so every platform gets identical Argon2id /
+# XChaCha20-Poly1305 / Ed25519. Never hand-roll crypto.
+include(FetchContent)
+FetchContent_Declare(mewpaw_crypto
+  URL https://download.libsodium.org/libsodium/releases/libsodium-1.0.22.tar.gz
+  URL_HASH SHA256=adbdd8f16149e81ac6078a03aca6fc03b592b89ef7b5ed83841c086191be3349)
+FetchContent_GetProperties(mewpaw_crypto)
+if(NOT mewpaw_crypto_POPULATED)
+  FetchContent_Populate(mewpaw_crypto)
+endif()
+set(_sod "${mewpaw_crypto_SOURCE_DIR}/src/libsodium")
+file(GLOB_RECURSE _sod_src "${_sod}/*.c")
+# Generated version header (values from the pinned release).
+set(_sod_gen "${CMAKE_CURRENT_BINARY_DIR}/sodium-gen/sodium")
+file(MAKE_DIRECTORY "${_sod_gen}")
+file(READ "${_sod}/include/sodium/version.h.in" _vh)
+string(REPLACE "@VERSION@" "1.0.22" _vh "${_vh}")
+string(REPLACE "@SODIUM_LIBRARY_VERSION_MAJOR@" "26" _vh "${_vh}")
+string(REPLACE "@SODIUM_LIBRARY_VERSION_MINOR@" "3" _vh "${_vh}")
+string(REPLACE "@SODIUM_LIBRARY_MINIMAL_DEF@" "" _vh "${_vh}")
+file(WRITE "${_sod_gen}/version.h" "${_vh}")
+add_library(mewpaw_crypto_lib STATIC ${_sod_src})
+target_include_directories(mewpaw_crypto_lib PUBLIC
+  "${CMAKE_CURRENT_BINARY_DIR}/sodium-gen" "${_sod}/include"
+  "${_sod}/include/sodium" "${CMAKE_CURRENT_BINARY_DIR}/sodium-gen/sodium")
+target_compile_definitions(mewpaw_crypto_lib PUBLIC SODIUM_STATIC)
+if(MSVC)
+  target_compile_definitions(mewpaw_crypto_lib PRIVATE
+    _CRT_SECURE_NO_WARNINGS CONFIGURED=1)
+  target_compile_options(mewpaw_crypto_lib PRIVATE /w)
+else()
+  target_compile_definitions(mewpaw_crypto_lib PRIVATE CONFIGURED=1
+    HAVE_STDINT_H HAVE_SYS_MMAN_H HAVE_MMAP HAVE_MPROTECT HAVE_MADVISE
+    HAVE_POSIX_MEMALIGN HAVE_CLOCK_GETTIME HAVE_RAISE HAVE_NANOSLEEP
+    HAVE_PTHREAD HAVE_WEAK_SYMBOLS HAVE_GCC_MEMORY_FENCES HAVE_TI_MODE
+    HAVE_SYS_PARAM_H)
+  if(APPLE)
+    target_compile_definitions(mewpaw_crypto_lib PRIVATE
+      HAVE_ARC4RANDOM HAVE_ARC4RANDOM_BUF)
+  else()
+    target_compile_definitions(mewpaw_crypto_lib PRIVATE
+      HAVE_SYS_RANDOM_H HAVE_GETRANDOM)
+  endif()
+  target_compile_options(mewpaw_crypto_lib PRIVATE -w -O2)
+endif()
+find_package(Threads REQUIRED)
+target_link_libraries(mewpaw_crypto_lib PUBLIC Threads::Threads)
+if(WIN32)
+  target_link_libraries(mewpaw_crypto_lib PUBLIC advapi32)
+endif()
 add_executable(mewpaw main.cc)
+target_link_libraries(mewpaw mewpaw_crypto_lib)
 target_include_directories(mewpaw PRIVATE ${CEF_ROOT})
 target_compile_definitions(mewpaw PRIVATE ${CEF_COMPILER_DEFINES})
 target_compile_options(mewpaw PRIVATE ${CEF_COMPILER_FLAGS}
@@ -102,7 +154,7 @@ else()
 endif()
 
 # Sounds: same rule, each checked on its own.
-foreach(_sound mewpaw-launch.wav mewpaw-launch-long.wav
+foreach(_sound mewpaw-launch.wav update.webm mewpaw-launch-long.wav
                mewpaw-security-alert.wav mewpaw-update-ready.wav)
   if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../app/assets/${_sound}")
     list(APPEND _MEWPAW_OPTIONAL_ASSETS

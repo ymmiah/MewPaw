@@ -67,6 +67,7 @@
 #include "include/wrapper/cef_message_router.h"
 #include "pawshield_core.h"
 #include "antiphishing.h"
+#include "vault.h"
 
 static mewpaw::PawShield g_shield;
 static std::string g_start_url;
@@ -90,6 +91,14 @@ static std::vector<NetEntry> g_net_log;
 static std::map<std::string,std::string> g_main_headers;
 static double g_zoom = 1.0;
 static std::string g_selftest_tool;
+static const char* kVersion = "0.1.0";
+static mewpaw::Vault g_vault;
+static std::string g_vault_msg, g_generated, g_passkey_status;
+static std::string g_update_url, g_update_pubkey, g_skipped_version;
+static mewpaw::UpdateManifest g_pending_update;
+static bool g_update_available = false;
+static bool g_scroll_vault = false;
+static std::string g_update_msg;
 static bool g_selftest_tool_ran = false;
 
 static bool FileExists(const std::string& p) { std::ifstream f(p); return f.good(); }
@@ -143,7 +152,10 @@ static void SaveSettings() {
   std::ofstream f(SettingsPath());
   f << "theme=" << g_theme << "\nmuted=" << (g_muted ? 1 : 0)
     << "\ndock=" << (g_dock_visible ? 1 : 0)
-    << "\nfilter_url=" << g_filter_url << "\n";
+    << "\nfilter_url=" << g_filter_url
+    << "\nupdate_url=" << g_update_url
+    << "\nupdate_pubkey=" << g_update_pubkey
+    << "\nskipped_version=" << g_skipped_version << "\n";
 }
 static void LoadSettings() {
   std::ifstream f(SettingsPath());
@@ -153,6 +165,9 @@ static void LoadSettings() {
     if (line.rfind("muted=", 0) == 0) g_muted = line.substr(6) == "1";
     if (line.rfind("dock=", 0) == 0) g_dock_visible = line.substr(5) == "1";
     if (line.rfind("filter_url=", 0) == 0) g_filter_url = line.substr(11);
+    if (line.rfind("update_url=", 0) == 0) g_update_url = line.substr(11);
+    if (line.rfind("update_pubkey=", 0) == 0) g_update_pubkey = line.substr(14);
+    if (line.rfind("skipped_version=", 0) == 0) g_skipped_version = line.substr(16);
   }
   if (g_theme != "cloud" && g_theme != "violet") g_theme = "midnight";
 }
@@ -320,13 +335,35 @@ static void Broadcast() {
      << ",dock:" << (g_dock_visible ? "true" : "false")
      << ",verdict:\"" << (Score() >= 85 ? "Excellent" : Score() >= 60 ? "Good" : "At risk")
      << "\",toast:\"" << JsonEscape(g_toast) << "\",toolTitle:\"" << JsonEscape(g_tool_title) << "\",toolBody:\"" << JsonEscape(g_tool_body) << "\",filterSource:\"" << JsonEscape(g_shield.filter_source) << "\",filterRules:" << (int)g_shield.filters.rules.size() << ",active:" << g_active
-     << ",tabs:[";
+     << ",vaultExists:" << (g_vault.exists ? "true" : "false")
+     << ",vaultUnlocked:" << (g_vault.unlocked ? "true" : "false")
+     << ",vaultMsg:\"" << JsonEscape(g_vault_msg)
+     << "\",generated:\"" << JsonEscape(g_generated)
+     << "\",passkeyStatus:\"" << JsonEscape(g_passkey_status)
+     << "\",updateAvailable:" << (g_update_available ? "true" : "false")
+     << ",updateVersion:\"" << JsonEscape(g_pending_update.version)
+     << "\",updateNotes:\"" << JsonEscape(g_pending_update.notes)
+     << "\",updateMsg:\"" << JsonEscape(g_update_msg)
+     << "\",version:\"" << kVersion << "\",vaultEntries:[";
+  if (g_vault.unlocked) {
+    bool first = true;
+    for (auto& e : g_vault.entries) {  // metadata only, never passwords
+      if (!first) js << ",";
+      first = false;
+      js << "{id:\"" << JsonEscape(e.id) << "\",type:\""
+         << JsonEscape(e.type) << "\",title:\"" << JsonEscape(e.title)
+         << "\",site:\"" << JsonEscape(e.site) << "\",username:\""
+         << JsonEscape(e.username) << "\"}";
+    }
+  }
+  js << "],tabs:[";
   for (size_t i = 0; i < g_tabs.size(); i++) {
     if (i) js << ",";
     js << "{title:\"" << JsonEscape(g_tabs[i].title) << "\",host:\""
        << JsonEscape(mewpaw::HostOf(g_tabs[i].url)) << "\"}";
   }
   js << "]});";
+  if (g_scroll_vault) js << "document.getElementById(\"vaultBox\")?.scrollIntoView();";
   for (auto& sb : g_shell_browsers)
     if (sb) sb->GetMainFrame()->ExecuteJavaScript(js.str(), sb->GetMainFrame()->GetURL(), 0);
 }
@@ -437,6 +474,7 @@ struct ShotObserver : CefDevToolsMessageObserver {
   IMPLEMENT_REFCOUNTING(ShotObserver);
 };
 static CefRefPtr<CefRegistration> g_shot_reg;
+static void ProbePasskeys();
 static void RunTool(const std::string& arg) {
   auto b = ActiveBrowser();
   if (!b) { g_toast = "No active page."; return; }
@@ -456,6 +494,8 @@ static void RunTool(const std::string& arg) {
     g_toast = "Magnifier: page zoom " + std::to_string((int)(g_zoom * 100)) + "%";
     SetTool("Magnifier", "Page zoom is now " + std::to_string((int)(g_zoom * 100)) +
                              "%. Tap Magnifier again to cycle 100/125/150/200%.");
+  } else if (arg == "passkeys") {
+    ProbePasskeys();
   } else if (arg == "reader") {
     b->GetMainFrame()->GetText(new TextVisitor("reader"));
   } else if (arg == "osint") {
@@ -528,6 +568,223 @@ static void StartFilterUpdate() {
   g_toast = "Checking for filter list updates...";
 }
 
+
+// ---- Vault + passkeys + signed updater ----
+static std::string VaultPath() { return UserDataDir() + "/vault.mewpawvault"; }
+static bool SaveVault() {
+  std::string blob, why;
+  if (!g_vault.Serialize(&blob, &why)) { g_vault_msg = why; return false; }
+  std::ofstream f(VaultPath(), std::ios::binary); f << blob;
+  return f.good();
+}
+static void LoadVaultState() {
+  if (!g_vault.unlocked) g_vault.exists = FileExists(VaultPath());
+  else g_vault.exists = true;
+}
+static std::vector<std::string> SplitFields(const std::string& arg) {
+  std::vector<std::string> out; size_t p = 0;
+  while (true) {
+    size_t t = arg.find('|', p);
+    out.push_back(UrlDecode(arg.substr(
+        p, t == std::string::npos ? std::string::npos : t - p)));
+    if (t == std::string::npos) break;
+    p = t + 1;
+  }
+  return out;
+}
+static void VaultAction(const std::string& action, const std::string& arg) {
+  auto f = SplitFields(arg);
+  std::string why;
+  if (action == "vault-create" && !f.empty()) {
+    if (g_vault.exists) { g_vault_msg = "A vault already exists - unlock it."; return; }
+    std::string blob;
+    if (g_vault.Create(f[0], &blob, &why)) {
+      std::ofstream out(VaultPath(), std::ios::binary); out << blob;
+      g_vault_msg = "Vault created and unlocked. Argon2id + XChaCha20-Poly1305.";
+      printf("VAULT created\n"); fflush(stdout);
+    } else g_vault_msg = why;
+  } else if (action == "vault-unlock" && !f.empty()) {
+    if (g_vault.Unlock(f[0], ReadFile(VaultPath()), &why)) {
+      g_vault_msg = "Vault unlocked: " +
+          std::to_string(g_vault.entries.size()) + " entr(ies).";
+      printf("VAULT unlocked entries=%d\n", (int)g_vault.entries.size());
+      fflush(stdout);
+    } else { g_vault_msg = why; PlaySoundFile("mewpaw-security-alert.wav"); }
+  } else if (action == "vault-lock") {
+    g_vault.Lock(); g_generated.clear();
+    g_vault_msg = "Vault locked. Secrets wiped from memory.";
+    printf("VAULT locked\n"); fflush(stdout);
+  } else if (action == "vault-add" && f.size() >= 5) {
+    if (!g_vault.unlocked) { g_vault_msg = "Unlock the vault first."; return; }
+    mewpaw::VaultEntry e;
+    e.type = f[0] == "passkey" ? "passkey" : "password";
+    e.title = f[1]; e.site = f[2]; e.username = f[3];
+    e.password = e.type == "passkey" ? "" : f[4];
+    if (e.title.empty()) { g_vault_msg = "Give the entry a title."; return; }
+    g_vault.Add(e, (long long)time(nullptr));
+    g_generated.clear();
+    g_vault_msg = SaveVault() ? "Saved encrypted: " + e.title : g_vault_msg;
+  } else if (action == "vault-delete" && !f.empty()) {
+    if (g_vault.unlocked && g_vault.Delete(f[0]) && SaveVault())
+      g_vault_msg = "Entry deleted.";
+  } else if (action == "vault-generate") {
+    g_generated = mewpaw::Vault::GeneratePassword(20);
+    g_vault_msg = "Generated a 20-character password (shown in the form only).";
+  } else if (action == "vault-export") {
+    std::string blob = ReadFile(VaultPath());
+    if (blob.empty()) { g_vault_msg = "No vault to export."; return; }
+    std::string path = UserDataDir() + "/vault-backup.mewpawvault";
+    std::ofstream out(path, std::ios::binary); out << blob;
+    g_vault_msg = "Encrypted backup written: " + path +
+        " (still needs your vault password to open).";
+    printf("VAULT exported %s\n", path.c_str()); fflush(stdout);
+  } else if (action == "vault-import" && !f.empty()) {
+    std::string blob = ReadFile(UserDataDir() + "/vault-backup.mewpawvault");
+    mewpaw::Vault probe;
+    if (blob.empty()) { g_vault_msg = "No vault-backup.mewpawvault found to import."; return; }
+    if (!probe.Unlock(f[0], blob, &why)) {
+      g_vault_msg = "Import refused: " + why; return;
+    }
+    g_vault.Lock();
+    std::ofstream out(VaultPath(), std::ios::binary); out << blob;
+    g_vault = probe; g_vault.exists = true;
+    g_vault_msg = "Backup imported and unlocked: " +
+        std::to_string(g_vault.entries.size()) + " entr(ies).";
+    printf("VAULT imported entries=%d\n", (int)g_vault.entries.size());
+    fflush(stdout);
+  } else if (action == "vault-fill" && !f.empty()) {
+    // Explicit approval tap in the sidebar is the consent gate. The
+    // secret goes native -> page field only; it is never in shell
+    // state, tool output, or anything the AI can read. Note honestly:
+    // after filling, the page itself can read its own field.
+    auto b = ActiveBrowser();
+    const mewpaw::VaultEntry* e = g_vault.Find(f[0]);
+    if (!b || !e || !g_vault.unlocked) { g_vault_msg = "Unlock and pick an entry first."; return; }
+    if (e->type == "passkey") {
+      g_vault_msg = "Passkeys are used by the site sign-in prompt, not filled.";
+      return;
+    }
+    std::string js =
+        "(()=>{const u=document.querySelector('input[type=email],"
+        "input[autocomplete=username],input[name*=user i],input[name*=email i]');"
+        "const p=document.querySelector('input[type=password]');"
+        "const set=(el,v)=>{if(!el)return;el.focus();el.value=v;"
+        "el.dispatchEvent(new Event('input',{bubbles:true}));"
+        "el.dispatchEvent(new Event('change',{bubbles:true}))};"
+        "set(u,'" + JsonEscape(e->username) + "');"
+        "set(p,'" + JsonEscape(e->password) + "');})();";
+    b->GetMainFrame()->ExecuteJavaScript(js, b->GetMainFrame()->GetURL(), 0);
+    g_vault_msg = "Filled '" + e->title + "' on " + ActiveHost() +
+        " after your approval. Check the site is really " + e->site + ".";
+    printf("VAULT filled entry=%s host=%s\n", e->title.c_str(),
+           ActiveHost().c_str()); fflush(stdout);
+  }
+}
+static void ProbePasskeys() {
+  auto b = ActiveBrowser();
+  if (!b) { g_passkey_status = "No active page."; return; }
+  b->GetMainFrame()->ExecuteJavaScript(
+      "(async()=>{let r={webauthn:!!window.PublicKeyCredential};"
+      "try{r.platform=await PublicKeyCredential."
+      "isUserVerifyingPlatformAuthenticatorAvailable()}catch(e){r.platform=false}"
+      "try{r.conditional=await PublicKeyCredential."
+      "isConditionalMediationAvailable()}catch(e){r.conditional=false}"
+      "try{if(PublicKeyCredential.getClientCapabilities)"
+      "r.caps=await PublicKeyCredential.getClientCapabilities()}catch(e){}"
+      "document.title='MEWPAW_PASSKEY:'+JSON.stringify(r)})();",
+      b->GetMainFrame()->GetURL(), 0);
+  g_passkey_status = "Checking this device for passkey support...";
+}
+struct UpdateFetch : CefURLRequestClient {
+  std::string data; bool manifest;
+  explicit UpdateFetch(bool m) : manifest(m) {}
+  void OnDownloadData(CefRefPtr<CefURLRequest>, const void* d, size_t n) override {
+    data.append((const char*)d, n);
+    if (data.size() > 512ull * 1024 * 1024) data.resize(512ull * 1024 * 1024);
+  }
+  void OnRequestComplete(CefRefPtr<CefURLRequest> req) override;
+  void OnUploadProgress(CefRefPtr<CefURLRequest>, int64_t, int64_t) override {}
+  void OnDownloadProgress(CefRefPtr<CefURLRequest>, int64_t, int64_t) override {}
+  bool GetAuthCredentials(bool, const CefString&, int, const CefString&,
+                          const CefString&, CefRefPtr<CefAuthCallback>) override {
+    return false;
+  }
+  IMPLEMENT_REFCOUNTING(UpdateFetch);
+};
+static void HandleManifest(const std::string& json) {
+  mewpaw::UpdateManifest m; std::string why;
+  if (!mewpaw::ParseManifest(json, &m)) {
+    g_update_msg = "Update manifest is invalid - nothing offered.";
+    printf("UPDATE rejected invalid-manifest\n"); fflush(stdout);
+    Broadcast(); return;
+  }
+  if (!mewpaw::VerifyManifest(m, g_update_pubkey, &why)) {
+    g_update_msg = why; g_update_available = false;
+    PlaySoundFile("mewpaw-security-alert.wav");
+    printf("UPDATE rejected signature\n"); fflush(stdout);
+    Broadcast(); return;
+  }
+  if (mewpaw::CompareVersions(m.version, kVersion) <= 0) {
+    g_update_msg = "MewPaw " + std::string(kVersion) + " is up to date.";
+    g_update_available = false; Broadcast(); return;
+  }
+  if (m.version == g_skipped_version) {
+    g_update_msg = "Version " + m.version + " skipped by you.";
+    g_update_available = false; Broadcast(); return;
+  }
+  g_pending_update = m; g_update_available = true;
+  g_update_msg = "Signed update " + m.version + " available.";
+  PlaySoundFile("mewpaw-update-ready.wav");
+  printf("UPDATE available version=%s signature=ok\n", m.version.c_str());
+  fflush(stdout);
+  Broadcast();
+}
+inline void UpdateFetch::OnRequestComplete(CefRefPtr<CefURLRequest> req) {
+  if (req->GetRequestStatus() != UR_SUCCESS || data.empty()) {
+    g_update_msg = "Update check/download failed - nothing changed.";
+    Broadcast(); return;
+  }
+  if (manifest) { HandleManifest(data); return; }
+  std::string sha = mewpaw::Sha256Hex(data);
+  if (mewpaw::FLow(g_pending_update.sha256) != sha) {
+    g_update_msg = "Downloaded update hash mismatch - rejected, not staged.";
+    g_update_available = false;
+    PlaySoundFile("mewpaw-security-alert.wav");
+    printf("UPDATE rejected sha-mismatch\n"); fflush(stdout);
+    Broadcast(); return;
+  }
+  std::string dir = UserDataDir() + "/updates";
+  EnsureDir(dir);
+  std::string path = dir + "/mewpaw-" + g_pending_update.version + ".bin";
+  std::ofstream f(path, std::ios::binary); f << data;
+  g_update_available = false;
+  g_update_msg = "Update " + g_pending_update.version +
+      " verified (signature + SHA-256) and staged at " + path +
+      ". Nothing installed - install it when you choose.";
+  printf("UPDATE staged version=%s path=%s bytes=%d\n",
+         g_pending_update.version.c_str(), path.c_str(), (int)data.size());
+  fflush(stdout);
+  Broadcast();
+}
+static void StartUpdateCheck() {
+  if (g_update_url.empty()) {
+    g_update_msg = "No update address set (update_url in settings). "
+        "Signed updates only - no address, no check.";
+    Broadcast(); return;
+  }
+  auto req = CefRequest::Create();
+  req->SetURL(g_update_url); req->SetMethod("GET");
+  CefURLRequest::Create(req, new UpdateFetch(true), nullptr);
+  g_update_msg = "Checking for signed updates...";
+}
+static void StartUpdateDownload() {
+  if (!g_update_available) { g_update_msg = "No verified update waiting."; return; }
+  auto req = CefRequest::Create();
+  req->SetURL(g_pending_update.url); req->SetMethod("GET");
+  CefURLRequest::Create(req, new UpdateFetch(false), nullptr);
+  g_update_msg = "Downloading update " + g_pending_update.version + "...";
+}
+
 class ShellHandler : public CefMessageRouterBrowserSide::Handler {
  public:
   bool OnQuery(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>,
@@ -579,16 +836,26 @@ class ShellHandler : public CefMessageRouterBrowserSide::Handler {
       g_toast = "AutoMoto: " + std::to_string(g_shield.blocked_count) +
                 " tracker request(s) blocked on " + ActiveHost() +
                 ". PawShield score " + std::to_string(Score()) + "/100.";
+    } else if (action.rfind("vault-", 0) == 0) {
+      VaultAction(action, arg);
+    } else if (action == "passkey-check") {
+      ProbePasskeys();
+    } else if (action == "update-check") {
+      StartUpdateCheck();
+    } else if (action == "update-now") {
+      StartUpdateDownload();
+    } else if (action == "update-later") {
+      g_update_available = false;
+      g_update_msg = "Update " + g_pending_update.version + " postponed.";
+    } else if (action == "update-skip") {
+      g_skipped_version = g_pending_update.version;
+      g_update_available = false; SaveSettings();
+      g_update_msg = "Version " + g_skipped_version + " will not be offered again.";
     } else if (action == "update-filters") {
       StartFilterUpdate();
     } else if (action == "tool") {
-      if (arg == "menu" || arg == "update-now") {
-        PlaySoundFile("mewpaw-update-ready.wav");
-        for (auto& sb : g_shell_browsers)
-          if (sb) sb->GetMainFrame()->ExecuteJavaScript(
-              "window.mewpawUpdate&&window.mewpawUpdate();",
-              sb->GetMainFrame()->GetURL(), 0);
-        g_toast = "Update popup is a demo - real updater next.";
+      if (arg == "menu") {
+        StartUpdateCheck();
       } else {
         RunTool(arg);
       }
@@ -744,6 +1011,24 @@ class Client : public CefClient, public CefLifeSpanHandler,
   }
   void OnTitleChange(CefRefPtr<CefBrowser> b, const CefString& title) override {
     std::string t = title.ToString();
+    if (t.rfind("MEWPAW_PASSKEY:", 0) == 0) {
+      std::string r = t.substr(15);
+      bool platform = r.find("\"platform\":true") != std::string::npos;
+      bool webauthn = r.find("\"webauthn\":true") != std::string::npos;
+      g_passkey_status = !webauthn
+          ? "Passkeys: not offered by this page/engine context."
+          : platform
+              ? "Passkeys: supported here, and this device has a platform "
+                "authenticator (fingerprint/face/PIN). Sites create and use "
+                "passkeys through their own sign-in prompt; the private key "
+                "stays with the device, never in MewPaw or the vault."
+              : "Passkeys: WebAuthn offered, but no platform authenticator "
+                "detected on this device - a security key or phone may "
+                "still work through the site prompt.";
+      printf("PASSKEY probe %s\n", r.c_str()); fflush(stdout);
+      Broadcast();
+      return;
+    }
     if (t.rfind("MEWPAW_COLOR:", 0) == 0) {
       std::string colour = t.substr(13);
       g_toast = "Eyedropper sampled: " + colour;
@@ -915,6 +1200,12 @@ class App : public CefApp, public CefBrowserProcessHandler,
     CefMessageRouterConfig config;
     g_router = CefMessageRouterBrowserSide::Create(config);
     g_router->AddHandler(new ShellHandler(), false);
+    mewpaw::Vault::InitCrypto();
+    LoadVaultState();
+    if (const char* mf = getenv("MEWPAW_UPDATE_MANIFEST_FILE")) {
+      if (const char* pk = getenv("MEWPAW_UPDATE_PUBKEY")) g_update_pubkey = pk;
+      HandleManifest(ReadFile(mf));
+    }
     LoadBundledFilters();
     if (const char* uf = getenv("MEWPAW_FILTER_UPDATE_FILE")) {
       const char* sha = getenv("MEWPAW_FILTER_SHA256");
@@ -970,6 +1261,29 @@ int main(int argc, char* argv[]) {
     else if (a == "--dock=shown") g_dock_visible = true;
     else if (a.rfind("--tool=", 0) == 0) g_selftest_tool = a.substr(7);
     else if (a.rfind("--filter-url=", 0) == 0) g_filter_url = a.substr(13);
+    else if (a.rfind("--update-url=", 0) == 0) g_update_url = a.substr(13);
+    else if (a == "--vault-demo") {
+      // Screenshot/demo only: in-memory entries, nothing written to disk.
+      mewpaw::Vault::InitCrypto();
+      std::string blob, why;
+      if (g_vault.Create("demo-password-123", &blob, &why)) {
+        mewpaw::VaultEntry e; e.title = "Demo mail";
+        e.site = "mail.example.com"; e.username = "you@example.com";
+        e.password = "demo-only";
+        g_vault.Add(e, 0);
+        mewpaw::VaultEntry pk; pk.type = "passkey";
+        pk.title = "Demo bank passkey"; pk.site = "bank.example.com";
+        pk.username = "you";
+        g_vault.Add(pk, 0);
+        g_vault_msg = "Demo vault (in memory only, not saved).";
+        printf("VAULT demo unlocked entries=%d\n", (int)g_vault.entries.size()); fflush(stdout);
+      } else { printf("VAULT demo failed: %s\n", why.c_str()); fflush(stdout); }
+    } else if (a == "--scroll-vault") g_scroll_vault = true;
+    else if (a == "--update-demo") {
+      g_pending_update.version = "0.2.0";
+      g_pending_update.notes = "Demo popup layout. Real updates are signature + hash verified before this shows.";
+      g_update_available = true;
+    }
     else if (a.rfind("--filter-update-file=", 0) == 0) {
       // Offline update-path test: payload file + optional expected hash
       // in the next arg form --filter-sha256=... handled below via env

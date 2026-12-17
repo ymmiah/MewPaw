@@ -60,6 +60,18 @@ h3{font-size:13px;margin:16px 0 9px;color:var(--muted);text-transform:uppercase;
 #toolPanel{display:none;margin-top:16px;background:var(--panel2);border:1.5px solid var(--violet);border-radius:16px;padding:13px}
 #toolPanel.on{display:block}#toolPanel h4{font-size:14px;margin-bottom:8px}
 #toolBody{white-space:pre-wrap;word-break:break-word;font-size:12.5px;line-height:1.55;color:var(--text);max-height:340px;overflow-y:auto;font-family:ui-monospace,monospace}
+.vault{background:var(--panel2);border:1px solid var(--border);border-radius:16px;padding:13px;margin-top:16px}
+.vault h4{font-size:14px;display:flex;gap:8px;align-items:center}.vault h4 img{width:24px;height:24px;border-radius:7px}
+.vault p{font-size:12px;color:var(--muted);margin:7px 0;line-height:1.5}
+.vault input,.vault select{width:100%;background:var(--input);border:1px solid var(--border);border-radius:10px;padding:8px 10px;color:var(--text);margin:4px 0;font-size:12.5px;outline:0}
+.vault .row{display:flex;gap:7px}.vault .row button{flex:1}
+.vault button.act{padding:8px;border-radius:10px;border:1px solid var(--border);font-size:12px;margin:4px 0}
+.vault button.primary{background:var(--violet);color:#fff;border:0;font-weight:700}
+.entry{display:flex;align-items:center;gap:8px;border:1px solid var(--border);border-radius:12px;padding:8px 10px;margin:6px 0;font-size:12.5px}
+.entry div{flex:1;min-width:0}.entry small{display:block;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.entry button{border:1px solid var(--violet);border-radius:999px;padding:4px 10px;font-size:11.5px}
+.entry button.del{border-color:var(--border);color:var(--muted)}
+#update video{width:100%;border-radius:12px;margin:8px 0;background:var(--input)}
 .filterBtn{width:100%;margin-top:10px;padding:9px;border-radius:12px;border:1px solid var(--border);font-size:12.5px;color:var(--muted)}
 /* dock */
 #dock{display:flex;align-items:center;justify-content:center;background:var(--bg);padding:6px;height:100%}
@@ -120,16 +132,51 @@ h3{font-size:13px;margin:16px 0 9px;color:var(--muted);text-transform:uppercase;
   <div class="chips"><button onclick="askText('Why were these blocked?')">Why blocked?</button>
   <button onclick="askText('Is this site safe?')">Is this site safe?</button></div>
   <div id="toast"></div></div>
+ <div class="vault" id="vaultBox">
+  <h4><img class="logo" alt=""> Vault</h4>
+  <p id="vaultStatus">Encrypted on this device. Secrets never go to pages or AutoMoto; filling needs your tap.</p>
+  <div id="vaultLocked">
+   <input id="vaultPw" type="password" placeholder="Vault password (8+ characters)" autocomplete="off">
+   <div class="row"><button class="act primary" id="vaultMainBtn" onclick="vaultMain()"></button>
+   <button class="act" onclick="vaultSend('vault-import')">Import backup</button></div>
+  </div>
+  <div id="vaultOpen" style="display:none">
+   <input id="vaultSearch" placeholder="Search entries…" oninput="renderVault()">
+   <div id="vaultEntries"></div>
+   <h3>Add entry</h3>
+   <select id="eType"><option value="password">Password</option><option value="passkey">Passkey (record only)</option></select>
+   <input id="eTitle" placeholder="Title, e.g. Mail">
+   <input id="eSite" placeholder="Site, e.g. mail.example.com">
+   <input id="eUser" placeholder="Username">
+   <div class="row"><input id="ePass" type="text" placeholder="Password" autocomplete="off" style="flex:2">
+   <button class="act" onclick="send('vault-generate')">Generate</button></div>
+   <div class="row"><button class="act primary" onclick="vaultAdd()">Save encrypted</button>
+   <button class="act" onclick="send('vault-export')">Export backup</button>
+   <button class="act" onclick="send('vault-lock')">Lock</button></div>
+  </div>
+  <p id="vaultMsg"></p>
+ </div>
+ <div class="vault">
+  <h4><img class="logo" alt=""> Passkeys</h4>
+  <p id="passkeyStatus">Check whether this device can create/use passkeys. Private keys stay with the device — MewPaw never sees or stores them, and cannot list or delete device passkeys; manage those in your device settings and on each site. Record passkeys you create in the vault above.</p>
+  <button class="act primary" style="width:100%" onclick="send('passkey-check')">Check passkey support on this page</button>
+ </div>
+ <div class="vault">
+  <h4><img class="logo" alt=""> Updates</h4>
+  <p id="updateStatus">Signed updates only: signature and hash are verified before anything is offered, and nothing installs silently.</p>
+  <button class="act" style="width:100%" onclick="send('update-check')">Check for signed updates</button>
+ </div>
  <button class="filterBtn" id="filterBtn" onclick="send('update-filters')"></button>
  <button class="mute" id="muteBtn" onclick="send('mute')"></button>
 </div></section>
 
 <section class="panel" id="p-dock"><div id="dock"><div class="dockPill" id="dockPill"></div></div></section>
 
-<div id="update"><img class="logo" alt=""> <b>MewPaw update ready</b>
- <p id="updateText">A new version is ready. (Demo popup — real updater next.)</p>
- <div class="row"><button class="primary" onclick="hideUpdate();send('tool|update-now')">Update</button>
- <button onclick="hideUpdate()">Later</button><button onclick="hideUpdate()">Skip</button></div></div>
+<div id="update"><img class="logo" alt=""> <b id="updateTitle">MewPaw update ready</b>
+ <video id="updateVideo" src="update.webm" autoplay muted loop playsinline></video>
+ <p id="updateText"></p>
+ <div class="row"><button class="primary" onclick="send('update-now')">Update</button>
+ <button onclick="send('update-later')">Later</button><button onclick="send('update-skip')">Skip</button></div></div>
 
 <script>
 const q=new URLSearchParams(location.search), panel=q.get('panel')||'top';
@@ -152,6 +199,20 @@ urlEl.addEventListener('keydown',e=>{if(e.key==='Enter')send('navigate|'+urlEl.v
 function ask(){askText(document.getElementById('askInput').value)}
 function askText(t){if(t)send('ask|'+t)}
 document.getElementById('askInput')?.addEventListener('keydown',e=>{if(e.key==='Enter')ask()});
+const enc=encodeURIComponent;const esc=t=>String(t).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function vaultSend(a){send(a+'|'+enc(document.getElementById('vaultPw').value));document.getElementById('vaultPw').value=''}
+function vaultMain(){vaultSend(window._vaultExists?'vault-unlock':'vault-create')}
+function vaultAdd(){const g=id=>enc(document.getElementById(id).value);
+ send('vault-add|'+[g('eType'),g('eTitle'),g('eSite'),g('eUser'),g('ePass')].join('|'));
+ document.getElementById('ePass').value=''}
+let _entries=[];
+function renderVault(){const q=(document.getElementById('vaultSearch').value||'').toLowerCase();
+ const list=_entries.filter(e=>!q||(e.title+' '+e.site+' '+e.username).toLowerCase().includes(q));
+ document.getElementById('vaultEntries').innerHTML=list.length?list.map(e=>
+  `<div class="entry"><div><b>${e.type==='passkey'?'🔑':'🔒'} ${esc(e.title)}</b><small>${esc(e.site)} · ${esc(e.username)}</small></div>`+
+  (e.type==='passkey'?'':`<button onclick="send('vault-fill|${enc(e.id)}')">Fill</button>`)+
+  `<button class="del" onclick="send('vault-delete|${enc(e.id)}')">Delete</button></div>`).join('')
+  :'<p>No entries yet.</p>'}
 function hideUpdate(){document.getElementById('update').classList.remove('on')}
 window.mewpawUpdate=()=>{document.getElementById('update').classList.add('on')};
 window.mewpawState=s=>{
@@ -183,6 +244,21 @@ window.mewpawState=s=>{
  document.getElementById('toolTitle').textContent=s.toolTitle||'';
  document.getElementById('toolBody').textContent=s.toolBody||'';
  document.getElementById('filterBtn').textContent='🛡 Filter list: '+(s.filterRules||0)+' rules ('+(s.filterSource||'starter')+') — check for updates';
+ window._vaultExists=s.vaultExists;
+ document.getElementById('vaultMainBtn').textContent=s.vaultExists?'Unlock vault':'Create vault';
+ document.getElementById('vaultLocked').style.display=s.vaultUnlocked?'none':'block';
+ document.getElementById('vaultOpen').style.display=s.vaultUnlocked?'block':'none';
+ document.getElementById('vaultStatus').textContent=s.vaultUnlocked?'Vault unlocked. Fill needs your tap per entry.':(s.vaultExists?'Vault locked.':'No vault yet — choose a strong password. Forgotten password = vault cannot be opened.');
+ document.getElementById('vaultMsg').textContent=s.vaultMsg||'';
+ if(s.generated)document.getElementById('ePass').value=s.generated;
+ _entries=s.vaultEntries||[]; if(s.vaultUnlocked)renderVault();
+ if(s.passkeyStatus)document.getElementById('passkeyStatus').textContent=s.passkeyStatus;
+ document.getElementById('updateStatus').textContent=(s.updateMsg||'Signed updates only.')+' Current version '+(s.version||'');
+ const up=document.getElementById('update');
+ up.classList.toggle('on',!!s.updateAvailable&&panel==='sidebar');
+ if(s.updateAvailable){document.getElementById('updateTitle').textContent='MewPaw '+s.updateVersion+' ready';
+  document.getElementById('updateText').textContent=(s.updateNotes||'')+' Signature verified. Update downloads, verifies hash, and stages it — nothing installs silently.';
+  const v=document.getElementById('updateVideo'); if(v.paused)v.play().catch(()=>{})}
  document.getElementById('muteBtn').textContent=s.muted?'🔇 Sounds off — tap to unmute':'🔊 Sounds on — tap to mute';
  const dockOn=s.dock!==false, dt=document.getElementById('dockToggle');
  dt.setAttribute('aria-pressed',dockOn); dt.textContent=dockOn?'⌄':'⌃';

@@ -223,7 +223,8 @@ never hidden or faked.
 | MVP browser (`src/desktop/`) | 🔄 Built, verifying | Branded shell matching concept (three themes, same logo, sounds, hideable dock); tabs, per-site toggle; **filter lists wired** (bundled starter list, cosmetic injection, hash-verified update fetch + cache); **anti-phishing interstitial** (lookalike + domain-age demo data, labelled); **dock tools real** (screenshot, magnifier, reader, network log, site-technology hints, eyedropper — partial ones labelled); Linux compile/selftests/screenshots verified, Windows CI green, macOS unproven |
 | PawShield core (`src/`) | ✅ Built + tested | Filter-list engine + settings store — **18/18 tests**; desktop core (`filterlist.h`/`antiphishing.h`) **30/30 tests** |
 | Android / iOS apps | ⏳ Not yet | Planned after desktop MVP; iOS reduced PawShield labelled (see Platforms) |
-| Production sandbox, passkeys, codecs, DRM, extensions, sync | ⏳ Not yet | Labelled, never marketed as done |
+| Vault, passkeys, signed updater (`src/desktop/`) | 🔄 Built, verifying | Encrypted vault (Argon2id + XChaCha20-Poly1305, audited ISC-licensed crypto library built static from pinned source): create/unlock/lock, add/search/delete, generator, approval-tap autofill, encrypted backup export/import; secrets never in page JS, shell state or AI. Passkey support probe in-engine (platform authenticator detection; private keys stay with the device, MewPaw cannot list/delete them - labelled in-app). Signed updater: manifest signature + SHA-256 verified before offer, popup with video/logo/chime, Update/Later/Skip, download verified and staged, never silent install; refuses when no signing key is pinned |
+| Production sandbox, codecs, DRM, extensions, sync | ⏳ Not yet | Labelled, never marketed as done |
 
 Demo/mock data in the prototype is labelled as such in the UI and in the
 feature matrix: [`app/FEATURES.md`](app/FEATURES.md). Every advertised
