@@ -136,10 +136,11 @@ static std::string ExeDir() {
   return path.ToString();
 }
 static std::string FindAsset(const std::string& name) {
-  std::vector<std::string> dirs = {ExeDir(), ".", "src/desktop",
-      "../src/desktop", "../../src/desktop", "app/assets",
-      "../../app/assets", ExeDir() + "/assets",
-      ExeDir() + "/../Resources"};  // macOS app bundle
+  // Install/bundle directory only - never the working directory,
+  // so a prepared folder cannot supply a fake privileged shell.
+  std::vector<std::string> dirs = {ExeDir(), ExeDir() + "/assets",
+      ExeDir() + "/../Resources", ExeDir() + "/../src/desktop",
+      ExeDir() + "/../../src/desktop", ExeDir() + "/../../app/assets"};
   for (auto& d : dirs) {
     std::string p = d + "/" + name;
     if (FileExists(p)) return p;
@@ -178,6 +179,8 @@ static std::string SettingsPath() {
   return (dir.empty() ? ExeDir() : dir) + "/mewpaw-settings.txt";
 }
 static void SaveSettings() {
+  for (auto* v : {&g_filter_url,&g_update_url,&g_agent_endpoint,&g_skipped_version,&g_theme})
+    for (auto& c : *v) if (c=='\n'||c=='\r') c='_';
   std::ofstream f(SettingsPath());
   f << "theme=" << g_theme << "\nmuted=" << (g_muted ? 1 : 0)
     << "\ndock=" << (g_dock_visible ? 1 : 0)
@@ -428,8 +431,8 @@ static void Broadcast() {
   std::ostringstream js;
   auto b = ActiveBrowser();
   std::string url = b ? b->GetMainFrame()->GetURL().ToString() : "";
-  js << "window.mewpawState&&window.mewpawState({theme:\"" << g_theme
-     << "\",url:\"" << JsonEscape(url) << "\",host:\"" << JsonEscape(ActiveHost())
+  js << "window.mewpawState&&window.mewpawState({theme:" << JsString(g_theme)
+     << ",url:\"" << JsonEscape(url) << "\",host:\"" << JsonEscape(ActiveHost())
      << "\",score:" << Score() << ",blocked:" << g_shield.blocked_count
      << ",allowed:" << g_shield.allowed_count
      << ",analytics:" << g_shield.analytics_count
@@ -830,6 +833,9 @@ static void VaultAction(const std::string& action, const std::string& arg) {
       g_vault_msg = "Passkeys are used by the site sign-in prompt, not filled.";
       return;
     }
+    { std::string site=e->site; auto pp=site.find("://"); if(pp!=std::string::npos)site=site.substr(pp+3); auto sl=site.find('/'); if(sl!=std::string::npos)site=site.substr(0,sl);
+      std::string cur=b->GetMainFrame()->GetURL().ToString();
+      if(cur.rfind("https://",0)!=0 || mewpaw::HostOf(cur)!=site){ g_vault_msg="Fill refused: entry is for "+site+" but this page is "+mewpaw::HostOf(cur)+" (https required, exact host)."; PlaySoundFile("mewpaw-security-alert.wav"); return; } }
     std::string js =
         "(()=>{const u=document.querySelector('input[type=email],"
         "input[autocomplete=username],input[name*=user i],input[name*=email i]');"
@@ -1599,7 +1605,7 @@ static void AgentAudit(const std::string& tool, const std::string& target,
 }
 static CefRefPtr<CefBrowser> AgentBrowser() {
   if (g_agent_tab >= 0 && g_agent_tab < (int)g_tabs.size() &&
-      g_tabs[g_agent_tab].view)
+      g_tabs[g_agent_tab].agent && g_tabs[g_agent_tab].view)
     return g_tabs[g_agent_tab].view->GetBrowser();
   return nullptr;
 }
@@ -2020,6 +2026,8 @@ class ShellHandler : public CefMessageRouterBrowserSide::Handler {
       int i = atoi(arg.c_str());
       if ((int)g_tabs.size() > 1 && i >= 0 && i < (int)g_tabs.size()) {
         g_content->RemoveChildView(g_tabs[i].view);
+        if (i == g_agent_tab) g_agent_tab = -1;
+        else if (i < g_agent_tab) g_agent_tab--;
         g_tabs.erase(g_tabs.begin() + i);
         ShowTab(g_active >= (int)g_tabs.size() ? (int)g_tabs.size() - 1 : g_active);
       }
@@ -2041,7 +2049,7 @@ class ShellHandler : public CefMessageRouterBrowserSide::Handler {
                    : "Tracking protection OFF for " + host + " — careful.";
       if (b) b->Reload();
     } else if (action == "theme") {
-      g_theme = arg; SaveSettings();
+      g_theme = (arg=="cloud"||arg=="violet")?arg:"midnight"; SaveSettings();
     } else if (action == "mute") {
       g_muted = !g_muted; SaveSettings();
       g_toast = g_muted ? "Sounds muted." : "Sounds on.";
@@ -2330,7 +2338,8 @@ class Client : public CefClient, public CefLifeSpanHandler,
           if (i) css += ",";
           css += selectors[i];
         }
-        css += "{display:none !important}";
+        if (css.find("url(")!=std::string::npos || css.find('[')!=std::string::npos) css="";
+        else css += "{display:none !important}";
         std::string js =
             "(()=>{const s=document.createElement('style');"
             "s.id='mewpaw-cosmetic';s.textContent=" + JsString(css) +
