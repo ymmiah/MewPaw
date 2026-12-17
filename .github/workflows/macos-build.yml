@@ -9,6 +9,7 @@ permissions:
 # on a real Mac before anything is advertised as working.
 
 on:
+  workflow_call:
   workflow_dispatch:
   push:
     paths:
@@ -231,6 +232,16 @@ jobs:
           else
             echo "::warning::Signed but NOT notarised: notary secrets not set"
           fi
+
+      - name: Package DMG
+        run: |
+          sh packaging/macos/make-dmg.sh stage "${{ matrix.arch }}" dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mewpaw-installers-macos-${{ matrix.arch }}
+          path: dist
+          if-no-files-found: error
 
       - uses: actions/upload-artifact@v4
         with:

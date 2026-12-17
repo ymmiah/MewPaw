@@ -1,0 +1,106 @@
+name: Linux build (desktop)
+permissions:
+  contents: read
+
+on:
+  workflow_call:
+  workflow_dispatch:
+  push:
+    paths:
+      - "src/desktop/**"
+      - "packaging/**"
+      - ".github/workflows/linux-build.yml"
+
+env:
+  CEF_VERSION: "158.0.7+g8900448+chromium-158.0.8127.108"
+  CEF_FILE_NAME: "cef_binary_158.0.7+g8900448+chromium-158.0.8127.108_linux64_minimal.tar.bz2"
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Cache extracted CEF tree
+        id: cef-tree-cache
+        uses: actions/cache@v4
+        with:
+          path: cef-spike/cef
+          key: cef-tree-linux64-minimal-${{ env.CEF_VERSION }}-v1
+
+      # Linux archive hash is not pinned yet (Windows/macOS are):
+      # verify size/SHA-1 against the official index, print SHA-256
+      # so it can be pinned from the first green run. Never silent.
+      - name: CEF download and verify
+        if: steps.cef-tree-cache.outputs.cache-hit != 'true'
+        timeout-minutes: 15
+        run: |
+          curl -L --fail --retry 3 -o index.json \
+            https://cef-builds.spotifycdn.com/index.json
+          python3 - <<'PY' > cef-meta.env
+          import json, os
+          idx = json.load(open("index.json"))
+          for plat in idx.values():
+              for v in plat.get("versions", []):
+                  if v["cef_version"] == os.environ["CEF_VERSION"]:
+                      for f in v["files"]:
+                          if f["name"] == os.environ["CEF_FILE_NAME"]:
+                              print(f"CEF_SIZE={f['size']}")
+                              print(f"CEF_SHA1={f['sha1']}")
+                              raise SystemExit
+          raise SystemExit("pinned CEF linux64 file not in index")
+          PY
+          source cef-meta.env
+          url="https://cef-builds.spotifycdn.com/$(python3 -c \
+            'import urllib.parse,os;print(urllib.parse.quote(os.environ["CEF_FILE_NAME"]))')"
+          curl -L --fail --retry 3 --connect-timeout 30 --max-time 600 \
+            -o cef.tar.bz2 "$url"
+          test "$(stat -c%s cef.tar.bz2)" = "$CEF_SIZE"
+          echo "$CEF_SHA1  cef.tar.bz2" | sha1sum -c -
+          echo "::warning::Linux CEF SHA256 (pin after first green run): $(sha256sum cef.tar.bz2)"
+          tar -xjf cef.tar.bz2
+          rm cef.tar.bz2 index.json cef-meta.env
+          mv cef_binary_* cef-spike/cef
+
+      - name: Configure and build
+        timeout-minutes: 20
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libgtk-3-dev libnss3-dev
+          cmake -S src/desktop -B build/desktop \
+            "-DCEF_ROOT=$PWD/cef-spike/cef" -DCMAKE_BUILD_TYPE=Release
+          cmake --build build/desktop --parallel 3
+
+      - name: Stage
+        run: |
+          mkdir -p stage/lists
+          cp build/desktop/mewpaw stage/
+          cp cef-spike/cef/Release/* stage/ 2>/dev/null || true
+          rm -f stage/*.a
+          cp cef-spike/cef/Resources/*.pak cef-spike/cef/Resources/icudtl.dat stage/
+          cp -R cef-spike/cef/Resources/locales stage/
+          cp src/desktop/ui.html src/desktop/start.html \
+             src/desktop/interstitial.html src/desktop/agent-demo.html \
+             src/desktop/demo.html src/desktop/logo.webp \
+             src/desktop/logo.png stage/
+          cp app/assets/mewpaw-launch.wav app/assets/mewpaw-launch-long.wav \
+             app/assets/mewpaw-security-alert.wav \
+             app/assets/mewpaw-update-ready.wav app/assets/update.webm stage/
+          cp src/desktop/lists/pawshield-starter.txt stage/lists/
+          cp cef-spike/cef/LICENSE.txt stage/CEF-LICENSE.txt
+          cp cef-spike/cef/CREDITS.html stage/
+          test -x stage/mewpaw && test -f stage/libcef.so
+          du -sh stage
+
+      - name: Package deb + tar.gz
+        run: |
+          sh packaging/linux/build-packages.sh stage dist amd64
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mewpaw-installers-linux-amd64
+          path: dist
+          if-no-files-found: error

@@ -3,6 +3,7 @@ permissions:
   contents: read
 
 on:
+  workflow_call:
   workflow_dispatch:
   push:
     paths:
@@ -215,6 +216,28 @@ jobs:
 
       # upload-artifact zips the folder itself; no Compress-Archive
       # (slow on large CEF binaries).
+      - name: Package installer (NSIS) + portable zip
+        shell: pwsh
+        timeout-minutes: 15
+        run: |
+          choco install nsis -y --no-progress
+          if ($LASTEXITCODE -ne 0) { throw "NSIS install failed" }
+          New-Item -ItemType Directory -Force packaging/windows/stage | Out-Null
+          Copy-Item stage/* packaging/windows/stage/ -Recurse
+          & "$env:ProgramFiles(x86)\NSIS\makensis.exe" packaging/windows/mewpaw.nsi
+          if ($LASTEXITCODE -ne 0) { throw "makensis failed" }
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Move-Item packaging/windows/MewPaw-Setup-0.1.0-Windows-x64.exe dist/
+          & "$env:ProgramFiles\7-Zip\7z.exe" a -tzip dist/MewPaw-0.1.0-Windows-x64-portable.zip ./stage/* -bso0
+          if ($LASTEXITCODE -ne 0) { throw "portable zip failed" }
+          Get-ChildItem dist | ForEach-Object { Write-Host "$($_.Name) $($_.Length)" }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mewpaw-installers-windows-x64
+          path: dist
+          if-no-files-found: error
+
       - uses: actions/upload-artifact@v4
         with:
           name: mewpaw-desktop-windows-x64

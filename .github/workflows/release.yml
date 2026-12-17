@@ -1,0 +1,48 @@
+name: Release installers
+permissions:
+  contents: read
+
+# Tag v* (or manual dispatch) builds every desktop installer.
+# Tag runs create a DRAFT release with SHA256SUMS.txt; publishing
+# is a human decision after artifact verification. The signed
+# update manifest is produced offline by the release owner
+# (scripts/sign_update_manifest.py) — the private key never
+# enters CI or this repo.
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+jobs:
+  windows:
+    uses: ./.github/workflows/windows-build.yml
+  macos:
+    uses: ./.github/workflows/macos-build.yml
+  linux:
+    uses: ./.github/workflows/linux-build.yml
+
+  draft-release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [windows, macos, linux]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: mewpaw-installers-*
+          path: dist
+          merge-multiple: true
+      - name: Checksums
+        run: |
+          cd dist && ls -l && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
+      - name: Draft release (human publishes after verification)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* \
+            --draft --title "MewPaw $GITHUB_REF_NAME" \
+            --notes-file docs/RELEASE-0.1.0.md
