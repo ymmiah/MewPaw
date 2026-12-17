@@ -24,10 +24,11 @@ An AI that works locally, in a sandbox, with receipts.**
 ---
 
 > [!IMPORTANT]
-> **MewPaw is in development — there is no downloadable release yet.**
-> The shell prototype and engine spike in this repository are real and
-> tested. Everything else is labelled honestly below: nothing is marketed
-> as working until it is verified.
+> **MewPaw 0.1.0 desktop installers are prepared** (Windows NSIS +
+> portable zip, macOS DMG arm64/x64, Linux deb + tar.gz) — see
+> [`docs/RELEASE-0.1.0.md`](docs/RELEASE-0.1.0.md). Windows build is
+> unsigned and macOS is not notarised yet; both are labelled plainly.
+> Nothing is marketed as working until it is verified.
 
 ## 🎨 Brand
 
@@ -228,6 +229,7 @@ never hidden or faked.
 | AutoMoto agent tunnel (`src/desktop/`) | 🔄 Built, verifying | Permission broker with typed tools only - no raw devtools/script access for the model, vault never exposed; agent runs in a separate in-memory sandbox profile (no human cookies/history); submit/pay/send/delete/upload (and disguised pay/delete/password clicks) stop for human approval; per-task host allowlist; kill switch; append-only audit log with sequence-checked replay; hidden-text/instruction prompt-injection scan, page content wrapped as data; Ask AutoMoto panel posts typed-call requests to a configurable local Mewlith endpoint, offline/local deterministic planner + summary labelled when no endpoint is set. Verified live on the demo page (read/click/type/scroll/screenshot, injection flagged, pay stopped at approval) and against a local test endpoint (raw-devtools and off-allowlist calls refused, pay gated). Broker tests 35/35 |
 | Production sandbox + signing keys (`src/desktop/`) | 🔄 Built, verifying | Process sandbox on by default (restricted renderer processes on Windows, helper apps on macOS, setuid/user-namespace helper on Linux) with strict site isolation; **fails closed, labelled**, if the sandbox cannot start - the only unsandboxed path is an explicit developer override, labelled in the PawShield panel. Update signing key generated offline: public key pinned in-app, private key never in repo/CI, manifest signing tool + rotation doc ([`docs/SIGNING.md`](docs/SIGNING.md)). Code-signing/notarisation workflow steps gated on secrets; artifacts labelled **unsigned / not notarised** until secrets are set. Sandbox decision tests 11/11; fail-closed verified on Linux; sandbox-on runtime needs a normal (non-root, namespace-capable) machine to verify |
 | Agent language MAP v1 (`src/map/`) | 🔄 Built, verifying | Typed agent-to-agent protocol: 14 message types, sensitivity levels, compact JSON + deterministic CBOR, plain-English audit rendering for every type, serious/secret payloads authenticated-encrypted (ephemeral X25519 + XChaCha20-Poly1305 + Ed25519 signature) with owner audit key always a recipient, hash-bound single-use approval, replay guard, hash-chained audit, key revoke/rotate; unknown type/field quarantined. Measured reference message: compact 245 B, CBOR 179 B, verbose JSON 381 B, English 152 B (English can be smaller one-off - stated honestly). Tests 74/74; desktop `--map-demo` local exchange verified. Live Noise IK/XX session with forward secrecy + rekey, QR/short-code pairing, persistent registry, live revoke/rotate, owner audit transcript (session tests 78/78, `--map-session-demo` loopback TCP verified); post-quantum hybrid and external adapters planned, not claimed |
+| Release packaging (`packaging/`) | 🔄 Prepared | NSIS installer + portable zip, macOS DMG, Linux deb + tar.gz (comparison in [`packaging/README.md`](packaging/README.md)); release workflow builds all installers and drafts the release with SHA256SUMS — publishing only after artifact verification |
 | Codecs, DRM, extensions, sync | ⏳ Not yet | Labelled, never marketed as done |
 
 Demo/mock data in the prototype is labelled as such in the UI and in the

@@ -1,0 +1,10 @@
+[Desktop Entry]
+Name=MewPaw
+Comment=Privacy-first browser by Mewlith. Browse safe. Stay private.
+Exec=/opt/mewpaw/mewpaw %U
+Icon=mewpaw
+Terminal=false
+Type=Application
+Categories=Network;WebBrowser;
+MimeType=text/html;x-scheme-handler/http;x-scheme-handler/https;
+StartupWMClass=mewpaw
