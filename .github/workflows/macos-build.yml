@@ -110,6 +110,27 @@ jobs:
           mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Frameworks" \
                    "$APP/Contents/Resources/lists"
           cp build/desktop/mewpaw "$APP/Contents/MacOS/"
+          # Sandboxed helper app bundles (renderer/GPU/plugin/alerts
+          # variants are copies of the helper binary in own bundles).
+          # The app fails closed at startup if the helper is missing.
+          for suffix in "" " (GPU)" " (Plugin)" " (Renderer)" " (Alerts)"; do
+            HELPER="$APP/Contents/Frameworks/MewPaw Helper${suffix}.app"
+            mkdir -p "$HELPER/Contents/MacOS"
+            cp "build/desktop/MewPaw Helper" "$HELPER/Contents/MacOS/MewPaw Helper${suffix}"
+            cat > "$HELPER/Contents/Info.plist" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>CFBundleName</key><string>MewPaw Helper${suffix}</string>
+            <key>CFBundleExecutable</key><string>MewPaw Helper${suffix}</string>
+            <key>CFBundleIdentifier</key><string>com.mewlith.mewpaw.helper</string>
+            <key>CFBundleVersion</key><string>0.1.0</string>
+            <key>CFBundleShortVersionString</key><string>0.1.0</string>
+            <key>LSUIElement</key><true/>
+          </dict></plist>
+          PLIST
+          done
+          test -x "$APP/Contents/Frameworks/MewPaw Helper.app/Contents/MacOS/MewPaw Helper"
           cp -R "cef-spike/cef/Release/Chromium Embedded Framework.framework" \
             "$APP/Contents/Frameworks/"
           cp src/desktop/ui.html src/desktop/start.html \
@@ -146,10 +167,70 @@ jobs:
             <key>NSHighResolutionCapable</key><true/>
           </dict></plist>
           PLIST
-          # Ad-hoc sign only; real signing/notarisation is a release step.
-          codesign --force --deep --sign - "$APP" || \
-            echo "::warning::ad-hoc codesign failed (unproven on first run)"
+          cat > stage/README.txt <<'TXT'
+          MewPaw desktop - macOS build
+          Production process sandbox: enabled via helper apps; the app
+          refuses to start unsandboxed unless MEWPAW_ALLOW_NO_SANDBOX=1
+          is set for development (labelled in the PawShield panel).
+          Code signing: ad-hoc only, NOT notarised, unless the signing
+          step below ran with configured secrets - see docs/SIGNING.md.
+          TXT
           du -sh stage
+
+      # Signing + notarisation, gated on secrets. Without them the
+      # bundle is ad-hoc signed and labelled NOT notarised; never
+      # claim otherwise. With them: inside-out signing (helpers,
+      # framework, app) with entitlements + hardened runtime, then
+      # notarise and staple.
+      - name: Sign and notarise (only when signing secrets are configured)
+        env:
+          CERT_B64: ${{ secrets.MACOS_SIGNING_CERT_BASE64 }}
+          CERT_PW: ${{ secrets.MACOS_SIGNING_CERT_PASSWORD }}
+          IDENTITY: ${{ secrets.MACOS_SIGNING_IDENTITY }}
+          NOTARY_KEY_B64: ${{ secrets.MACOS_NOTARY_KEY_BASE64 }}
+          NOTARY_KEY_ID: ${{ secrets.MACOS_NOTARY_KEY_ID }}
+          NOTARY_ISSUER: ${{ secrets.MACOS_NOTARY_ISSUER_ID }}
+        run: |
+          APP=stage/MewPaw.app
+          if [ -z "$CERT_B64" ] || [ -z "$IDENTITY" ]; then
+            echo "::warning::UNSIGNED (ad-hoc) build: signing secrets not set (see docs/SIGNING.md)"
+            codesign --force --deep --sign - "$APP" || \
+              echo "::warning::ad-hoc codesign failed"
+            exit 0
+          fi
+          KEYCHAIN="$RUNNER_TEMP/mewpaw-signing.keychain-db"
+          security create-keychain -p ci "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p ci "$KEYCHAIN"
+          echo "$CERT_B64" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security import "$RUNNER_TEMP/cert.p12" -k "$KEYCHAIN" \
+            -P "$CERT_PW" -T /usr/bin/codesign
+          security list-keychains -d user -s "$KEYCHAIN" login.keychain-db
+          rm "$RUNNER_TEMP/cert.p12"
+          for helper in "$APP"/Contents/Frameworks/"MewPaw Helper"*.app; do
+            codesign --force --options runtime --timestamp \
+              --entitlements src/desktop/macos/mewpaw-helper.entitlements \
+              --sign "$IDENTITY" "$helper"
+          done
+          codesign --force --options runtime --timestamp \
+            --sign "$IDENTITY" \
+            "$APP/Contents/Frameworks/Chromium Embedded Framework.framework"
+          codesign --force --options runtime --timestamp \
+            --entitlements src/desktop/macos/mewpaw.entitlements \
+            --sign "$IDENTITY" "$APP"
+          codesign --verify --deep --strict "$APP"
+          if [ -n "$NOTARY_KEY_B64" ]; then
+            echo "$NOTARY_KEY_B64" | base64 --decode > "$RUNNER_TEMP/notary.p8"
+            ditto -c -k --keepParent "$APP" "$RUNNER_TEMP/MewPaw.zip"
+            xcrun notarytool submit "$RUNNER_TEMP/MewPaw.zip" \
+              --key "$RUNNER_TEMP/notary.p8" --key-id "$NOTARY_KEY_ID" \
+              --issuer "$NOTARY_ISSUER" --wait
+            xcrun stapler staple "$APP"
+            rm "$RUNNER_TEMP/notary.p8" "$RUNNER_TEMP/MewPaw.zip"
+            echo "Signed, notarised and stapled"
+          else
+            echo "::warning::Signed but NOT notarised: notary secrets not set"
+          fi
 
       - uses: actions/upload-artifact@v4
         with:

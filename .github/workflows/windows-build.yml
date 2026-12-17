@@ -165,11 +165,55 @@ jobs:
           MewPaw desktop MVP - Windows build
           Run: mewpaw.exe
           Branded shell: tabs, rounded address bar, PawShield pill/sidebar, tool dock, three themes, sounds.
-          Filter lists, anti-phishing interstitial and dock tools included. Production sandbox is an open item.
+          Filter lists, anti-phishing interstitial and dock tools included.
+          Production process sandbox: enabled (restricted renderer processes);
+          the app refuses to start unsandboxed unless MEWPAW_ALLOW_NO_SANDBOX=1
+          is set for development (labelled in the PawShield panel).
+          Code signing: UNSIGNED unless the signing step below ran with
+          configured secrets - see docs/SIGNING.md. Update manifests are
+          verified in-app against a pinned Ed25519 key regardless.
           "@ | Set-Content stage/README.txt
+          # Sandbox runtime helpers must ship: fail the stage if absent.
+          foreach ($p in @("stage/libcef.dll", "stage/chrome_elf.dll",
+                           "stage/mewpaw.exe")) {
+            if (-not (Test-Path $p)) { throw "Sandbox/runtime helper missing: $p" }
+          }
+          if (Test-Path "stage/bootstrap.exe") {
+            Write-Host "bootstrap.exe staged (sandbox helper)"
+          } else {
+            Write-Warning "bootstrap.exe not in CEF distribution; subprocess is mewpaw.exe itself"
+          }
           $stageBytes = (Get-ChildItem stage -Recurse -File |
             Measure-Object Length -Sum).Sum
           Write-Host "Staged $stageBytes bytes in stage/"
+
+      # Authenticode signing, gated on secrets. Without them the
+      # artifact stays UNSIGNED and labelled as such (README.txt);
+      # never claim signed when this step did not run.
+      - name: Code sign (only when signing secrets are configured)
+        shell: pwsh
+        env:
+          CERT_B64: ${{ secrets.WINDOWS_SIGNING_CERT_BASE64 }}
+          CERT_PW: ${{ secrets.WINDOWS_SIGNING_CERT_PASSWORD }}
+        run: |
+          if (-not $env:CERT_B64) {
+            Write-Warning "UNSIGNED build: WINDOWS_SIGNING_CERT_BASE64 secret not set (see docs/SIGNING.md)"
+            exit 0
+          }
+          $certPath = "$env:RUNNER_TEMP\signing.pfx"
+          [IO.File]::WriteAllBytes($certPath, [Convert]::FromBase64String($env:CERT_B64))
+          $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Recurse -Filter signtool.exe |
+            Where-Object FullName -Match 'x64' | Select-Object -First 1
+          if (-not $signtool) { throw "signtool.exe not found" }
+          foreach ($exe in Get-ChildItem stage -Filter *.exe) {
+            & $signtool.FullName sign /f $certPath /p $env:CERT_PW `
+              /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 $exe.FullName
+            if ($LASTEXITCODE -ne 0) { throw "signing failed for $($exe.Name)" }
+            & $signtool.FullName verify /pa $exe.FullName
+            if ($LASTEXITCODE -ne 0) { throw "signature verify failed for $($exe.Name)" }
+          }
+          Remove-Item $certPath
+          Write-Host "Code signed + verified all stage executables"
 
       # upload-artifact zips the folder itself; no Compress-Archive
       # (slow on large CEF binaries).
