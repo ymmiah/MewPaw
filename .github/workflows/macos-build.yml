@@ -122,7 +122,8 @@ jobs:
                    app/assets/mewpaw-launch.wav \
                    app/assets/mewpaw-launch-long.wav \
                    app/assets/mewpaw-security-alert.wav \
-                   app/assets/mewpaw-update-ready.wav; do
+                   app/assets/mewpaw-update-ready.wav \
+                   app/assets/update.webm; do
             if [ -f "$f" ]; then cp "$f" "$APP/Contents/Resources/";
             else echo "::warning::Optional asset missing, skipping: $f"; fi
           done

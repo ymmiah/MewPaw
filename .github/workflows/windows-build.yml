@@ -151,7 +151,8 @@ jobs:
                            "app/assets/mewpaw-launch.wav",
                            "app/assets/mewpaw-launch-long.wav",
                            "app/assets/mewpaw-security-alert.wav",
-                           "app/assets/mewpaw-update-ready.wav")) {
+                           "app/assets/mewpaw-update-ready.wav",
+                           "app/assets/update.webm")) {
             if (Test-Path $p) {
               Copy-Item $p stage/
             } else {
