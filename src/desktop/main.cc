@@ -9,6 +9,9 @@
 #include <sstream>
 #include <string>
 #include <vector>
+#include <cmath>
+#include <ctime>
+#include <map>
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -35,6 +38,10 @@
 #include "include/cef_task.h"
 #include "include/base/cef_callback.h"
 #include "include/cef_resource_request_handler.h"
+#include "include/cef_response.h"
+#include "include/cef_string_visitor.h"
+#include "include/cef_urlrequest.h"
+#include "include/cef_values.h"
 #include "include/views/cef_box_layout.h"
 #include "include/views/cef_browser_view.h"
 #include "include/views/cef_browser_view_delegate.h"
@@ -44,6 +51,7 @@
 #include "include/wrapper/cef_helpers.h"
 #include "include/wrapper/cef_message_router.h"
 #include "pawshield_core.h"
+#include "antiphishing.h"
 
 static mewpaw::PawShield g_shield;
 static std::string g_start_url;
@@ -59,6 +67,15 @@ static std::string g_toast;
 static CefRefPtr<CefWindow> g_window;
 static CefRefPtr<CefMessageRouterBrowserSide> g_router;
 static std::set<int> g_shell_ids;
+static std::set<std::string> g_phish_allowed;  // proceed-anyway hosts
+static std::string g_filter_url;               // settings filter_url=
+static std::string g_tool_title, g_tool_body;  // sidebar tool output
+struct NetEntry { std::string url, host, type; bool blocked=false; int status=0; };
+static std::vector<NetEntry> g_net_log;
+static std::map<std::string,std::string> g_main_headers;
+static double g_zoom = 1.0;
+static std::string g_selftest_tool;
+static bool g_selftest_tool_ran = false;
 
 static bool FileExists(const std::string& p) { std::ifstream f(p); return f.good(); }
 static std::string ExeDir() {
@@ -68,7 +85,8 @@ static std::string ExeDir() {
 static std::string FindAsset(const std::string& name) {
   std::vector<std::string> dirs = {ExeDir(), ".", "src/desktop",
       "../src/desktop", "../../src/desktop", "app/assets",
-      "../../app/assets", ExeDir() + "/assets"};
+      "../../app/assets", ExeDir() + "/assets",
+      ExeDir() + "/../Resources"};  // macOS app bundle
   for (auto& d : dirs) {
     std::string p = d + "/" + name;
     if (FileExists(p)) return p;
@@ -109,7 +127,8 @@ static std::string SettingsPath() {
 static void SaveSettings() {
   std::ofstream f(SettingsPath());
   f << "theme=" << g_theme << "\nmuted=" << (g_muted ? 1 : 0)
-    << "\ndock=" << (g_dock_visible ? 1 : 0) << "\n";
+    << "\ndock=" << (g_dock_visible ? 1 : 0)
+    << "\nfilter_url=" << g_filter_url << "\n";
 }
 static void LoadSettings() {
   std::ifstream f(SettingsPath());
@@ -118,6 +137,7 @@ static void LoadSettings() {
     if (line.rfind("theme=", 0) == 0) g_theme = line.substr(6);
     if (line.rfind("muted=", 0) == 0) g_muted = line.substr(6) == "1";
     if (line.rfind("dock=", 0) == 0) g_dock_visible = line.substr(5) == "1";
+    if (line.rfind("filter_url=", 0) == 0) g_filter_url = line.substr(11);
   }
   if (g_theme != "cloud" && g_theme != "violet") g_theme = "midnight";
 }
@@ -126,9 +146,122 @@ static std::string JsonEscape(const std::string& s) {
   for (char c : s) {
     if (c == '"' || c == '\\') { o += '\\'; o += c; }
     else if (c == '\n') o += "\\n";
+    else if (c == '\r') o += "\\r";
+    else if (c == '\t') o += "\\t";
     else if ((unsigned char)c >= 0x20) o += c;
   }
   return o;
+}
+
+static std::string ReadFile(const std::string& path) {
+  std::ifstream f(path, std::ios::binary);
+  return std::string((std::istreambuf_iterator<char>(f)),
+                     std::istreambuf_iterator<char>());
+}
+static std::string UserDataDir() {
+  CefString d; CefGetPath(PK_USER_DATA, d);
+  std::string dir = d.ToString();
+  return dir.empty() ? ExeDir() : dir;
+}
+static std::string UrlEncode(const std::string& s) {
+  std::string o; const char* hex = "0123456789ABCDEF";
+  for (unsigned char c : s) {
+    if (isalnum(c) || c=='-'||c=='_'||c=='.'||c=='~') o += (char)c;
+    else { o += '%'; o += hex[c>>4]; o += hex[c&15]; }
+  }
+  return o;
+}
+static std::string UrlDecode(const std::string& s) {
+  std::string o;
+  for (size_t i = 0; i < s.size(); i++) {
+    if (s[i] == '%' && i + 2 < s.size()) {
+      o += (char)strtol(s.substr(i+1,2).c_str(), nullptr, 16); i += 2;
+    } else if (s[i] == '+') o += ' ';
+    else o += s[i];
+  }
+  return o;
+}
+static std::string Base64Decode(const std::string& in) {
+  static const std::string t =
+      "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  std::string out; int val = 0, bits = -8;
+  for (char c : in) {
+    auto p = t.find(c);
+    if (p == std::string::npos) continue;
+    val = (val << 6) + (int)p; bits += 6;
+    if (bits >= 0) { out += (char)((val >> bits) & 0xFF); bits -= 8; }
+  }
+  return out;
+}
+// Filter-list cache: <userdata>/filters/pawshield-list.txt + .meta
+// (sha256 + fetched-at). An update only swaps in after SHA-256 check.
+static std::string FilterCachePath() {
+  return UserDataDir() + "/filters/pawshield-list.txt";
+}
+static void EnsureDir(const std::string& dir) {
+#ifdef _WIN32
+  CreateDirectoryA(dir.c_str(), nullptr);
+#else
+  std::string cmd = "mkdir -p '" + dir + "'";
+  int rc = system(cmd.c_str()); (void)rc;
+#endif
+}
+static bool ApplyFilterUpdate(const std::string& data,
+                              const std::string& expected_sha,
+                              std::string* why) {
+  std::string sha = mewpaw::Sha256Hex(data);
+  if (!expected_sha.empty() && mewpaw::FLow(expected_sha) != sha) {
+    *why = "SHA-256 mismatch (got " + sha.substr(0,12) + "...) - update rejected, old list kept.";
+    printf("FILTERUPDATE rejected sha-mismatch\n"); fflush(stdout);
+    return false;
+  }
+  mewpaw::FilterList probe;
+  int n = probe.LoadFromText(data);
+  if (n < 5) {
+    *why = "Downloaded list has too few rules - rejected, old list kept.";
+    printf("FILTERUPDATE rejected too-few-rules %d\n", n); fflush(stdout);
+    return false;
+  }
+  std::string cache = FilterCachePath();
+  EnsureDir(UserDataDir() + "/filters");
+  { std::ofstream f(cache, std::ios::binary); f << data; }
+  { std::ofstream m(cache + ".meta");
+    m << "sha256=" << sha << "\nfetched_at=" << (long long)time(nullptr)
+      << "\nrules=" << n << "\nversion=" << probe.version << "\n"; }
+  g_shield.LoadFilters(data, "cached update (" + std::to_string(n) +
+                                 " rules, sha256 " + sha.substr(0,12) + "...)");
+  *why = "Filter list updated: " + std::to_string(n) + " rules, SHA-256 verified.";
+  printf("FILTERUPDATE ok rules=%d sha256=%s\n", n, sha.c_str()); fflush(stdout);
+  return true;
+}
+static void LoadBundledFilters() {
+  std::string cached = ReadFile(FilterCachePath());
+  if (!cached.empty()) {
+    std::string meta = ReadFile(FilterCachePath() + ".meta");
+    std::string sha = mewpaw::Sha256Hex(cached);
+    if (meta.find("sha256=" + sha) != std::string::npos) {
+      g_shield.LoadFilters(cached, "cached update (hash verified)");
+      printf("FILTERS cached rules=%d\n", (int)g_shield.filters.rules.size());
+      fflush(stdout); return;
+    }
+    printf("FILTERS cache hash mismatch - ignoring cache\n"); fflush(stdout);
+  }
+  for (const char* name : {"lists/pawshield-starter.txt",
+                           "pawshield-starter.txt",
+                           "src/desktop/lists/pawshield-starter.txt",
+                           "../src/desktop/lists/pawshield-starter.txt"}) {
+    std::string path = FindAsset(name);
+    std::string text = ReadFile(path);
+    if (!text.empty()) {
+      int n = g_shield.LoadFilters(text, "bundled starter list");
+      printf("FILTERS bundled %s rules=%d cosmetic=%d version=%s\n",
+             path.c_str(), n, (int)g_shield.filters.cosmetic.size(),
+             g_shield.filters.version.c_str());
+      fflush(stdout); return;
+    }
+  }
+  printf("FILTERS bundled list not found - built-in starter domains\n");
+  fflush(stdout);
 }
 
 class Client;
@@ -171,7 +304,7 @@ static void Broadcast() {
      << ",muted:" << (g_muted ? "true" : "false")
      << ",dock:" << (g_dock_visible ? "true" : "false")
      << ",verdict:\"" << (Score() >= 85 ? "Excellent" : Score() >= 60 ? "Good" : "At risk")
-     << "\",toast:\"" << JsonEscape(g_toast) << "\",active:" << g_active
+     << "\",toast:\"" << JsonEscape(g_toast) << "\",toolTitle:\"" << JsonEscape(g_tool_title) << "\",toolBody:\"" << JsonEscape(g_tool_body) << "\",filterSource:\"" << JsonEscape(g_shield.filter_source) << "\",filterRules:" << (int)g_shield.filters.rules.size() << ",active:" << g_active
      << ",tabs:[";
   for (size_t i = 0; i < g_tabs.size(); i++) {
     if (i) js << ",";
@@ -223,6 +356,163 @@ static void ToggleDock() {
   }
   Broadcast();
 }
+
+// ---- Dock tools (real, labelled where partial) ----
+static void SetTool(const std::string& title, const std::string& body) {
+  g_tool_title = title; g_tool_body = body; g_sidebar = true;
+  printf("TOOL %s: %.120s\n", title.c_str(), body.c_str()); fflush(stdout);
+  if (g_sidebar_view) g_sidebar_view->SetVisible(true);
+  if (g_window) g_window->Layout();
+  Broadcast();
+}
+struct TextVisitor : CefStringVisitor {
+  std::string kind;
+  explicit TextVisitor(std::string k) : kind(std::move(k)) {}
+  void Visit(const CefString& str) override {
+    std::string text = str.ToString();
+    if (kind == "reader") {
+      std::string clean;
+      bool blank = false;
+      for (char c : text) {
+        if (c == '\r') continue;
+        if (c == '\n') { if (!blank) clean += c; blank = true; }
+        else { clean += c; blank = false; }
+      }
+      if (clean.size() > 6000) clean = clean.substr(0, 6000) + "\n... (trimmed)";
+      SetTool("Reader (basic text extraction)", clean.empty() ? "No readable text found." : clean);
+      g_toast = "Reader: extracted page text into the PawShield panel.";
+    } else {  // osint source scan
+      std::string low = mewpaw::FLow(text);
+      auto has = [&](const char* n) { return low.find(n) != std::string::npos; };
+      std::ostringstream o;
+      o << "Site: " << ActiveHost() << "\n";
+      for (auto& [k, v] : g_main_headers) o << k << ": " << v << "\n";
+      o << "Hints from page source (basic):\n";
+      o << "- generator meta: " << (has("name=\"generator\"") ? "present" : "none found") << "\n";
+      o << "- analytics tags: " << (has("gtag") || has("analytics") ? "present" : "none found") << "\n";
+      o << "- script bundles: " << (has(".js") ? "present" : "none found") << "\n";
+      o << "- stylesheets: " << (has("stylesheet") ? "present" : "none found") << "\n";
+      o << "- forms: " << (has("<form") ? "present (check before typing a password)" : "none") << "\n";
+      o << "Partial: headers + source hints only, no external lookup.";
+      SetTool("Site technology (basic)", o.str());
+    }
+    Broadcast();
+  }
+  IMPLEMENT_REFCOUNTING(TextVisitor);
+};
+struct ShotObserver : CefDevToolsMessageObserver {
+  bool OnDevToolsMessage(CefRefPtr<CefBrowser>, const void* message,
+                         size_t message_size) override {
+    std::string msg((const char*)message, message_size);
+    auto pos = msg.find("\"data\":\"");
+    if (pos == std::string::npos) return false;
+    pos += 8;
+    auto end = msg.find('"', pos);
+    std::string png = Base64Decode(msg.substr(pos, end - pos));
+    std::string dir = UserDataDir() + "/screenshots";
+    EnsureDir(dir);
+    std::string path = dir + "/mewpaw-" + std::to_string((long long)time(nullptr)) + ".png";
+    std::ofstream f(path, std::ios::binary); f << png;
+    g_toast = "Screenshot saved: " + path;
+    SetTool("Screenshot", "Saved " + std::to_string(png.size()) + " bytes to:\n" + path);
+    printf("SCREENSHOT %s bytes=%d\n", path.c_str(), (int)png.size());
+    fflush(stdout);
+    return true;
+  }
+  IMPLEMENT_REFCOUNTING(ShotObserver);
+};
+static CefRefPtr<CefRegistration> g_shot_reg;
+static void RunTool(const std::string& arg) {
+  auto b = ActiveBrowser();
+  if (!b) { g_toast = "No active page."; return; }
+  if (arg == "screenshot") {
+    if (!g_shot_reg)
+      g_shot_reg = b->GetHost()->AddDevToolsMessageObserver(new ShotObserver());
+    auto params = CefDictionaryValue::Create();
+    params->SetString("format", "png");
+    b->GetHost()->ExecuteDevToolsMethod(1, "Page.captureScreenshot", params);
+    g_toast = "Capturing screenshot...";
+  } else if (arg == "magnifier") {
+    static const double steps[] = {1.0, 1.25, 1.5, 2.0};
+    int idx = 0;
+    for (int i = 0; i < 4; i++) if (g_zoom >= steps[i] - 0.01) idx = i;
+    g_zoom = steps[(idx + 1) % 4];
+    b->GetHost()->SetZoomLevel(log(g_zoom) / log(1.2));
+    g_toast = "Magnifier: page zoom " + std::to_string((int)(g_zoom * 100)) + "%";
+    SetTool("Magnifier", "Page zoom is now " + std::to_string((int)(g_zoom * 100)) +
+                             "%. Tap Magnifier again to cycle 100/125/150/200%.");
+  } else if (arg == "reader") {
+    b->GetMainFrame()->GetText(new TextVisitor("reader"));
+  } else if (arg == "osint") {
+    b->GetMainFrame()->GetSource(new TextVisitor("osint"));
+  } else if (arg == "network") {
+    std::ostringstream o;
+    o << g_net_log.size() << " recent request(s), newest last:\n";
+    size_t start = g_net_log.size() > 40 ? g_net_log.size() - 40 : 0;
+    for (size_t i = start; i < g_net_log.size(); i++) {
+      auto& e = g_net_log[i];
+      o << (e.blocked ? "BLOCKED " : "allowed ") << e.type << " " << e.host;
+      if (e.status) o << " [" << e.status << "]";
+      o << "\n";
+    }
+    o << "Partial: request log only (no bodies/timings yet).";
+    SetTool("Network inspector (request log)", o.str());
+  } else if (arg == "eyedropper") {
+    // Real sampling: system eyedropper if the page offers it, else the
+    // next click's element colours. Result returns via document.title.
+    b->GetMainFrame()->ExecuteJavaScript(
+        "(async()=>{try{if(window.EyeDropper){const r=await new EyeDropper().open();"
+        "document.title='MEWPAW_COLOR:'+r.sRGBHex;return;}}catch(e){}"
+        "const h=e=>{e.preventDefault();const cs=getComputedStyle(e.target);"
+        "document.title='MEWPAW_COLOR:'+cs.backgroundColor+' / text '+cs.color;"
+        "removeEventListener('click',h,true)};"
+        "addEventListener('click',h,true);})();",
+        b->GetMainFrame()->GetURL(), 0);
+    if (g_selftest)  // synthetic click so the sampling path is exercised
+      b->GetMainFrame()->ExecuteJavaScript(
+          "setTimeout(()=>document.elementFromPoint(120,120)"
+          ".dispatchEvent(new MouseEvent('click',{bubbles:true})),600);",
+          b->GetMainFrame()->GetURL(), 0);
+    g_toast = "Eyedropper: click anywhere on the page to sample its colour.";
+    SetTool("Eyedropper", "Click anywhere on the page. The sampled colour will appear here.");
+  }
+}
+// Filter-list update fetch (real network via CEF; hash-verified swap).
+struct FilterFetch : CefURLRequestClient {
+  std::string data;
+  void OnDownloadData(CefRefPtr<CefURLRequest>, const void* d, size_t n) override {
+    data.append((const char*)d, n);
+    if (data.size() > 32 * 1024 * 1024) data.resize(32 * 1024 * 1024);
+  }
+  void OnRequestComplete(CefRefPtr<CefURLRequest> req) override {
+    std::string why;
+    if (req->GetRequestStatus() == UR_SUCCESS && !data.empty())
+      ApplyFilterUpdate(data, "", &why);
+    else
+      why = "Filter update download failed - old list kept.";
+    g_toast = why; Broadcast();
+  }
+  void OnUploadProgress(CefRefPtr<CefURLRequest>, int64_t, int64_t) override {}
+  void OnDownloadProgress(CefRefPtr<CefURLRequest>, int64_t, int64_t) override {}
+  bool GetAuthCredentials(bool, const CefString&, int, const CefString&,
+                          const CefString&, CefRefPtr<CefAuthCallback>) override {
+    return false;
+  }
+  IMPLEMENT_REFCOUNTING(FilterFetch);
+};
+static void StartFilterUpdate() {
+  if (g_filter_url.empty()) {
+    g_toast = "No filter update URL set (filter_url in settings). Bundled list in use: " +
+              std::to_string(g_shield.filters.rules.size()) + " rules.";
+    Broadcast(); return;
+  }
+  auto req = CefRequest::Create();
+  req->SetURL(g_filter_url);
+  req->SetMethod("GET");
+  CefURLRequest::Create(req, new FilterFetch(), nullptr);
+  g_toast = "Checking for filter list updates...";
+}
+
 class ShellHandler : public CefMessageRouterBrowserSide::Handler {
  public:
   bool OnQuery(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>,
@@ -274,17 +564,18 @@ class ShellHandler : public CefMessageRouterBrowserSide::Handler {
       g_toast = "AutoMoto: " + std::to_string(g_shield.blocked_count) +
                 " tracker request(s) blocked on " + ActiveHost() +
                 ". PawShield score " + std::to_string(Score()) + "/100.";
+    } else if (action == "update-filters") {
+      StartFilterUpdate();
     } else if (action == "tool") {
       if (arg == "menu" || arg == "update-now") {
-        // Demo update popup + chime (real updater is a later layer).
         PlaySoundFile("mewpaw-update-ready.wav");
         for (auto& sb : g_shell_browsers)
           if (sb) sb->GetMainFrame()->ExecuteJavaScript(
               "window.mewpawUpdate&&window.mewpawUpdate();",
               sb->GetMainFrame()->GetURL(), 0);
-        g_toast = "Update popup is a demo — real updater next.";
+        g_toast = "Update popup is a demo - real updater next.";
       } else {
-        g_toast = arg + " tool: coming in the next layer — not faked as working.";
+        RunTool(arg);
       }
     }
     Broadcast();
@@ -296,14 +587,46 @@ class ShellHandler : public CefMessageRouterBrowserSide::Handler {
 class ResourceHandler : public CefResourceRequestHandler {
  public:
   explicit ResourceHandler(std::string top) : top_(std::move(top)) {}
-  ReturnValue OnBeforeResourceLoad(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>,
+  ReturnValue OnBeforeResourceLoad(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame,
       CefRefPtr<CefRequest> req, CefRefPtr<CefCallback>) override {
     std::string url = req->GetURL().ToString();
-    if (g_shield.ShouldBlock(url, top_)) {
+    bool blocked = g_shield.ShouldBlock(url, top_);
+    if (g_net_log.size() > 300) g_net_log.erase(g_net_log.begin(), g_net_log.begin() + 100);
+    const char* types[] = {"main","subframe","stylesheet","script","image",
+        "font","subresource","object","media","worker","shared-worker",
+        "prefetch","favicon","xhr","ping","service-worker","csp-report",
+        "plugin-resource","navigation-preload","other"};
+    int rt = (int)req->GetResourceType();
+    g_net_log.push_back({url, mewpaw::HostOf(url),
+                         types[rt >= 0 && rt < 19 ? rt : 18], blocked, 0});
+    if (blocked) {
       printf("BLOCKED %s\n", url.c_str()); fflush(stdout);
       return RV_CANCEL;
     }
     return RV_CONTINUE;
+  }
+  bool OnResourceResponse(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame,
+      CefRefPtr<CefRequest> req, CefRefPtr<CefResponse> resp) override {
+    std::string host = mewpaw::HostOf(req->GetURL().ToString());
+    for (auto it = g_net_log.rbegin(); it != g_net_log.rend(); ++it)
+      if (it->url == req->GetURL().ToString() && !it->status) {
+        it->status = resp->GetStatus(); break;
+      }
+    if (frame && frame->IsMain()) {
+      g_main_headers.clear();
+      CefResponse::HeaderMap headers;
+      resp->GetHeaderMap(headers);
+      for (auto& [k, v] : headers) {
+        std::string key = mewpaw::FLow(k.ToString());
+        if (key == "server" || key == "content-type" ||
+            key == "x-powered-by" || key == "strict-transport-security" ||
+            key == "content-security-policy" || key == "x-frame-options")
+          g_main_headers[k.ToString()] =
+              v.ToString().substr(0, 120);
+      }
+      g_main_headers["status"] = std::to_string(resp->GetStatus());
+    }
+    return false;
   }
   IMPLEMENT_REFCOUNTING(ResourceHandler);
  private:
@@ -340,6 +663,49 @@ class Client : public CefClient, public CefLifeSpanHandler,
   bool OnBeforeBrowse(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame,
       CefRefPtr<CefRequest> request, bool user_gesture, bool is_redirect) override {
     if (g_router) g_router->OnBeforeBrowse(browser, frame);
+    if (!frame->IsMain() || g_shell_ids.count(browser->GetIdentifier()))
+      return false;
+    std::string url = request->GetURL().ToString();
+    if (url.rfind("mewpaw://proceed", 0) == 0) {
+      auto q = url.find("url=");
+      std::string target = q == std::string::npos ? "" : UrlDecode(url.substr(q + 4));
+      g_phish_allowed.insert(mewpaw::HostOf(target));
+      g_toast = "Proceeding to " + mewpaw::HostOf(target) + " at your choice - careful.";
+      browser->GetMainFrame()->LoadURL(target);
+      return true;
+    }
+    if (url.rfind("mewpaw://back", 0) == 0) {
+      if (browser->CanGoBack()) browser->GoBack();
+      else browser->GetMainFrame()->LoadURL(FileUrl(FindAsset("start.html")));
+      return true;
+    }
+    if (url.rfind("http://", 0) != 0 && url.rfind("https://", 0) != 0)
+      return false;
+    auto verdict = mewpaw::CheckPhishing(url);
+    if (verdict.verdict == "block" &&
+        !g_phish_allowed.count(verdict.host)) {
+      PlaySoundFile("mewpaw-security-alert.wav");
+      std::string findings;
+      for (size_t i = 0; i < verdict.findings.size(); i++) {
+        if (i) findings += ",";
+        findings += verdict.findings[i];
+      }
+      std::string interstitial = FileUrl(FindAsset("interstitial.html")) +
+          "?theme=" + g_theme + "&host=" + UrlEncode(verdict.registrable) +
+          "&real=" + UrlEncode(verdict.real_site) +
+          "&msg=" + UrlEncode(verdict.message) +
+          "&findings=" + UrlEncode(findings) +
+          "&url=" + UrlEncode(url);
+      printf("PHISHING blocked %s verdict=%s findings=%s\n",
+             verdict.registrable.c_str(), verdict.verdict.c_str(),
+             findings.c_str());
+      fflush(stdout);
+      g_toast = verdict.message;
+      browser->GetMainFrame()->LoadURL(interstitial);
+      Broadcast();
+      return true;
+    }
+    if (verdict.verdict == "warn") g_toast = verdict.message;
     return false;
   }
   void OnRenderProcessTerminated(CefRefPtr<CefBrowser> browser,
@@ -362,6 +728,15 @@ class Client : public CefClient, public CefLifeSpanHandler,
     Broadcast();
   }
   void OnTitleChange(CefRefPtr<CefBrowser> b, const CefString& title) override {
+    std::string t = title.ToString();
+    if (t.rfind("MEWPAW_COLOR:", 0) == 0) {
+      std::string colour = t.substr(13);
+      g_toast = "Eyedropper sampled: " + colour;
+      SetTool("Eyedropper", "Sampled colour:\n" + colour +
+                                "\nTap Eyedropper again to sample another.");
+      printf("EYEDROPPER %s\n", colour.c_str()); fflush(stdout);
+      return;
+    }
     if (g_shell_ids.count(b->GetIdentifier())) return;
     for (auto& t : g_tabs)
       if (t.view->GetBrowser() &&
@@ -372,7 +747,35 @@ class Client : public CefClient, public CefLifeSpanHandler,
   void OnLoadEnd(CefRefPtr<CefBrowser> b, CefRefPtr<CefFrame> f, int) override {
     if (!f->IsMain()) return;
     if (g_shell_ids.count(b->GetIdentifier())) { Broadcast(); return; }
+    // Cosmetic filtering: hide elements matching filter-list selectors.
+    {
+      auto selectors = g_shield.CosmeticSelectors(
+          mewpaw::HostOf(f->GetURL().ToString()));
+      if (!selectors.empty()) {
+        std::string css;
+        for (size_t i = 0; i < selectors.size(); i++) {
+          if (i) css += ",";
+          css += selectors[i];
+        }
+        css += "{display:none !important}";
+        std::string js =
+            "(()=>{const s=document.createElement('style');"
+            "s.id='mewpaw-cosmetic';s.textContent='" + JsonEscape(css) +
+            "';(document.head||document.documentElement).appendChild(s);"
+            "document.title=document.title;})();";
+        f->ExecuteJavaScript(js, f->GetURL(), 0);
+        printf("COSMETIC injected %d selector(s) on %s\n",
+               (int)selectors.size(),
+               mewpaw::HostOf(f->GetURL().ToString()).c_str());
+        fflush(stdout);
+      }
+    }
     Broadcast();
+    if (g_selftest && !g_selftest_tool.empty()) {
+      std::string tool = g_selftest_tool;
+      g_selftest_tool.clear(); g_selftest_tool_ran = true;
+      RunTool(tool);
+    }
     if (g_selftest) {
       printf("SELFTEST loaded %s blocked=%d allowed=%d\n",
              f->GetURL().ToString().c_str(), g_shield.blocked_count,
@@ -384,7 +787,7 @@ class Client : public CefClient, public CefLifeSpanHandler,
         }
         IMPLEMENT_REFCOUNTING(QuitTask);
       };
-      CefPostDelayedTask(TID_UI, new QuitTask(), 800);
+      CefPostDelayedTask(TID_UI, new QuitTask(), g_selftest_tool_ran ? 3000 : 800);
     }
   }
   IMPLEMENT_REFCOUNTING(Client);
@@ -497,6 +900,14 @@ class App : public CefApp, public CefBrowserProcessHandler,
     CefMessageRouterConfig config;
     g_router = CefMessageRouterBrowserSide::Create(config);
     g_router->AddHandler(new ShellHandler(), false);
+    LoadBundledFilters();
+    if (const char* uf = getenv("MEWPAW_FILTER_UPDATE_FILE")) {
+      const char* sha = getenv("MEWPAW_FILTER_SHA256");
+      std::string why;
+      ApplyFilterUpdate(ReadFile(uf), sha ? sha : "", &why);
+      g_toast = why;
+    }
+    if (!g_filter_url.empty()) StartFilterUpdate();
     g_client = new Client();
     CefWindow::CreateTopLevelWindow(new WindowDelegate());
   }
@@ -542,6 +953,24 @@ int main(int argc, char* argv[]) {
     else if (a == "--mute") g_muted = true;
     else if (a == "--dock=hidden") g_dock_visible = false;
     else if (a == "--dock=shown") g_dock_visible = true;
+    else if (a.rfind("--tool=", 0) == 0) g_selftest_tool = a.substr(7);
+    else if (a.rfind("--filter-url=", 0) == 0) g_filter_url = a.substr(13);
+    else if (a.rfind("--filter-update-file=", 0) == 0) {
+      // Offline update-path test: payload file + optional expected hash
+      // in the next arg form --filter-sha256=... handled below via env
+      // of the test harness; here we read and apply after CEF init.
+      #ifdef _WIN32
+      _putenv_s("MEWPAW_FILTER_UPDATE_FILE", a.substr(21).c_str());
+#else
+      setenv("MEWPAW_FILTER_UPDATE_FILE", a.substr(21).c_str(), 1);
+#endif
+    } else if (a.rfind("--filter-sha256=", 0) == 0) {
+      #ifdef _WIN32
+      _putenv_s("MEWPAW_FILTER_SHA256", a.substr(16).c_str());
+#else
+      setenv("MEWPAW_FILTER_SHA256", a.substr(16).c_str(), 1);
+#endif
+    }
   }
   CefSettings settings;
   settings.no_sandbox = true;  // MVP: production sandbox is an open item

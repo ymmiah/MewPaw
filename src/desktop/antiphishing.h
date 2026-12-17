@@ -1,0 +1,156 @@
+// PawShield anti-phishing checks (pure, testable). Port of the shell
+// engine in app/js/antiphishing.js. Domain age is an input: the desktop
+// build currently uses demo age data for known lookalikes, labelled as
+// such in the interstitial; live registration lookup is a later layer.
+#pragma once
+#include <algorithm>
+#include <map>
+#include <string>
+#include <vector>
+#include "filterlist.h"
+
+namespace mewpaw {
+struct PhishVerdict {
+  std::string host, registrable, verdict = "ok";  // ok | warn | block
+  std::string brand, real_site, message;
+  std::vector<std::string> findings;
+  int age_days = -1;
+};
+inline std::string Registrable(const std::string& host) {
+  std::vector<std::string> p;
+  size_t pos = 0;
+  while (pos <= host.size()) {
+    size_t dot = host.find('.', pos);
+    p.push_back(host.substr(pos, dot == std::string::npos
+                                     ? std::string::npos : dot - pos));
+    if (dot == std::string::npos) break;
+    pos = dot + 1;
+  }
+  if (p.size() <= 2) return host;
+  const std::string& second = p[p.size() - 2];
+  const std::string& last = p.back();
+  if (second.size() <= 3 &&
+      (last == "uk" || last == "au" || last == "nz" || last == "jp" ||
+       last == "br" || last == "in" || last == "za"))
+    return p[p.size()-3] + "." + second + "." + last;
+  return second + "." + last;
+}
+inline std::string VisualFold(std::string s) {
+  auto rep = [&](const std::string& a, const std::string& b) {
+    size_t i = 0;
+    while ((i = s.find(a, i)) != std::string::npos) {
+      s.replace(i, a.size(), b); i += b.size();
+    }
+  };
+  rep("rn", "m"); rep("vv", "w"); rep("1", "l"); rep("0", "o");
+  rep("|", "l"); rep("5", "s"); rep("3", "e");
+  return s;
+}
+inline int EditDistance(const std::string& a, const std::string& b) {
+  std::vector<std::vector<int>> d(a.size() + 1,
+                                  std::vector<int>(b.size() + 1));
+  for (size_t i = 0; i <= a.size(); i++) d[i][0] = (int)i;
+  for (size_t j = 0; j <= b.size(); j++) d[0][j] = (int)j;
+  for (size_t i = 1; i <= a.size(); i++)
+    for (size_t j = 1; j <= b.size(); j++)
+      d[i][j] = std::min({d[i-1][j] + 1, d[i][j-1] + 1,
+                          d[i-1][j-1] + (a[i-1] == b[j-1] ? 0 : 1)});
+  return d[a.size()][b.size()];
+}
+// Demo registration ages (days) for known lookalikes, until live lookup.
+inline int DemoAgeDays(const std::string& reg) {
+  static const std::map<std::string, int> ages = {
+      {"rnicrosoft.com", 2}, {"micros0ft-login.com", 3},
+      {"faceb00k.com", 5}, {"paypa1-secure.com", 1},
+      {"g00gle-verify.com", 4}, {"app1e-id.com", 6},
+      {"amaz0n-support.com", 12}, {"netf1ix-billing.com", 20}};
+  auto it = ages.find(reg);
+  return it == ages.end() ? -1 : it->second;
+}
+inline PhishVerdict CheckPhishing(const std::string& url, int age_days = -2) {
+  // Protected login brands: functional security data.
+  static const std::map<std::string, std::string> brands = {
+      {"microsoft", "microsoft.com"}, {"google", "google.com"},
+      {"facebook", "facebook.com"}, {"instagram", "instagram.com"},
+      {"whatsapp", "whatsapp.com"}, {"apple", "apple.com"},
+      {"amazon", "amazon.com"}, {"paypal", "paypal.com"},
+      {"netflix", "netflix.com"}, {"mewlith", "mewlith.com"}};
+  static const std::map<std::string, std::vector<std::string>> allowed = {
+      {"microsoft", {"microsoft.com","live.com","outlook.com","office.com",
+                     "microsoftonline.com","windows.com","xbox.com","github.com"}},
+      {"google", {"google.com","youtube.com","gmail.com","google.co.uk"}},
+      {"facebook", {"facebook.com","fb.com","meta.com","messenger.com"}},
+      {"instagram", {"instagram.com"}},
+      {"whatsapp", {"whatsapp.com","wa.me"}},
+      {"apple", {"apple.com","icloud.com"}},
+      {"amazon", {"amazon.com","amazon.co.uk","amazon.de"}},
+      {"paypal", {"paypal.com","paypal.co.uk"}},
+      {"netflix", {"netflix.com"}},
+      {"mewlith", {"mewlith.com"}}};
+  static const std::vector<std::string> combo = {
+      "login","signin","sign-in","secure","verify","support","account",
+      "update","auth","help","official","online","web","app","id"};
+  PhishVerdict v;
+  v.host = FHost(url);
+  if (v.host.empty()) return v;
+  v.registrable = Registrable(v.host);
+  std::string name = v.registrable.substr(0, v.registrable.find('.'));
+  std::string ext = v.registrable.substr(v.registrable.find('.') + 1);
+  bool severe = false;
+  for (auto& [brand, real] : brands) {
+    bool ok = false;
+    for (auto& a : allowed.at(brand)) if (v.registrable == a) ok = true;
+    if (ok || FHostMatch(v.host, real)) continue;
+    std::string folded = VisualFold(name);
+    std::string real_ext = real.substr(real.find('.') + 1);
+    if (folded == brand && name != brand) {
+      v.findings.push_back("visual-substitution");
+      v.brand = brand; severe = true;
+    } else if (name == brand && ext != real_ext) {
+      v.findings.push_back("wrong-tld"); v.brand = brand;
+    } else {
+      bool is_combo = folded.rfind(brand + "-", 0) == 0 ||
+                      (name.size() > brand.size() + 1 &&
+                       folded.compare(folded.size() - brand.size() - 1,
+                                    brand.size() + 1, "-" + brand) == 0);
+      for (auto& w : combo)
+        if (folded == brand + w || folded == w + brand) is_combo = true;
+      if (is_combo) {
+        v.findings.push_back("combosquat"); v.brand = brand; severe = true;
+      } else if (folded.find(brand) != std::string::npos && name != brand) {
+        v.findings.push_back("brand-embedded"); v.brand = brand;
+      } else {
+        int dist = EditDistance(name, brand);
+        int limit = brand.size() >= 7 ? 2 : 1;
+        if (dist > 0 && dist <= limit) {
+          v.findings.push_back("typosquat"); v.brand = brand;
+        }
+      }
+    }
+    if (!v.brand.empty()) v.real_site = brands.at(v.brand);
+  }
+  if (v.host.find("xn--") != std::string::npos) {
+    v.findings.push_back("punycode");
+    if (!v.brand.empty()) severe = true;
+  }
+  v.age_days = age_days == -2 ? DemoAgeDays(v.registrable) : age_days;
+  if (v.age_days >= 0 && v.age_days < 7 && !v.brand.empty()) {
+    v.findings.push_back("domain-age-red"); severe = true;
+  } else if (v.age_days >= 0 && v.age_days < 30 && !v.brand.empty()) {
+    v.findings.push_back("domain-age-amber");
+  }
+  if (v.findings.empty()) return v;
+  v.verdict = severe ? "block" : "warn";
+  v.message = !v.real_site.empty()
+      ? "Careful - this looks like " + v.real_site + " but it is " +
+            v.registrable + ". Do not enter your password here."
+      : "Careful - " + v.registrable +
+            " shows phishing signs. Do not enter your password here.";
+  if (v.age_days >= 0 && v.age_days < 30)
+    v.message += " This domain was registered " +
+                 std::to_string(v.age_days) +
+                 " day(s) ago (demo age data). Real brands use old, "
+                 "well-known domains.";
+  return v;
+}
+}  // namespace mewpaw

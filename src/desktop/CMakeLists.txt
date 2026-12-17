@@ -50,7 +50,15 @@ add_custom_command(TARGET mewpaw POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_if_different
     ${CMAKE_CURRENT_SOURCE_DIR}/ui.html
     ${CMAKE_CURRENT_SOURCE_DIR}/start.html
+    ${CMAKE_CURRENT_SOURCE_DIR}/interstitial.html
     $<TARGET_FILE_DIR:mewpaw>)
+add_custom_command(TARGET mewpaw POST_BUILD
+  COMMAND ${CMAKE_COMMAND} -E make_directory
+    $<TARGET_FILE_DIR:mewpaw>/lists
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different
+    ${CMAKE_CURRENT_SOURCE_DIR}/lists/pawshield-starter.txt
+    $<TARGET_FILE_DIR:mewpaw>/lists/
+  COMMENT "Copying PawShield starter filter list")
 
 # Logo + sounds are binary assets uploaded separately, so a fresh
 # checkout may not have them under src/desktop yet. They are optional:

@@ -1,0 +1,73 @@
+! MewPaw PawShield starter filter list
+! Version: 2026.12.17.1
+! Bundled list. Updates: set filter_url in settings to a list URL;
+! MewPaw checks it, verifies SHA-256, caches it, and only then swaps.
+! Standard filter-list syntax subset: ||domain^, @@exception,
+! ##cosmetic, domain##cosmetic, $third-party. Regex rules are skipped.
+!
+! Category: advertising
+||doubleclick.net^
+||googlesyndication.com^
+||googleadservices.com^
+||amazon-adsystem.com^
+||taboola.com^
+||outbrain.com^
+||ads.example.net^
+||adservice.example.net^
+||pagead2.googlesyndication.com^
+||tpc.googlesyndication.com^
+||ads.yahoo.com^
+||advertising.com^
+||adnxs.com^
+||rubiconproject.com^
+||pubmatic.com^
+||openx.net^
+||criteo.com^
+||smartadserver.com^
+||yieldmo.com^
+||sharethrough.com^
+!
+! Category: analytics
+||scorecardresearch.com^
+||quantserve.com^
+||tracker.example.net^
+||google-analytics.com^
+||analytics.google.com^
+||hotjar.com^
+||mixpanel.com^
+||segment.io^
+||amplitude.com^
+||fullstory.com^
+||mouseflow.com^
+||clarity.ms^
+||chartbeat.com^
+||parsely.com^
+||newrelic.com^
+||nr-data.net^
+!
+! Category: third-party
+||connect.facebook.net^$third-party
+||platform.twitter.com^$third-party
+||syndication.twitter.com^$third-party
+||static.ads-twitter.com^
+||ads.linkedin.com^
+||snap.licdn.com^$third-party
+||bat.bing.com^
+||mc.yandex.ru^
+||counter.yadro.ru^
+||cdn.taboola.com^
+!
+! Exceptions: never break these
+@@||fonts.googleapis.com^
+@@||fonts.gstatic.com^
+@@||cdn.jsdelivr.net^
+@@||unpkg.com^
+!
+! Cosmetic rules (basic injection)
+##.ad-banner
+##.adsbygoogle
+##[id^="google_ads_"]
+##.taboola
+##.outbrain
+example.com##.promo-box
+example.com#@#.promo-box

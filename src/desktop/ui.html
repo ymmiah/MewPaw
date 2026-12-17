@@ -57,6 +57,10 @@ h3{font-size:13px;margin:16px 0 9px;color:var(--muted);text-transform:uppercase;
 .chips{display:flex;gap:7px;margin-top:10px;flex-wrap:wrap}.chips button{border:1px solid var(--border);border-radius:999px;padding:5px 11px;font-size:12px;color:var(--muted)}
 #toast{margin-top:12px;font-size:12.5px;color:var(--violet2);min-height:18px}
 .mute{margin-top:10px;font-size:12px;color:var(--muted)}
+#toolPanel{display:none;margin-top:16px;background:var(--panel2);border:1.5px solid var(--violet);border-radius:16px;padding:13px}
+#toolPanel.on{display:block}#toolPanel h4{font-size:14px;margin-bottom:8px}
+#toolBody{white-space:pre-wrap;word-break:break-word;font-size:12.5px;line-height:1.55;color:var(--text);max-height:340px;overflow-y:auto;font-family:ui-monospace,monospace}
+.filterBtn{width:100%;margin-top:10px;padding:9px;border-radius:12px;border:1px solid var(--border);font-size:12.5px;color:var(--muted)}
 /* dock */
 #dock{display:flex;align-items:center;justify-content:center;background:var(--bg);padding:6px;height:100%}
 .dockPill{transition:transform .22s ease,opacity .22s ease}
@@ -110,11 +114,13 @@ h3{font-size:13px;margin:16px 0 9px;color:var(--muted);text-transform:uppercase;
  <div class="barRow"><span>Advertising</span><div class="track"><div class="fill" id="bAdvertising"></div></div><b id="nAdvertising">0</b></div>
  <div class="barRow"><span>Third-party</span><div class="track"><div class="fill" id="bThird"></div></div><b id="nThird">0</b></div>
  <button class="toggle" id="toggleBtn" onclick="send('toggle-tracking')"></button>
+ <div id="toolPanel"><h4 id="toolTitle"></h4><div id="toolBody"></div></div>
  <div class="ask"><div class="who"><img class="logo" alt=""><div>Ask AutoMoto<small>AI Privacy Assistant</small></div></div>
   <div class="askRow"><input id="askInput" placeholder="Ask about trackers, cookies, privacy…"><button onclick="ask()">➤</button></div>
   <div class="chips"><button onclick="askText('Why were these blocked?')">Why blocked?</button>
   <button onclick="askText('Is this site safe?')">Is this site safe?</button></div>
   <div id="toast"></div></div>
+ <button class="filterBtn" id="filterBtn" onclick="send('update-filters')"></button>
  <button class="mute" id="muteBtn" onclick="send('mute')"></button>
 </div></section>
 
@@ -172,6 +178,11 @@ window.mewpawState=s=>{
  document.getElementById('cookies').textContent=s.tracking?'Protected':'Off';
  document.getElementById('finger').textContent=s.tracking?'Protected':'Off';
  document.getElementById('toast').textContent=s.toast||'';
+ const tp=document.getElementById('toolPanel');
+ tp.classList.toggle('on',!!s.toolTitle);
+ document.getElementById('toolTitle').textContent=s.toolTitle||'';
+ document.getElementById('toolBody').textContent=s.toolBody||'';
+ document.getElementById('filterBtn').textContent='🛡 Filter list: '+(s.filterRules||0)+' rules ('+(s.filterSource||'starter')+') — check for updates';
  document.getElementById('muteBtn').textContent=s.muted?'🔇 Sounds off — tap to unmute':'🔊 Sounds on — tap to mute';
  const dockOn=s.dock!==false, dt=document.getElementById('dockToggle');
  dt.setAttribute('aria-pressed',dockOn); dt.textContent=dockOn?'⌄':'⌃';

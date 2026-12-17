@@ -213,15 +213,15 @@ never hidden or faked.
 
 ## 📍 Honest status
 
-*16 December 2026 — verified, not promised.*
+*17 December 2026 — verified, not promised.*
 
 | Piece | Status | Evidence |
 |---|---|---|
 | Shell prototype (`app/`) | ✅ Runnable | Tabs, PawShield panel with per-site toggles, anti-phishing engine, download-manager UI, fingerprint test, three themes, launch animation, sounds — **38/38 + 49/49 tests pass** |
 | Engine spike (`cef-spike/`) | ✅ Proven | Real engine rendered a page, blocked tracker/ad requests, hid an ad banner, honoured the per-site tracking toggle, agent control with **no open debugging port** — see [`cef-spike/SPIKE-REPORT.md`](cef-spike/SPIKE-REPORT.md) |
-| Desktop build in CI | 🔄 In progress | [`.github/workflows/windows-build.yml`](.github/workflows/windows-build.yml) |
-| MVP browser (`src/desktop/`) | 🔄 Built, verifying | Branded HTML shell matching concept: Midnight/Cloud/Electric Violet themes, same logo everywhere, rounded address bar, PawShield pill + sidebar (score ring, breakdown, Ask AutoMoto), tool dock, launch animation + sounds (mutable); tabs, per-site tracking toggle, request blocking; Linux compile + selftest + theme screenshots verified, Windows CI pending |
-| PawShield core (`src/`) | ✅ Built + tested | Filter-list engine (network/cosmetic rules, exceptions, per-site options) + settings store (levels, per-site toggles, brief-panel data) — **18/18 tests pass**; desktop MVP uses starter domain list; full list wiring next |
+| Desktop build in CI | ✅ Windows green | [`.github/workflows/windows-build.yml`](.github/workflows/windows-build.yml) — branded desktop artifact; macOS workflow prepared, unproven until uploaded + run |
+| MVP browser (`src/desktop/`) | 🔄 Built, verifying | Branded shell matching concept (three themes, same logo, sounds, hideable dock); tabs, per-site toggle; **filter lists wired** (bundled starter list, cosmetic injection, hash-verified update fetch + cache); **anti-phishing interstitial** (lookalike + domain-age demo data, labelled); **dock tools real** (screenshot, magnifier, reader, network log, site-technology hints, eyedropper — partial ones labelled); Linux compile/selftests/screenshots verified, Windows CI green, macOS unproven |
+| PawShield core (`src/`) | ✅ Built + tested | Filter-list engine + settings store — **18/18 tests**; desktop core (`filterlist.h`/`antiphishing.h`) **30/30 tests** |
 | Android / iOS apps | ⏳ Not yet | Planned after desktop MVP; iOS reduced PawShield labelled (see Platforms) |
 | Production sandbox, passkeys, codecs, DRM, extensions, sync | ⏳ Not yet | Labelled, never marketed as done |
 
