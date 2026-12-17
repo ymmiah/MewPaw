@@ -33,9 +33,17 @@ jobs:
             # macos-15 is the arm64 replacement.
             runner: macos-15
             cef_platform: macosarm64
+            cef_file: "cef_binary_158.0.7+g8900448+chromium-158.0.8127.108_macosarm64_minimal.tar.bz2"
+            cef_size: "140860980"
+            cef_sha1: "065a3f6ef3b792f634a000043e66904435a40b9f"
+            cef_sha256: "45a375d112040bd5b1aa38df1dedb6152b5bc44fd5cf5ee5fca85a3050aa7647"
           - arch: x64
             runner: macos-15-intel
             cef_platform: macosx64
+            cef_file: "cef_binary_158.0.7+g8900448+chromium-158.0.8127.108_macosx64_minimal.tar.bz2"
+            cef_size: "149281486"
+            cef_sha1: "7bbdda4e68b311ad5b62aa163b64e3afbfd870c1"
+            cef_sha256: "6f1e4bd48023e639dbdca3fa16beaffcefe2903fdace7cb45a1e5a0a7295acd8"
     steps:
       - uses: actions/checkout@v4
         with:
@@ -48,35 +56,23 @@ jobs:
         uses: actions/cache@v4
         with:
           path: cef-spike/cef
-          key: cef-tree-${{ matrix.cef_platform }}-minimal-${{ env.CEF_VERSION }}-v1
+          key: cef-tree-${{ matrix.cef_platform }}-minimal-${{ env.CEF_VERSION }}-${{ matrix.cef_sha256 }}-v2
 
-      - name: CEF index lookup
-        if: steps.cef-tree-cache.outputs.cache-hit != 'true'
-        timeout-minutes: 5
-        run: |
-          python3 - <<'PY'
-          import json, os, urllib.request
-          idx = json.load(urllib.request.urlopen(
-              "https://cef-builds.spotifycdn.com/index.json", timeout=120))
-          plat = os.environ["CEF_PLATFORM"]
-          ver = next(v for v in idx[plat]["versions"]
-                     if v["cef_version"] == os.environ["CEF_VERSION"])
-          f = next(x for x in ver["files"] if x["type"] == "minimal")
-          with open(os.environ["GITHUB_ENV"], "a") as fh:
-              fh.write(f"CEF_FILE_NAME={f['name']}\nCEF_FILE_SHA1={f['sha1']}\n")
-          print("Index OK:", f["name"], f["size"])
-          PY
-        env:
-          CEF_PLATFORM: ${{ matrix.cef_platform }}
-
-      - name: CEF download and SHA1 verify
+      - name: CEF download and SHA256 verify (pinned)
         if: steps.cef-tree-cache.outputs.cache-hit != 'true'
         timeout-minutes: 12
+        env:
+          CEF_FILE_NAME: ${{ matrix.cef_file }}
+          CEF_FILE_SIZE: ${{ matrix.cef_size }}
+          CEF_FILE_SHA1: ${{ matrix.cef_sha1 }}
+          CEF_FILE_SHA256: ${{ matrix.cef_sha256 }}
         run: |
           url="https://cef-builds.spotifycdn.com/$(python3 -c \
             'import urllib.parse,os;print(urllib.parse.quote(os.environ["CEF_FILE_NAME"]))')"
           curl -L --fail --retry 3 --connect-timeout 30 --max-time 600 \
             -o cef.tar.bz2 "$url"
+          test "$(stat -f%z cef.tar.bz2)" = "$CEF_FILE_SIZE"
+          echo "$CEF_FILE_SHA256  cef.tar.bz2" | shasum -a 256 -c -
           echo "$CEF_FILE_SHA1  cef.tar.bz2" | shasum -a 1 -c -
 
       # macOS tar (bsdtar) handles this archive; the Windows hang was a

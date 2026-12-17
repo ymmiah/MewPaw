@@ -13,6 +13,13 @@ on:
 env:
   # Pinned CEF version proven in cef-spike/SPIKE-REPORT.md.
   CEF_VERSION: "158.0.7+g8900448+chromium-158.0.8127.108"
+  # Pinned archive identity: never trust the remote index for what
+  # to download or what hash to expect. SHA-256 computed from the
+  # archive whose SHA-1/size match the official index.
+  CEF_FILE_NAME: "cef_binary_158.0.7+g8900448+chromium-158.0.8127.108_windows64_minimal.tar.bz2"
+  CEF_FILE_SIZE: "181219954"
+  CEF_FILE_SHA1: "2b5634cb982bdac9463a161e009240fcb2601726"
+  CEF_FILE_SHA256: "023833365c59078555fc083642083dfdd047213bc91f2fbf54074089bfc3e9af"
 
 jobs:
   build:
@@ -33,26 +40,10 @@ jobs:
         uses: actions/cache@v4
         with:
           path: cef-spike/cef
-          key: cef-tree-windows64-minimal-${{ env.CEF_VERSION }}-v1
+          key: cef-tree-windows64-minimal-${{ env.CEF_VERSION }}-${{ env.CEF_FILE_SHA256 }}-v2
 
       # Everything below until Configure is skipped on a cache hit.
-      - name: CEF index lookup
-        if: steps.cef-tree-cache.outputs.cache-hit != 'true'
-        shell: pwsh
-        timeout-minutes: 5
-        run: |
-          $index = Invoke-RestMethod "https://cef-builds.spotifycdn.com/index.json" -TimeoutSec 120
-          $version = $index.windows64.versions |
-            Where-Object { $_.cef_version -eq $env:CEF_VERSION } |
-            Select-Object -First 1
-          if (-not $version) { throw "CEF $env:CEF_VERSION not in index" }
-          $file = $version.files | Where-Object { $_.type -eq "minimal" } | Select-Object -First 1
-          if (-not $file) { throw "No minimal windows64 file" }
-          "CEF_FILE_NAME=$($file.name)" | Out-File -Append $env:GITHUB_ENV
-          "CEF_FILE_SHA1=$($file.sha1)" | Out-File -Append $env:GITHUB_ENV
-          Write-Host "Index OK: $($file.name) $($file.size) bytes"
-
-      - name: CEF download and SHA1 verify
+      - name: CEF download and SHA256 verify (pinned)
         if: steps.cef-tree-cache.outputs.cache-hit != 'true'
         shell: pwsh
         timeout-minutes: 12
@@ -61,6 +52,9 @@ jobs:
           $url = "https://cef-builds.spotifycdn.com/" + [uri]::EscapeDataString($env:CEF_FILE_NAME)
           curl.exe -L --fail --retry 3 --retry-delay 5 --connect-timeout 30 --max-time 600 -o cef.tar.bz2 $url
           if ($LASTEXITCODE -ne 0) { throw "CEF download failed ($LASTEXITCODE)" }
+          if ((Get-Item cef.tar.bz2).Length -ne [int64]$env:CEF_FILE_SIZE) { throw "CEF size mismatch" }
+          $sha256 = (Get-FileHash cef.tar.bz2 -Algorithm SHA256).Hash.ToLower()
+          if ($sha256 -ne $env:CEF_FILE_SHA256.ToLower()) { throw "CEF SHA256 mismatch: $sha256" }
           $sha1 = (Get-FileHash cef.tar.bz2 -Algorithm SHA1).Hash.ToLower()
           if ($sha1 -ne $env:CEF_FILE_SHA1.ToLower()) { throw "CEF SHA1 mismatch: $sha1" }
           Write-Host "Downloaded and verified $((Get-Item cef.tar.bz2).Length) bytes in $(((Get-Date)-$stepStart).TotalSeconds)s"
