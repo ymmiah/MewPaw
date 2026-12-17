@@ -91,6 +91,21 @@ int main() {
   check(urls.size() == 3 && init == "https://cdn.example.com/v/init.mp4");
   check(mewpaw::LooksLikeStream("https://x/a.m3u8?token=1"));
   check(mewpaw::LooksLikeMediaFile("https://x/a.mp4"));
+
+  // v2: category rules, import/export, ETA, mirrors, bulk.
+  check(mewpaw::CategoryWithRules("book.epub","epub=Documents")=="Documents");
+  check(mewpaw::CategoryWithRules("a.iso","epub=Documents")=="Programs");
+  check(mewpaw::CategoryWithRules("a.epub","epub=../evil")=="Other");
+  auto imp=mewpaw::ParseImportList("https://x/a.zip\n# note\nhttps://x/a.zip\nfile:///etc/passwd\nhttps://y/b.pdf \n");
+  check(imp.size()==2);
+  check(mewpaw::ExportList(imp)=="https://x/a.zip\nhttps://y/b.pdf\n");
+  check(mewpaw::EtaSeconds(50,150,10)==11);
+  check(mewpaw::EtaSeconds(150,150,10)==-1);
+  check(mewpaw::MirrorUrl("https://a/f",{"https://b/f","https://c/f"},0)=="https://a/f");
+  check(mewpaw::MirrorUrl("https://a/f",{"https://b/f","https://c/f"},2)=="https://c/f");
+  check(mewpaw::MirrorUrl("https://a/f",{"https://b/f"},5)=="https://b/f");
+  check(mewpaw::BulkApplies("pause","downloading")&&!mewpaw::BulkApplies("pause","done"));
+  check(mewpaw::BulkApplies("clear-done","done")&&!mewpaw::BulkApplies("cancel","quarantine"));
   printf("DOWNLOADS TESTS %d/%d passed\n", n, n);
   return 0;
 }

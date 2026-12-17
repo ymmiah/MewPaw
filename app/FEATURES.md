@@ -156,3 +156,6 @@ selftest against a local range/playlist server.
   rendering is a UI layer (payload verified); identity secret
   file ACL on Windows relies on user profile; no external
   adapters yet. Spec: `../src/map/README.md`.
+
+- Icon pack: unified theme-aware SVG icons (Midnight/Cloud/Electric Violet variants), settings gear + downloads badge, no emoji/glyph icons in shell.
+- Download manager v2: search/filter/sort, bulk actions, mirrors, import/export, category rules, open file/folder, copy link/hash, ETA, aggregate graph, completion toast.

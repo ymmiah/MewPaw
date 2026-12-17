@@ -117,9 +117,11 @@ static bool g_sandbox_namespace = false;  // Linux userns mode
 static mewpaw::UpdateManifest g_pending_update;
 static bool g_update_available = false;
 static bool g_scroll_vault = false;
+static std::string g_scroll_to;  // sidebar section id to reveal
 static std::string g_update_msg;
 static bool g_selftest_tool_ran = false;
 static int g_dl_speed_kbps;
+static std::string g_dl_cat_rules, g_dl_export;
 static int g_dl_sched_start, g_dl_sched_end;
 static bool g_video_popup;
 static std::set<std::string> g_video_off_hosts;
@@ -220,6 +222,7 @@ static void SaveSettings() {
     << "\nupdate_url=" << g_update_url
     << "\nskipped_version=" << g_skipped_version
     << "\ndl_speed_kbps=" << g_dl_speed_kbps
+    << "\ndl_cat_rules=" << g_dl_cat_rules
     << "\ndl_sched_start=" << g_dl_sched_start
     << "\ndl_sched_end=" << g_dl_sched_end
     << "\nvideo_popup=" << (g_video_popup ? 1 : 0) << "\nvideo_off=";
@@ -247,6 +250,7 @@ static void LoadSettings() {
     // in the app (see vault.h / docs/SIGNING.md).
     if (line.rfind("skipped_version=", 0) == 0) g_skipped_version = line.substr(16);
     if (line.rfind("dl_speed_kbps=", 0) == 0) g_dl_speed_kbps = atoi(line.substr(14).c_str());
+    if (line.rfind("dl_cat_rules=", 0) == 0) g_dl_cat_rules = line.substr(13);
     if (line.rfind("dl_sched_start=", 0) == 0) g_dl_sched_start = atoi(line.substr(15).c_str());
     if (line.rfind("dl_sched_end=", 0) == 0) g_dl_sched_end = atoi(line.substr(13).c_str());
     if (line.rfind("video_popup=", 0) == 0) g_video_popup = line.substr(12) == "1";
@@ -487,6 +491,8 @@ struct DlItem {
   std::vector<double> speed_hist;      // bytes/sec samples for graph
   int64_t last_done = 0; double last_tick = 0, speed = 0;
   bool probed = false, range_ok = false;
+  std::vector<std::string> mirrors;
+  int64_t added_at = 0;
 };
 static std::vector<DlItem> g_downloads;
 static int g_dl_seq = 0;
@@ -605,6 +611,7 @@ static void Broadcast() {
   }
   js << "]});";
   if (g_scroll_vault) js << "document.getElementById(\"vaultBox\")?.scrollIntoView();";
+  if (!g_scroll_to.empty()) { js << "document.getElementById(\"" << g_scroll_to << "\")?.scrollIntoView({behavior:'smooth'});"; g_scroll_to.clear(); }
   if (g_agent_demo) js << "document.getElementById(\"agentBox\")?.scrollIntoView();";
   if (getenv("MEWPAW_DL_DEMO")) js << "document.getElementById(\"downloadsBox\")?.scrollIntoView();";
   for (auto& sb : g_shell_browsers)
@@ -1099,6 +1106,11 @@ static void SaveDownloads() {
       if (i) f << ",";
       f << UrlEncode(d.seg_urls[i]);
     }
+    f << "\t" << d.added_at << "\t";
+    for (size_t i = 0; i < d.mirrors.size(); i++) {
+      if (i) f << ",";
+      f << UrlEncode(d.mirrors[i]);
+    }
     f << "\n";
   }
 }
@@ -1124,7 +1136,7 @@ static void LoadDownloads() {
     for (auto& c : d.name) if (c=='/'||c=='\\'||c==':'||c=='*'||c=='?'||c=='"'||c=='<'||c=='>'||c=='|') c='_';
     if (d.name.empty()||d.name=="."||d.name=="..") d.name="download.bin";
     for (auto& c : d.id) if (!isalnum((unsigned char)c)&&c!='-'&&c!='_') c='_';
-    d.category = mewpaw::CategoryOf(d.name);
+    d.category = mewpaw::CategoryWithRules(d.name, g_dl_cat_rules);
     d.probed = d.total > 0;
     if (p.size() > 7 && !p[7].empty()) {
       size_t sp = 0;
@@ -1145,6 +1157,19 @@ static void LoadDownloads() {
         auto c = p[8].find(',', sp);
         d.seg_urls.push_back(UrlDecode(p[8].substr(
             sp, c == std::string::npos ? std::string::npos : c - sp)));
+        if (c == std::string::npos) break;
+        sp = c + 1;
+      }
+    }
+    if (p.size() > 9) d.added_at = atoll(p[9].c_str());
+    if (p.size() > 10 && !p[10].empty()) {
+      size_t sp = 0;
+      while (true) {
+        auto c = p[10].find(',', sp);
+        std::string m = UrlDecode(p[10].substr(
+            sp, c == std::string::npos ? std::string::npos : c - sp));
+        if (m.rfind("https://", 0) == 0 || m.rfind("http://", 0) == 0)
+          d.mirrors.push_back(m);
         if (c == std::string::npos) break;
         sp = c + 1;
       }
@@ -1340,11 +1365,12 @@ static void StartDownload(DlItem& d) {
       FetchRange(d, d.seg_index, d.seg_urls[d.seg_index], 0, -1);
     Broadcast(); return;
   }
-  if (!d.probed) { FetchRange(d, 0, d.url, 0, 0, true); Broadcast(); return; }
+  std::string cur = mewpaw::MirrorUrl(d.url, d.mirrors, d.attempts);
+  if (!d.probed) { FetchRange(d, 0, cur, 0, 0, true); Broadcast(); return; }
   for (size_t i = 0; i < d.segments.size(); i++) {
     auto& s = d.segments[i];
     if (s.end >= 0 && s.start + s.done > s.end) continue;
-    FetchRange(d, i, d.url, s.start + s.done, s.end);
+    FetchRange(d, i, cur, s.start + s.done, s.end);
   }
   Broadcast();
 }
@@ -1387,6 +1413,7 @@ static void FinishDownload(DlItem& d) {
   fflush(stdout);
   if (q.verdict == "danger") PlaySoundFile("mewpaw-security-alert.wav");
   else PlaySoundFile("mewpaw-update-ready.wav");  // completion chime
+  g_toast = "Download complete: " + d.name + " (" + q.verdict + ")";
   g_dl_msg = d.name + " downloaded - PawShield verdict: " + q.verdict +
              ". Review, then release.";
   SaveDownloads(); Broadcast(); MaybeStartQueue();
@@ -1425,7 +1452,8 @@ static std::string AddDownload(const std::string& url,
   std::vector<std::string> existing;
   for (auto& x : g_downloads) existing.push_back(x.name);
   d.name = mewpaw::DedupeName(d.name, existing);
-  d.category = mewpaw::CategoryOf(d.name);
+  d.category = mewpaw::CategoryWithRules(d.name, g_dl_cat_rules);
+  d.added_at = (int64_t)time(nullptr);
   if (!seg_urls.empty()) {
     d.kind = "stream"; d.seg_urls = seg_urls; d.probed = true;
     d.segments.push_back({0, -1, 0});
@@ -1520,6 +1548,90 @@ static void DownloadAction(const std::string& action,
       fflush(stdout);
       SaveDownloads();
     }
+  } else if (action == "dl-bulk" && !f.empty()) {
+    int n = 0;
+    std::vector<std::string> remove_ids;
+    for (auto& d : g_downloads) {
+      if (!mewpaw::BulkApplies(f[0], d.status)) continue;
+      n++;
+      if (f[0] == "pause") {
+        d.status = "paused";
+        for (auto& [k, r] : g_dl_requests)
+          if (k.rfind(d.id + ":", 0) == 0 && r) r->Cancel();
+      } else if (f[0] == "resume") { d.attempts = 0; d.status = "queued"; }
+      else remove_ids.push_back(d.id);
+    }
+    for (auto& id : remove_ids) {
+      if (DlItem* d = FindDl(id)) {
+        for (auto& [k, r] : g_dl_requests)
+          if (k.rfind(d->id + ":", 0) == 0 && r) r->Cancel();
+        size_t parts = d->kind == "stream" ? 1 : d->segments.size();
+        if (d->status != "done")
+          for (size_t i = 0; i < parts; i++) remove(PartPath(*d, i).c_str());
+      }
+      g_downloads.erase(std::remove_if(g_downloads.begin(),
+          g_downloads.end(),
+          [&](const DlItem& x) { return x.id == id; }), g_downloads.end());
+    }
+    g_dl_msg = "Bulk " + f[0] + ": " + std::to_string(n) + " download(s).";
+    SaveDownloads(); MaybeStartQueue();
+  } else if (action == "dl-mirror" && f.size() >= 2) {
+    if (DlItem* d = FindDl(f[0])) {
+      std::string m = mewpaw::NormalizeUrl(f[1]);
+      if ((m.rfind("https://", 0) != 0 && m.rfind("http://", 0) != 0) ||
+          (mewpaw::UrlHostIsPrivate(m) && !g_selftest_dl)) {
+        g_dl_msg = "Mirror refused: only public http/https addresses.";
+        PlaySoundFile("mewpaw-security-alert.wav");
+      } else if (std::find(d->mirrors.begin(), d->mirrors.end(), m) ==
+                 d->mirrors.end()) {
+        d->mirrors.push_back(m);
+        g_dl_msg = "Mirror added for " + d->name +
+                   " - used automatically if the main address fails.";
+        SaveDownloads();
+      } else g_dl_msg = "That mirror is already listed.";
+    }
+  } else if ((action == "dl-open" || action == "dl-open-folder") &&
+             !f.empty()) {
+    if (DlItem* d = FindDl(f[0]); d && d->status == "done" &&
+        d->final_path.rfind(DownloadsDir() + "/", 0) == 0) {
+      std::string target = d->final_path;
+      if (action == "dl-open-folder") {
+        auto slash = target.find_last_of('/');
+        if (slash != std::string::npos) target = target.substr(0, slash);
+      }
+      // Path is ours (under downloads/), quoted for the shell.
+      std::string q;
+      for (char c : target) { if (c == '\'') q += "'\\''"; else q += c; }
+#ifdef _WIN32
+      std::string cmd = "start \"\" \"" + target + "\"";
+#elif defined(__APPLE__)
+      std::string cmd = "open '" + q + "'";
+#else
+      std::string cmd = "xdg-open '" + q + "' >/dev/null 2>&1 &";
+#endif
+      int rc = system(cmd.c_str()); (void)rc;
+      g_dl_msg = (action == "dl-open" ? "Opening " : "Opening folder for ") +
+                 d->name + ".";
+    } else g_dl_msg = "Open refused: only released downloads can be opened.";
+  } else if (action == "dl-import" && !f.empty()) {
+    auto urls = mewpaw::ParseImportList(f[0]);
+    int added = 0;
+    for (auto& u : urls) if (!AddDownload(u).empty()) added++;
+    g_dl_msg = "Imported " + std::to_string(added) + " of " +
+               std::to_string(urls.size()) + " address(es).";
+  } else if (action == "dl-export") {
+    std::vector<std::string> urls;
+    for (auto& d : g_downloads) urls.push_back(d.url);
+    g_dl_export = mewpaw::ExportList(urls);
+    EnsureDir(DownloadsDir());
+    WritePrivateFile(DownloadsDir() + "/export.txt", g_dl_export);
+    g_dl_msg = "Exported " + std::to_string(urls.size()) +
+               " address(es) to downloads/export.txt.";
+  } else if (action == "dl-category-rules" && !f.empty()) {
+    g_dl_cat_rules = f[0];
+    for (auto& c : g_dl_cat_rules) if (c == '\n' || c == '\r') c = ',';
+    SaveSettings();
+    g_dl_msg = "Category rules saved - new downloads use them.";
   } else if (action == "dl-settings" && f.size() >= 3) {
     g_dl_speed_kbps = atoi(f[0].c_str());
     g_dl_sched_start = atoi(f[1].c_str());
@@ -2286,6 +2398,10 @@ class ShellHandler : public CefMessageRouterBrowserSide::Handler {
       g_skipped_version = g_pending_update.version;
       g_update_available = false; SaveSettings();
       g_update_msg = "Version " + g_skipped_version + " will not be offered again.";
+    } else if (action == "settings-open") {
+      g_scroll_to = "settingsBox";
+    } else if (action == "downloads-open") {
+      g_scroll_to = "downloadsBox";
     } else if (action.rfind("dl-", 0) == 0) {
       DownloadAction(action, arg);
     } else if (action.rfind("video-", 0) == 0) {
@@ -2294,7 +2410,7 @@ class ShellHandler : public CefMessageRouterBrowserSide::Handler {
       StartFilterUpdate();
     } else if (action == "tool") {
       if (arg == "menu") {
-        StartUpdateCheck();
+        g_scroll_to = "settingsBox";
       } else {
         RunTool(arg);
       }

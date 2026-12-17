@@ -29,6 +29,10 @@
 
 ---
 
+## Icon pack
+
+One unified SVG icon pack (`src/design/icons.svg`, spec in `src/design/ICONS.md`) across the whole shell — arrows, refresh, settings gear, tabs, dock tools, PawShield, vault, downloads, agent. Icons are `currentColor` and change with the theme: violet-light on Midnight, violet-deep on Cloud, violet-mist on Electric Violet.
+
 ## Download MewPaw 0.1.0
 
 | Platform | Download | Size |
@@ -115,7 +119,7 @@ place.
 |---|---|
 | 🛡️ **PawShield** | Ad/tracker blocking, cookie partitioning, HTTPS-first, per-site brief panel with tracking on/off per website |
 | 🎣 **Anti-phishing** | Lookalike-domain detection, newly-registered-domain warnings, plain-language warning page with one tap to the real site |
-| ⬇️ **Download manager** | Segmented downloads, pause/resume across restarts, queue, scheduler, speed limit + graph, checksum verify, quarantine verdict before release |
+| ⬇️ **Download manager** | Segmented downloads, search/filter/sort, bulk pause/resume/cancel, mirrors with automatic fallback, import/export lists, category rules, open file/folder, copy link/hash, ETA, aggregate bandwidth graph, quarantine verdict before release |
 | 🎬 **Download video** | Floating popup on supported media with quality/audio/subtitle choices; protected streams refused plainly, no circumvention |
 | 🖐️ **Fingerprint reduction** | Bucketed hardware signals, trimmed identity signals, built-in fingerprint test showing what sites see |
 | 🤖 **AutoMoto built in** | Typed tools only, separate sandbox profile, approval before submit/pay/send/delete/upload, audit replay |

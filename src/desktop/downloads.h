@@ -386,4 +386,84 @@ inline bool LooksLikeMediaFile(const std::string& url) {
          e == "mp3" || e == "m4a" || e == "ogg";
 }
 
+// ---- Download manager v2 helpers (pure, tested) ----
+// Category rules: "epub=Documents,iso=Programs" overrides CategoryOf.
+inline std::string CategoryWithRules(const std::string& name,
+                                     const std::string& rules) {
+  std::string ext = ExtOf(name);
+  size_t pos = 0;
+  while (pos < rules.size()) {
+    auto comma = rules.find(',', pos);
+    std::string one = rules.substr(
+        pos, comma == std::string::npos ? std::string::npos : comma - pos);
+    auto eq = one.find('=');
+    if (eq != std::string::npos) {
+      std::string e = FLow(one.substr(0, eq));
+      std::string cat = one.substr(eq + 1);
+      while (!e.empty() && (e.front() == ' ' || e.front() == '.')) e.erase(e.begin());
+      while (!e.empty() && e.back() == ' ') e.pop_back();
+      while (!cat.empty() && cat.front() == ' ') cat.erase(cat.begin());
+      while (!cat.empty() && cat.back() == ' ') cat.pop_back();
+      // Category becomes a folder name: letters/digits/space/-/_ only.
+      std::string clean;
+      for (char c : cat)
+        if (isalnum((unsigned char)c) || c == ' ' || c == '-' || c == '_')
+          clean += c;
+      if (!ext.empty() && e == ext && !clean.empty() && clean == cat)
+        return clean;  // any stripped char = rule refused, not guessed
+    }
+    if (comma == std::string::npos) break;
+    pos = comma + 1;
+  }
+  return CategoryOf(name);
+}
+// Import list: one http/https address per line; blanks/comments skipped,
+// duplicates removed, anything else refused (never guessed).
+inline std::vector<std::string> ParseImportList(const std::string& text) {
+  std::vector<std::string> out;
+  size_t pos = 0;
+  while (pos <= text.size()) {
+    auto nl = text.find('\n', pos);
+    std::string line = text.substr(
+        pos, nl == std::string::npos ? std::string::npos : nl - pos);
+    while (!line.empty() && (line.back() == '\r' || line.back() == ' ' ||
+                             line.back() == '\t')) line.pop_back();
+    size_t b = line.find_first_not_of(" \t");
+    if (b != std::string::npos) line = line.substr(b); else line.clear();
+    if (!line.empty() && line[0] != '#' &&
+        (line.rfind("https://", 0) == 0 || line.rfind("http://", 0) == 0) &&
+        line.find_first_of(" \t\"'<>") == std::string::npos &&
+        std::find(out.begin(), out.end(), line) == out.end())
+      out.push_back(line);
+    if (nl == std::string::npos) break;
+    pos = nl + 1;
+  }
+  return out;
+}
+inline std::string ExportList(const std::vector<std::string>& urls) {
+  std::string out;
+  for (auto& u : urls) { out += u; out += "\n"; }
+  return out;
+}
+inline int64_t EtaSeconds(int64_t done, int64_t total, double speed) {
+  if (total <= 0 || done >= total || speed <= 0) return -1;
+  return (int64_t)((double)(total - done) / speed) + 1;
+}
+// Mirror fallback: attempt 0 = primary, then mirrors in order, wrapping.
+inline std::string MirrorUrl(const std::string& primary,
+                             const std::vector<std::string>& mirrors,
+                             int attempt) {
+  if (mirrors.empty() || attempt <= 0) return primary;
+  return mirrors[(size_t)(attempt - 1) % mirrors.size()];
+}
+inline bool BulkApplies(const std::string& op, const std::string& status) {
+  if (op == "pause")
+    return status == "downloading" || status == "queued" ||
+           status == "scheduled";
+  if (op == "resume") return status == "paused" || status == "error";
+  if (op == "cancel") return status != "done" && status != "quarantine";
+  if (op == "clear-done") return status == "done";
+  return false;
+}
+
 }  // namespace mewpaw
