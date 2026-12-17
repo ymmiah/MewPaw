@@ -2616,7 +2616,7 @@ int main(int argc, char* argv[]) {
   void* sandbox_info = nullptr;
 #if defined(_WIN32) && defined(MEWPAW_CEF_SANDBOX)
   CefScopedSandboxInfo scoped_sandbox;
-  sandbox_info = scoped_sandbox.InitializeSandboxInfo(main_args);
+  sandbox_info = scoped_sandbox.sandbox_info();
   if (!sandbox_info && sandbox.enabled) {
     sandbox.enabled = false;
     sandbox.start_allowed = facts.explicit_override;
