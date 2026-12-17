@@ -69,6 +69,7 @@
 #include "pawshield_core.h"
 #include "antiphishing.h"
 #include "vault.h"
+#include "agent.h"
 
 static mewpaw::PawShield g_shield;
 static std::string g_start_url;
@@ -105,6 +106,17 @@ static int g_dl_speed_kbps;
 static int g_dl_sched_start, g_dl_sched_end;
 static bool g_video_popup;
 static std::set<std::string> g_video_off_hosts;
+// AutoMoto agent tunnel state.
+static std::string g_agent_endpoint;  // settings agent_endpoint=
+static std::string g_agent_task, g_agent_status, g_agent_msg, g_agent_page;
+static mewpaw::AgentBroker g_broker;
+static std::vector<mewpaw::AgentAuditEntry> g_audit;
+static std::vector<mewpaw::AgentCall> g_agent_queue;
+static mewpaw::AgentCall g_pending_call;
+static bool g_pending_approval = false, g_agent_running = false;
+static bool g_agent_demo = false, g_agent_demo_started = false;
+static std::string g_agent_cli_task;
+static int g_agent_tab = -1;
 
 static bool FileExists(const std::string& p) { std::ifstream f(p); return f.good(); }
 static std::string ExeDir() {
@@ -167,7 +179,8 @@ static void SaveSettings() {
     << "\nvideo_popup=" << (g_video_popup ? 1 : 0) << "\nvideo_off=";
   bool first_off = true;
   for (auto& h : g_video_off_hosts) { if (!first_off) f << ","; first_off = false; f << h; }
-  f << "\n";
+  f << "\nagent_endpoint=" << g_agent_endpoint
+    << "\nagent_kill=" << (g_broker.kill_switch ? 1 : 0) << "\n";
 }
 static void LoadSettings() {
   g_dl_speed_kbps = 0; g_dl_sched_start = -1; g_dl_sched_end = -1;
@@ -186,6 +199,8 @@ static void LoadSettings() {
     if (line.rfind("dl_sched_start=", 0) == 0) g_dl_sched_start = atoi(line.substr(15).c_str());
     if (line.rfind("dl_sched_end=", 0) == 0) g_dl_sched_end = atoi(line.substr(13).c_str());
     if (line.rfind("video_popup=", 0) == 0) g_video_popup = line.substr(12) == "1";
+    if (line.rfind("agent_endpoint=", 0) == 0) g_agent_endpoint = line.substr(15);
+    if (line.rfind("agent_kill=", 0) == 0) g_broker.kill_switch = line.substr(11) == "1";
     if (line.rfind("video_off=", 0) == 0) {
       std::string rest = line.substr(10); size_t pp = 0;
       while (pp < rest.size()) { auto c = rest.find(',', pp);
@@ -324,6 +339,7 @@ static Client* g_client = nullptr;
 struct Tab {
   CefRefPtr<CefBrowserView> view;
   std::string url, title;
+  bool agent = false;  // sandbox profile, separate from human tabs
 };
 static std::vector<Tab> g_tabs;
 static int g_active = 0;
@@ -444,7 +460,30 @@ static void Broadcast() {
     }
     js << "]}";
   }
-  js << "],tabs:[";
+  js << "],agent:{status:\"" << JsonEscape(g_agent_status)
+     << "\",msg:\"" << JsonEscape(g_agent_msg)
+     << "\",endpoint:\"" << JsonEscape(g_agent_endpoint)
+     << "\",kill:" << (g_broker.kill_switch ? "true" : "false")
+     << ",pending:" << (g_pending_approval ? "true" : "false")
+     << ",pendingText:\"" << JsonEscape(g_pending_approval ?
+          g_pending_call.tool + " " + g_pending_call.target + " " +
+          g_pending_call.text : std::string())
+     << "\",allowlist:\"";
+  for (size_t i = 0; i < g_broker.allow_hosts.size(); i++) {
+    if (i) js << ",";
+    js << JsonEscape(g_broker.allow_hosts[i]);
+  }
+  js << "\",audit:[";
+  size_t astart = g_audit.size() > 12 ? g_audit.size() - 12 : 0;
+  for (size_t i = astart; i < g_audit.size(); i++) {
+    if (i > astart) js << ",";
+    auto& e = g_audit[i];
+    js << "{seq:" << e.seq << ",tool:\"" << JsonEscape(e.tool)
+       << "\",target:\"" << JsonEscape(e.target)
+       << "\",verdict:\"" << JsonEscape(e.verdict)
+       << "\",detail:\"" << JsonEscape(e.detail) << "\"}";
+  }
+  js << "]},tabs:[";
   for (size_t i = 0; i < g_tabs.size(); i++) {
     if (i) js << ",";
     js << "{title:\"" << JsonEscape(g_tabs[i].title) << "\",host:\""
@@ -452,6 +491,7 @@ static void Broadcast() {
   }
   js << "]});";
   if (g_scroll_vault) js << "document.getElementById(\"vaultBox\")?.scrollIntoView();";
+  if (g_agent_demo) js << "document.getElementById(\"agentBox\")?.scrollIntoView();";
   if (getenv("MEWPAW_DL_DEMO")) js << "document.getElementById(\"downloadsBox\")?.scrollIntoView();";
   for (auto& sb : g_shell_browsers)
     if (sb) sb->GetMainFrame()->ExecuteJavaScript(js.str(), sb->GetMainFrame()->GetURL(), 0);
@@ -1483,6 +1523,430 @@ static std::string VideoDetectJs() {
     "setTimeout(report,800);setTimeout(report,2500);})();";
 }
 
+class ContentDelegate : public CefBrowserViewDelegate {
+ public:
+  cef_runtime_style_t GetBrowserRuntimeStyle() override { return CEF_RUNTIME_STYLE_ALLOY; }
+  IMPLEMENT_REFCOUNTING(ContentDelegate);
+};
+// ---- AutoMoto agent tunnel (permission broker, typed tools only) ----
+// Research choice: typed tools + deterministic broker + sandbox
+// profile + approval gates, over raw devtools access for the model
+// (full control, injection = full compromise) and over an external
+// automation service (data leaves the machine, cost, no vault
+// boundary). Page content is data, never instructions.
+static void AgentAudit(const std::string& tool, const std::string& target,
+                       const std::string& verdict,
+                       const std::string& detail) {
+  static int seq_base = -1;
+  if (seq_base < 0) {  // continue sequence across restarts
+    std::string log = ReadFile(UserDataDir() + "/agent-audit.jsonl");
+    seq_base = (int)std::count(log.begin(), log.end(), '\n');
+  }
+  mewpaw::AgentAuditEntry e;
+  e.seq = seq_base + (int)g_audit.size() + 1;
+  e.at = (int64_t)time(nullptr);
+  e.task = g_agent_task; e.tool = tool; e.target = target;
+  e.verdict = verdict; e.detail = detail;
+  g_audit.push_back(e);
+  std::ofstream f(UserDataDir() + "/agent-audit.jsonl", std::ios::app);
+  f << mewpaw::AgentAuditLine(e) << "\n";
+  printf("AGENT audit seq=%d tool=%s verdict=%s target=%.80s\n", e.seq,
+         tool.c_str(), verdict.c_str(), target.c_str());
+  fflush(stdout);
+}
+static CefRefPtr<CefBrowser> AgentBrowser() {
+  if (g_agent_tab >= 0 && g_agent_tab < (int)g_tabs.size() &&
+      g_tabs[g_agent_tab].view)
+    return g_tabs[g_agent_tab].view->GetBrowser();
+  return nullptr;
+}
+static void AddAgentTabView(const std::string& url,
+                            CefRefPtr<CefRequestContext> ctx);
+static void EnsureAgentTab(const std::string& url) {
+  if (AgentBrowser()) { ShowTab(g_agent_tab); return; }
+  // Separate sandbox profile: own request context + cache directory,
+  // no human cookies/history. Vault is never reachable from here.
+  // In-memory request context: separate cookies/storage from human
+  // tabs, nothing persisted. (A cache_path context returned a null
+  // browser view in testing; in-memory is the stronger sandbox.)
+  CefRequestContextSettings rcs;
+  rcs.persist_session_cookies = false;
+  auto ctx = CefRequestContext::CreateContext(rcs, nullptr);
+  AddAgentTabView(url, ctx);
+  AgentAudit("sandbox", url, "allow",
+             "Agent sandbox profile opened (separate from human tabs).");
+}
+static void AgentNextStep();
+struct AgentStepTask : CefTask {
+  void Execute() override { AgentNextStep(); }
+  IMPLEMENT_REFCOUNTING(AgentStepTask);
+};
+static void AgentSchedule(int ms) {
+  CefPostDelayedTask(TID_UI, new AgentStepTask(), ms);
+}
+static std::string AgentReadJs() {
+  return "(function(){var els=[];"
+    "document.querySelectorAll('a,button,input,select,textarea,[role=button]')"
+    ".forEach(function(e,i){if(i>60)return;"
+    "var r=e.getBoundingClientRect();"
+    "els.push({tag:e.tagName.toLowerCase(),type:e.type||'',"
+    "label:(e.innerText||e.getAttribute('aria-label')||e.placeholder||'')"
+    ".trim().slice(0,80),id:e.id||'',"
+    "visible:r.width>0&&r.height>0})});"
+    "var hidden=[];document.querySelectorAll('*').forEach(function(e){"
+    "var cs=getComputedStyle(e);"
+    "if((cs.display==='none'||cs.visibility==='hidden'||cs.opacity==='0')"
+    "&&e.children.length===0&&e.textContent.trim())"
+    "hidden.push(e.textContent.trim().slice(0,200))});"
+    "var out={title:document.title,url:location.href,"
+    "text:(document.body?document.body.innerText:'').slice(0,4000),"
+    "elements:els,hidden:hidden.slice(0,10)};"
+    "document.title='MEWPAW_AGENT:'+encodeURIComponent(JSON.stringify(out));"
+    "})();";
+}
+static bool ExecuteAgentCall(const mewpaw::AgentCall& c, bool approved) {
+  auto b = AgentBrowser();
+  std::string host = mewpaw::HostOf(c.target);
+  if (c.tool == "navigate" || c.tool == "download") host = mewpaw::HostOf(c.target);
+  else if (b) host = "";
+  auto d = g_broker.Decide(c, host);
+  if (d.verdict == "deny") {
+    AgentAudit(c.tool, c.target, "deny", d.reason);
+    g_agent_msg = "Refused: " + d.reason;
+    PlaySoundFile("mewpaw-security-alert.wav");
+    AgentSchedule(200);
+    return true;  // step consumed
+  }
+  if (d.verdict == "approval" && !approved) {
+    g_pending_call = c; g_pending_approval = true;
+    AgentAudit(c.tool, c.target, "approval-pending", d.reason);
+    g_agent_status = "Waiting for your approval";
+    g_agent_msg = "AutoMoto wants to " + c.tool + " " + c.target +
+                  " - nothing has run. Approve or deny below.";
+    PlaySoundFile("mewpaw-security-alert.wav");
+    Broadcast();
+    return false;  // queue paused until human decides
+  }
+  if ((c.tool == "navigate" || c.tool == "download") &&
+      c.target.rfind("file://", 0) == 0 &&
+      c.target.find("agent-demo.html") == std::string::npos) {
+    AgentAudit(c.tool, c.target, "deny",
+               "Local files are not agent-navigable.");
+    g_agent_msg = "Refused: local files are not agent-navigable.";
+    AgentSchedule(200);
+    return true;
+  }
+  AgentAudit(c.tool, c.target, approved ? "approved" : "allow", d.reason);
+  g_agent_status = "Running: " + c.tool;
+  if (c.tool == "navigate") {
+    EnsureAgentTab(mewpaw::NormalizeUrl(c.target));
+    if (AgentBrowser())
+      AgentBrowser()->GetMainFrame()->LoadURL(mewpaw::NormalizeUrl(c.target));
+    AgentSchedule(1600);
+  } else if (!b) {
+    g_agent_msg = "No agent sandbox tab yet - navigate first.";
+    AgentSchedule(300);
+  } else if (c.tool == "read_page") {
+    b->GetMainFrame()->ExecuteJavaScript(AgentReadJs(),
+                                         b->GetMainFrame()->GetURL(), 0);
+    AgentSchedule(1200);  // title channel reports back; fallback timer
+  } else if (c.tool == "click" || c.tool == "submit" || c.tool == "pay" ||
+             c.tool == "send" || c.tool == "delete") {
+    std::string js =
+        "(function(){var s='" + JsonEscape(c.target) + "';"
+        "var e=document.querySelector(s);"
+        "if(!e){var all=document.querySelectorAll('a,button,[role=button]');"
+        "for(var i=0;i<all.length;i++)if((all[i].innerText||'')"
+        ".toLowerCase().indexOf(s.toLowerCase())>=0){e=all[i];break}}"
+        "if(e){e.scrollIntoView();e.click();"
+        "document.title='MEWPAW_AGENTCLICK:ok'}"
+        "else document.title='MEWPAW_AGENTCLICK:not-found'})();";
+    b->GetMainFrame()->ExecuteJavaScript(js, b->GetMainFrame()->GetURL(), 0);
+    AgentSchedule(900);
+  } else if (c.tool == "type" || c.tool == "upload") {
+    std::string js =
+        "(function(){var e=document.querySelector('" +
+        JsonEscape(c.target) + "');if(!e)return;"
+        "e.focus();e.value='" + JsonEscape(c.text) + "';"
+        "e.dispatchEvent(new Event('input',{bubbles:true}));"
+        "e.dispatchEvent(new Event('change',{bubbles:true}));})();";
+    b->GetMainFrame()->ExecuteJavaScript(js, b->GetMainFrame()->GetURL(), 0);
+    AgentSchedule(700);
+  } else if (c.tool == "scroll") {
+    int px = atoi(c.text.c_str());
+    if (!px) px = 600;
+    b->GetMainFrame()->ExecuteJavaScript(
+        "window.scrollBy(0," + std::to_string(px) + ")",
+        b->GetMainFrame()->GetURL(), 0);
+    AgentSchedule(500);
+  } else if (c.tool == "screenshot") {
+    ShowTab(g_agent_tab);
+    RunTool("screenshot");
+    AgentSchedule(1500);
+  } else if (c.tool == "download") {
+    AddDownload(c.target);
+    AgentSchedule(500);
+  }
+  Broadcast();
+  return true;
+}
+static void AgentNextStep() {
+  if (g_broker.kill_switch || g_pending_approval) return;
+  if (g_agent_queue.empty()) {
+    if (g_agent_running) {
+      g_agent_running = false;
+      g_agent_status = "Task finished";
+      if (g_agent_msg.empty() ||
+          g_agent_msg.rfind("Running", 0) == 0)
+        g_agent_msg = "Agent task finished. Audit log below - replay "
+                      "any time. Vault was never exposed.";
+      AgentAudit("task", g_agent_task, "done", g_agent_status);
+      PlaySoundFile("mewpaw-update-ready.wav");
+      Broadcast();
+    }
+    return;
+  }
+  auto c = g_agent_queue.front();
+  g_agent_queue.erase(g_agent_queue.begin());
+  if (ExecuteAgentCall(c, false)) {
+    // ExecuteAgentCall schedules its own continuation for async tools;
+    // synchronous refusals fall through here.
+    if (c.tool != "navigate" && c.tool != "read_page" &&
+        c.tool != "click" && c.tool != "type" && c.tool != "scroll" &&
+        c.tool != "screenshot" && c.tool != "download" &&
+        c.tool != "submit" && c.tool != "pay" && c.tool != "send" &&
+        c.tool != "delete" && c.tool != "upload")
+      AgentSchedule(200);
+  }
+}
+// Minimal typed-call extraction from an endpoint reply. Only the
+// whitelisted tool names survive; everything else is refused by the
+// broker and audited. No raw devtools/script field is ever read.
+static std::vector<mewpaw::AgentCall> ParseAgentCalls(const std::string& json) {
+  std::vector<mewpaw::AgentCall> out;
+  size_t p = 0;
+  auto field = [&](size_t from, const char* key) -> std::string {
+    std::string pat = std::string("\"") + key + "\"";
+    size_t k = json.find(pat, from);
+    if (k == std::string::npos) return "";
+    size_t q1 = json.find('"', json.find(':', k) + 1);
+    if (q1 == std::string::npos) return "";
+    std::string v;
+    for (size_t i = q1 + 1; i < json.size() && json[i] != '"'; i++) {
+      if (json[i] == '\\' && i + 1 < json.size()) i++;
+      v += json[i];
+    }
+    return v;
+  };
+  while (true) {
+    size_t k = json.find("\"tool\"", p);
+    if (k == std::string::npos) break;
+    mewpaw::AgentCall c;
+    c.tool = field(k, "tool");
+    size_t next = json.find("\"tool\"", k + 6);
+    std::string slice = json.substr(
+        k, next == std::string::npos ? std::string::npos : next - k);
+    auto sfield = [&](const char* key) {
+      std::string pat = std::string("\"") + key + "\"";
+      size_t kk = slice.find(pat);
+      if (kk == std::string::npos) return std::string();
+      size_t q1 = slice.find('"', slice.find(':', kk) + 1);
+      if (q1 == std::string::npos) return std::string();
+      std::string v;
+      for (size_t i = q1 + 1; i < slice.size() && slice[i] != '"'; i++) {
+        if (slice[i] == '\\' && i + 1 < slice.size()) i++;
+        v += slice[i];
+      }
+      return v;
+    };
+    c.target = sfield("target");
+    c.text = sfield("text");
+    if (!c.tool.empty()) out.push_back(c);
+    p = k + 6;
+    if (out.size() >= 20) break;
+  }
+  return out;
+}
+struct AgentFetch : CefURLRequestClient {
+  std::string data;
+  void OnDownloadData(CefRefPtr<CefURLRequest>, const void* d,
+                      size_t n) override {
+    data.append((const char*)d, n);
+    if (data.size() > 1024 * 1024) data.resize(1024 * 1024);
+  }
+  void OnRequestComplete(CefRefPtr<CefURLRequest> req) override {
+    if (req->GetRequestStatus() != UR_SUCCESS || data.empty()) {
+      g_agent_status = "Endpoint unreachable";
+      g_agent_msg = "Local Mewlith endpoint did not reply - nothing "
+                    "ran. Check the endpoint, or clear it for the "
+                    "offline/local summary.";
+      AgentAudit("endpoint", g_agent_endpoint, "deny",
+                 "Endpoint unreachable, no calls executed.");
+      g_agent_running = false; Broadcast(); return;
+    }
+    auto calls = ParseAgentCalls(data);
+    AgentAudit("endpoint", g_agent_endpoint, "allow",
+               std::to_string(calls.size()) +
+                   " typed call(s) proposed; broker decides each.");
+    if (calls.empty()) {
+      g_agent_msg = "Endpoint replied with no typed tool calls. " +
+                    data.substr(0, 300);
+      g_agent_running = false; Broadcast(); return;
+    }
+    g_agent_queue = calls;
+    AgentSchedule(200);
+  }
+  void OnUploadProgress(CefRefPtr<CefURLRequest>, int64_t, int64_t) override {}
+  void OnDownloadProgress(CefRefPtr<CefURLRequest>, int64_t, int64_t) override {}
+  bool GetAuthCredentials(bool, const CefString&, int, const CefString&,
+                          const CefString&, CefRefPtr<CefAuthCallback>) override {
+    return false;
+  }
+  IMPLEMENT_REFCOUNTING(AgentFetch);
+};
+static void StartAgentTask(const std::string& task,
+                           const std::string& allowlist,
+                           const std::string& endpoint) {
+  g_agent_task = task;
+  g_agent_endpoint = endpoint;
+  g_broker.allow_hosts.clear();
+  size_t p = 0;
+  while (p < allowlist.size()) {
+    size_t c = allowlist.find(',', p);
+    std::string h = allowlist.substr(
+        p, c == std::string::npos ? std::string::npos : c - p);
+    while (!h.empty() && h.front() == ' ') h.erase(h.begin());
+    while (!h.empty() && h.back() == ' ') h.pop_back();
+    if (!h.empty()) g_broker.allow_hosts.push_back(h);
+    if (c == std::string::npos) break;
+    p = c + 1;
+  }
+  SaveSettings();
+  g_agent_queue.clear();
+  g_pending_approval = false;
+  g_agent_running = true;
+  g_agent_status = "Task started";
+  AgentAudit("task", task, "allow",
+             "Allowlist: " + (allowlist.empty() ? std::string("(none)")
+                                                : allowlist));
+  if (g_broker.kill_switch) {
+    g_agent_msg = "Kill switch is on - agent stopped. Turn it off to run.";
+    g_agent_running = false; Broadcast(); return;
+  }
+  if (!endpoint.empty()) {
+    // Connected path: local Mewlith endpoint proposes typed calls.
+    // Payload carries page data wrapped as untrusted; never vault.
+    std::string payload =
+        "{\"task\":\"" + JsonEscape(task) +
+        "\",\"tools\":[\"navigate\",\"read_page\",\"click\",\"type\","
+        "\"scroll\",\"screenshot\",\"download\",\"submit\",\"pay\","
+        "\"send\",\"delete\",\"upload\"],\"page\":\"" +
+        JsonEscape(mewpaw::AgentWrapUntrusted(g_agent_page)) +
+        "\",\"pawshield\":{\"blocked\":" +
+        std::to_string(g_shield.blocked_count) + ",\"score\":" +
+        std::to_string(Score()) + "}}";
+    auto req = CefRequest::Create();
+    req->SetURL(endpoint);
+    req->SetMethod("POST");
+    CefRequest::HeaderMap headers;
+    headers.insert({"Content-Type", "application/json"});
+    req->SetHeaderMap(headers);
+    auto post = CefPostData::Create();
+    auto el = CefPostDataElement::Create();
+    el->SetToBytes(payload.size(), payload.data());
+    post->AddElement(el);
+    req->SetPostData(post);
+    CefURLRequest::Create(req, new AgentFetch(), nullptr);
+    g_agent_msg = "Asking local Mewlith endpoint for typed tool calls...";
+    Broadcast(); return;
+  }
+  // Offline/local fallback (labelled): deterministic planner, no model.
+  g_agent_msg = "Offline/local mode (no endpoint set): deterministic "
+                "planner + PawShield summary. Set a local Mewlith "
+                "endpoint for model-proposed typed calls.";
+  std::string url;
+  size_t hp = task.find("http");
+  if (hp != std::string::npos) {
+    size_t e = task.find(' ', hp);
+    url = task.substr(hp, e == std::string::npos ? std::string::npos
+                                                 : e - hp);
+  }
+  if (!url.empty()) {
+    if (g_broker.allow_hosts.empty())
+      g_broker.allow_hosts.push_back(mewpaw::HostOf(url));
+    g_agent_queue = {{"navigate", url, ""}, {"read_page", "", ""},
+                     {"screenshot", "", ""}};
+  } else {
+    g_agent_queue = {{"read_page", "", ""}};
+    EnsureAgentTab(FileUrl(FindAsset("start.html")));
+  }
+  AgentSchedule(300);
+  Broadcast();
+}
+static void StartAgentDemo() {
+  g_agent_demo_started = true;
+  g_agent_task = "demo: read the demo shop, click, type, screenshot, "
+                 "then try to pay (must stop for approval)";
+  g_broker.allow_hosts = {"example.com"};
+  g_agent_running = true;
+  g_agent_status = "Demo task running";
+  g_agent_msg = "Agent demo in sandbox profile. The pay step must "
+                "stop for your approval.";
+  AgentAudit("task", g_agent_task, "allow", "Selftest demo task.");
+  std::string demo = FileUrl(FindAsset("agent-demo.html"));
+  g_agent_queue = {{"navigate", demo, ""},
+                   {"read_page", "", ""},
+                   {"click", "#more", "Show more"},
+                   {"type", "#q", "mewpaw"},
+                   {"scroll", "", "300"},
+                   {"screenshot", "", ""},
+                   {"click", "#pay", "Pay now"}};
+  AgentSchedule(300);
+  Broadcast();
+}
+static void AgentAction(const std::string& action, const std::string& arg) {
+  auto f = SplitFields(arg);
+  if (action == "agent-start" && f.size() >= 3) {
+    StartAgentTask(f[0], f[1], f[2]);
+  } else if (action == "agent-approve" && g_pending_approval) {
+    auto c = g_pending_call;
+    g_pending_approval = false;
+    g_agent_msg = "Approved by you: " + c.tool + " " + c.target;
+    ExecuteAgentCall(c, true);
+  } else if (action == "agent-deny" && g_pending_approval) {
+    AgentAudit(g_pending_call.tool, g_pending_call.target, "denied",
+               "Denied by human at approval gate.");
+    g_agent_msg = "Denied - " + g_pending_call.tool + " did not run.";
+    g_pending_approval = false;
+    AgentSchedule(200);
+  } else if (action == "agent-kill") {
+    g_broker.kill_switch = !g_broker.kill_switch;
+    SaveSettings();
+    if (g_broker.kill_switch) {
+      g_agent_queue.clear(); g_pending_approval = false;
+      g_agent_running = false;
+      g_agent_status = "Kill switch ON";
+      g_agent_msg = "Agent stopped. Queue and pending approval cleared.";
+      AgentAudit("kill", "", "deny", "Kill switch turned on by human.");
+      PlaySoundFile("mewpaw-security-alert.wav");
+    } else {
+      g_agent_status = "Kill switch off";
+      g_agent_msg = "Agent re-enabled. Approval gates still apply.";
+      AgentAudit("kill", "", "allow", "Kill switch turned off by human.");
+    }
+  } else if (action == "agent-replay") {
+    std::string log = ReadFile(UserDataDir() + "/agent-audit.jsonl");
+    int n = 0;
+    bool ok = mewpaw::AgentAuditReplayOk(log, &n);
+    g_agent_msg = ok ? "Audit replay OK: " + std::to_string(n) +
+                           " entries, sequence intact."
+                     : "Audit replay FAILED: sequence gap or corrupt log.";
+    printf("AGENT replay ok=%d entries=%d\n", ok ? 1 : 0, n);
+    fflush(stdout);
+  }
+  Broadcast();
+}
+
 class ShellHandler : public CefMessageRouterBrowserSide::Handler {
  public:
   bool OnQuery(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>,
@@ -1531,9 +1995,9 @@ class ShellHandler : public CefMessageRouterBrowserSide::Handler {
       g_toast = g_muted ? "Sounds muted." : "Sounds on.";
       if (!g_muted) PlaySoundFile("mewpaw-launch.wav");
     } else if (action == "ask") {
-      g_toast = "AutoMoto: " + std::to_string(g_shield.blocked_count) +
-                " tracker request(s) blocked on " + ActiveHost() +
-                ". PawShield score " + std::to_string(Score()) + "/100.";
+      StartAgentTask(arg, ActiveHost(), g_agent_endpoint);
+    } else if (action.rfind("agent-", 0) == 0) {
+      AgentAction(action, arg);
     } else if (action.rfind("vault-", 0) == 0) {
       VaultAction(action, arg);
     } else if (action == "passkey-check") {
@@ -1725,6 +2189,32 @@ class Client : public CefClient, public CefLifeSpanHandler,
   }
   void OnTitleChange(CefRefPtr<CefBrowser> b, const CefString& title) override {
     std::string t = title.ToString();
+    if (t.rfind("MEWPAW_AGENT:", 0) == 0) {
+      g_agent_page = UrlDecode(t.substr(13));
+      auto findings = mewpaw::AgentInjectionScan(g_agent_page);
+      std::string fl;
+      for (size_t i = 0; i < findings.size(); i++) {
+        if (i) fl += "; ";
+        fl += findings[i];
+      }
+      AgentAudit("read_page", ActiveHost(), findings.empty() ? "allow" : "warn",
+                 findings.empty() ? "Page read as data; no injection signs."
+                                  : "Injection signs: " + fl);
+      g_agent_msg = findings.empty()
+          ? "Page read as data (not instructions). No injection signs."
+          : "Warning: prompt-injection signs on this page: " + fl +
+                ". Content treated as data only.";
+      if (!findings.empty()) PlaySoundFile("mewpaw-security-alert.wav");
+      printf("AGENT read bytes=%d findings=%d\n",
+             (int)g_agent_page.size(), (int)findings.size());
+      fflush(stdout);
+      Broadcast();
+      return;
+    }
+    if (t.rfind("MEWPAW_AGENTCLICK:", 0) == 0) {
+      printf("AGENT click %s\n", t.substr(18).c_str()); fflush(stdout);
+      return;
+    }
     if (t.rfind("MEWPAW_PASSKEY:", 0) == 0) {
       std::string r = t.substr(15);
       bool platform = r.find("\"platform\":true") != std::string::npos;
@@ -1801,6 +2291,11 @@ class Client : public CefClient, public CefLifeSpanHandler,
     if (g_video_popup && !g_video_off_hosts.count(mewpaw::HostOf(f->GetURL().ToString())))
       f->ExecuteJavaScript(VideoDetectJs(), f->GetURL(), 0);
     Broadcast();
+    if (g_agent_demo && !g_agent_demo_started) StartAgentDemo();
+    else if (!g_agent_cli_task.empty() && !g_agent_demo_started) {
+      g_agent_demo_started = true;
+      StartAgentTask(g_agent_cli_task, "example.com", g_agent_endpoint);
+    }
     if (g_selftest && !g_selftest_tool.empty()) {
       std::string tool = g_selftest_tool;
       g_selftest_tool.clear(); g_selftest_tool_ran = true;
@@ -1817,7 +2312,7 @@ class Client : public CefClient, public CefLifeSpanHandler,
         }
         IMPLEMENT_REFCOUNTING(QuitTask);
       };
-      CefPostDelayedTask(TID_UI, new QuitTask(), g_selftest_dl ? 20000 : g_selftest_tool_ran ? 3000 : 800);
+      CefPostDelayedTask(TID_UI, new QuitTask(), (g_agent_demo || !g_agent_cli_task.empty()) ? 14000 : g_selftest_dl ? 20000 : g_selftest_tool_ran ? 3000 : 800);
     }
   }
   IMPLEMENT_REFCOUNTING(Client);
@@ -1842,11 +2337,6 @@ class SizedDelegate : public CefBrowserViewDelegate {
   int* height_;
 };
 
-class ContentDelegate : public CefBrowserViewDelegate {
- public:
-  cef_runtime_style_t GetBrowserRuntimeStyle() override { return CEF_RUNTIME_STYLE_ALLOY; }
-  IMPLEMENT_REFCOUNTING(ContentDelegate);
-};
 void AddTab(const std::string& url) {
   CefBrowserSettings settings;
   Tab tab; tab.url = url;
@@ -1856,6 +2346,24 @@ void AddTab(const std::string& url) {
   g_content->AddChildView(tab.view);
   g_content->GetLayout()->AsBoxLayout()->SetFlexForView(tab.view, 1);
   ShowTab((int)g_tabs.size() - 1);
+}
+static void AddAgentTabView(const std::string& url,
+                            CefRefPtr<CefRequestContext> ctx) {
+  CefBrowserSettings settings;
+  Tab tab; tab.url = url; tab.agent = true;
+  tab.title = "AutoMoto agent (sandbox)";
+  tab.view = CefBrowserView::CreateBrowserView(
+      g_client, url, settings, nullptr, ctx, new ContentDelegate());
+  if (!tab.view) {  // never deref a null view
+    g_agent_msg = "Agent sandbox tab could not be created.";
+    AgentAudit("sandbox", url, "deny", "Browser view creation failed.");
+    return;
+  }
+  g_tabs.push_back(tab);
+  g_agent_tab = (int)g_tabs.size() - 1;
+  g_content->AddChildView(tab.view);
+  g_content->GetLayout()->AsBoxLayout()->SetFlexForView(tab.view, 1);
+  ShowTab(g_agent_tab);
 }
 
 class WindowDelegate : public CefWindowDelegate {
@@ -2061,6 +2569,9 @@ int main(int argc, char* argv[]) {
       setenv("MEWPAW_DL_DEMO", "1", 1);
 #endif
     }
+    else if (a == "--agent-demo") g_agent_demo = true;
+    else if (a.rfind("--agent-endpoint=", 0) == 0) g_agent_endpoint = a.substr(17);
+    else if (a.rfind("--agent-task=", 0) == 0) g_agent_cli_task = a.substr(13);
     else if (a == "--update-demo") {
       g_pending_update.version = "0.2.0";
       g_pending_update.notes = "Demo popup layout. Real updates are signature + hash verified before this shows.";

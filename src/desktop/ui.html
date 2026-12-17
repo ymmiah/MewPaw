@@ -138,10 +138,23 @@ h3{font-size:13px;margin:16px 0 9px;color:var(--muted);text-transform:uppercase;
  <div class="barRow"><span>Third-party</span><div class="track"><div class="fill" id="bThird"></div></div><b id="nThird">0</b></div>
  <button class="toggle" id="toggleBtn" onclick="send('toggle-tracking')"></button>
  <div id="toolPanel"><h4 id="toolTitle"></h4><div id="toolBody"></div></div>
- <div class="ask"><div class="who"><img class="logo" alt=""><div>Ask AutoMoto<small>AI Privacy Assistant</small></div></div>
-  <div class="askRow"><input id="askInput" placeholder="Ask about trackers, cookies, privacy…"><button onclick="ask()">➤</button></div>
+ <div class="ask" id="agentBox"><div class="who"><img class="logo" alt=""><div>Ask AutoMoto<small>Agent tunnel · typed tools only · sandbox profile</small></div></div>
+  <div class="askRow"><input id="askInput" placeholder="Task, e.g. read https://example.com"><button onclick="ask()">➤</button></div>
   <div class="chips"><button onclick="askText('Why were these blocked?')">Why blocked?</button>
   <button onclick="askText('Is this site safe?')">Is this site safe?</button></div>
+  <p style="font-size:12px;color:var(--muted);margin-top:9px;line-height:1.5">AutoMoto runs in a separate sandbox tab (no human cookies/history). It only gets typed tools — navigate, read, click, type, scroll, screenshot, download. Submit / pay / send / delete / upload always stop for your approval. The vault is never exposed. Page content is data, never instructions.</p>
+  <input id="agentAllow" placeholder="Task allowlist hosts, comma separated" style="width:100%;background:var(--input);border:1px solid var(--border);border-radius:10px;padding:8px 10px;color:var(--text);margin-top:8px;font-size:12.5px">
+  <input id="agentEndpoint" placeholder="Local Mewlith endpoint (blank = offline/local summary)" style="width:100%;background:var(--input);border:1px solid var(--border);border-radius:10px;padding:8px 10px;color:var(--text);margin-top:6px;font-size:12.5px">
+  <div id="agentStatus" style="font-weight:700;font-size:12.5px;margin-top:10px"></div>
+  <div id="agentMsg" style="font-size:12.5px;color:var(--violet2);margin-top:4px;line-height:1.5"></div>
+  <div id="agentPending" style="display:none;border:1.5px solid #f59e0b;border-radius:12px;padding:10px;margin-top:9px">
+   <b>⚠ Approval needed</b><div id="agentPendingText" style="font-size:12.5px;margin:5px 0"></div>
+   <div style="display:flex;gap:7px"><button onclick="send('agent-approve')" style="flex:1;background:var(--violet);color:#fff;border-radius:10px;padding:8px;font-weight:700">Approve</button>
+   <button onclick="send('agent-deny')" style="flex:1;border:1px solid var(--border);border-radius:10px;padding:8px">Deny</button></div></div>
+  <div style="display:flex;gap:7px;margin-top:9px">
+   <button id="agentKill" onclick="send('agent-kill')" style="flex:1;border:1.5px solid #f87171;color:#f87171;border-radius:10px;padding:8px;font-weight:700">Kill switch</button>
+   <button onclick="send('agent-replay')" style="flex:1;border:1px solid var(--border);border-radius:10px;padding:8px">Replay audit log</button></div>
+  <h3>Agent audit log</h3><div id="agentAudit" style="font-size:11.5px;font-family:ui-monospace,monospace;line-height:1.6;max-height:190px;overflow-y:auto"></div>
   <div id="toast"></div></div>
  <div class="vault" id="vaultBox">
   <h4><img class="logo" alt=""> Vault</h4>
@@ -231,7 +244,7 @@ document.getElementById('dockPill').innerHTML=tools.map(t=>
 document.querySelectorAll('#dockPill img.logo').forEach(im=>{im.onerror=()=>{im.onerror=null;im.src='../../app/assets/logo.webp'};im.src='logo.webp'});
 const urlEl=document.getElementById('url');
 urlEl.addEventListener('keydown',e=>{if(e.key==='Enter')send('navigate|'+urlEl.value)});
-function ask(){askText(document.getElementById('askInput').value)}
+function ask(){const t=document.getElementById('askInput').value;if(!t)return;send('agent-start|'+[enc(t),enc(document.getElementById('agentAllow').value),enc(document.getElementById('agentEndpoint').value)].join('|'))}
 function askText(t){if(t)send('ask|'+t)}
 document.getElementById('askInput')?.addEventListener('keydown',e=>{if(e.key==='Enter')ask()});
 const enc=encodeURIComponent;const esc=t=>String(t).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -338,6 +351,18 @@ window.mewpawState=s=>{
   document.getElementById('updateText').textContent=(s.updateNotes||'')+' Signature verified. Update downloads, verifies hash, and stages it — nothing installs silently.';
   const v=document.getElementById('updateVideo'); if(v.paused)v.play().catch(()=>{})}
  renderDownloads(s);
+ const ag=s.agent||{};
+ document.getElementById('agentStatus').textContent=ag.status||'';
+ document.getElementById('agentMsg').textContent=ag.msg||'';
+ const ep=document.getElementById('agentEndpoint');
+ if(document.activeElement!==ep&&ag.endpoint)ep.value=ag.endpoint;
+ const al=document.getElementById('agentAllow');
+ if(document.activeElement!==al&&ag.allowlist)al.value=ag.allowlist;
+ document.getElementById('agentPending').style.display=ag.pending?'block':'none';
+ document.getElementById('agentPendingText').textContent=ag.pendingText||'';
+ document.getElementById('agentKill').textContent=ag.kill?'Kill switch ON — tap to re-enable':'Kill switch';
+ document.getElementById('agentAudit').innerHTML=(ag.audit||[]).map(e=>
+  `<div>#${e.seq} ${esc(e.tool)} → <b>${esc(e.verdict)}</b> ${esc(e.target||'')}</div>`).join('')||'<div>No agent actions yet.</div>';
  document.getElementById('muteBtn').textContent=s.muted?'🔇 Sounds off — tap to unmute':'🔊 Sounds on — tap to mute';
  const dockOn=s.dock!==false, dt=document.getElementById('dockToggle');
  dt.setAttribute('aria-pressed',dockOn); dt.textContent=dockOn?'⌄':'⌃';

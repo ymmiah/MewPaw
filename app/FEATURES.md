@@ -81,3 +81,17 @@ selftest against a local range/playlist server.
 - Partial/labelled: publisher signature not verified yet; DASH
   segment forms beyond $Number$ labelled unsupported; live-site
   video detection needs real-site verification
+
+## AutoMoto agent tunnel (desktop, verified 2026-12-17)
+- Broker tests `../src/desktop/tests/agent_test.cc` 35/35: typed tools
+  only, raw devtools/script/vault refused, allowlist (subdomain ok,
+  lookalike denied), approval gates incl. disguised clicks, kill
+  switch, injection scan, untrusted wrapping, audit replay.
+- Live demo (`--agent-demo`): sandbox tab navigates/reads (hidden
+  injection text flagged), clicks, types, scrolls, screenshots; pay
+  click stops at approval gate; audit entries written.
+- Live local endpoint test: typed calls executed through broker;
+  raw-devtools call and off-allowlist navigate refused; pay gated.
+- Limits: endpoint protocol is typed-call JSON (model quality is the
+  endpoint's); read is DOM/accessibility-style extraction, not full
+  accessibility tree; production sandbox still off.
