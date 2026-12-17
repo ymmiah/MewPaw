@@ -18,18 +18,24 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Cache CEF download
-        id: cef-cache
+      # Cache the EXTRACTED CEF tree, not the .tar.bz2. Extraction is the
+      # slow step on Windows (run 50004404729: download 2s, tar extract
+      # hit the 10-minute timeout), so it must happen once per CEF
+      # version, not on every run. Key includes the pinned version, so a
+      # version bump busts the cache automatically.
+      - name: Cache extracted CEF tree
+        id: cef-tree-cache
         uses: actions/cache@v4
         with:
-          path: cef.tar.bz2
-          key: cef-windows64-minimal-${{ env.CEF_VERSION }}
+          path: cef-spike/cef
+          key: cef-tree-windows64-minimal-${{ env.CEF_VERSION }}-v1
 
+      # Everything below until Configure is skipped on a cache hit.
       - name: CEF index lookup
+        if: steps.cef-tree-cache.outputs.cache-hit != 'true'
         shell: pwsh
         timeout-minutes: 5
         run: |
-          $stepStart = Get-Date
           $index = Invoke-RestMethod "https://cef-builds.spotifycdn.com/index.json" -TimeoutSec 120
           $version = $index.windows64.versions |
             Where-Object { $_.cef_version -eq $env:CEF_VERSION } |
@@ -38,73 +44,79 @@ jobs:
           $file = $version.files | Where-Object { $_.type -eq "minimal" } | Select-Object -First 1
           if (-not $file) { throw "No minimal windows64 file" }
           "CEF_FILE_NAME=$($file.name)" | Out-File -Append $env:GITHUB_ENV
-          "CEF_FILE_SIZE=$($file.size)" | Out-File -Append $env:GITHUB_ENV
           "CEF_FILE_SHA1=$($file.sha1)" | Out-File -Append $env:GITHUB_ENV
-          Write-Host "Index OK: $($file.name) $($file.size) bytes sha1 $($file.sha1) elapsed $(((Get-Date)-$stepStart).TotalSeconds)s"
+          Write-Host "Index OK: $($file.name) $($file.size) bytes"
 
-      - name: CEF download
+      - name: CEF download and SHA1 verify
+        if: steps.cef-tree-cache.outputs.cache-hit != 'true'
         shell: pwsh
         timeout-minutes: 12
         run: |
           $stepStart = Get-Date
-          Write-Host "Cache hit: ${{ steps.cef-cache.outputs.cache-hit }}"
-          if (Test-Path cef.tar.bz2) {
-            Write-Host "Cached file $((Get-Item cef.tar.bz2).Length) bytes"
-          } else {
-            $url = "https://cef-builds.spotifycdn.com/" + [uri]::EscapeDataString($env:CEF_FILE_NAME)
-            Write-Host "Downloading $url"
-            curl.exe -L --fail --retry 3 --retry-delay 5 --connect-timeout 30 --max-time 600 --speed-limit 10240 --speed-time 60 -o cef.tar.bz2 $url
-            if ($LASTEXITCODE -ne 0) { throw "CEF download failed ($LASTEXITCODE)" }
-          }
-          Write-Host "Download done $((Get-Item cef.tar.bz2).Length) bytes elapsed $(((Get-Date)-$stepStart).TotalSeconds)s"
-
-      - name: CEF SHA1 verify
-        shell: pwsh
-        timeout-minutes: 5
-        run: |
-          $stepStart = Get-Date
+          $url = "https://cef-builds.spotifycdn.com/" + [uri]::EscapeDataString($env:CEF_FILE_NAME)
+          curl.exe -L --fail --retry 3 --retry-delay 5 --connect-timeout 30 --max-time 600 -o cef.tar.bz2 $url
+          if ($LASTEXITCODE -ne 0) { throw "CEF download failed ($LASTEXITCODE)" }
           $sha1 = (Get-FileHash cef.tar.bz2 -Algorithm SHA1).Hash.ToLower()
-          Write-Host "SHA1 expected $env:CEF_FILE_SHA1 actual $sha1 elapsed $(((Get-Date)-$stepStart).TotalSeconds)s"
-          if ($sha1 -ne $env:CEF_FILE_SHA1.ToLower()) { throw "CEF SHA1 mismatch" }
+          if ($sha1 -ne $env:CEF_FILE_SHA1.ToLower()) { throw "CEF SHA1 mismatch: $sha1" }
+          Write-Host "Downloaded and verified $((Get-Item cef.tar.bz2).Length) bytes in $(((Get-Date)-$stepStart).TotalSeconds)s"
 
-      - name: CEF extract
+      # Extract with 7-Zip (preinstalled on windows-2022), the tool
+      # established CEF-on-Windows projects use for this archive.
+      # Do NOT use bare `tar` here: on Windows runners that name is
+      # ambiguous (System32 bsdtar vs Git GNU tar) and bsdtar's bzip2
+      # path did not finish this 181 MB -> 1.6 GB archive in 10 minutes
+      # (run 50004404729). 7-Zip needs two passes for .tar.bz2: first
+      # the bzip2 layer to a .tar, then the tar layer. No -v / verbose
+      # listing and no PowerShell redirection of native output.
+      - name: CEF extract (7-Zip)
+        if: steps.cef-tree-cache.outputs.cache-hit != 'true'
         shell: pwsh
-        timeout-minutes: 10
+        timeout-minutes: 15
         run: |
           $stepStart = Get-Date
-          tar -xvf cef.tar.bz2 > extract.log
-          if ($LASTEXITCODE -ne 0) { throw "CEF extract failed ($LASTEXITCODE)" }
-          Write-Host "Extracted $((Get-Content extract.log).Count) entries elapsed $(((Get-Date)-$stepStart).TotalSeconds)s"
+          $sevenZip = "$env:ProgramFiles\7-Zip\7z.exe"
+          if (-not (Test-Path $sevenZip)) { throw "7-Zip not found at $sevenZip" }
+          & $sevenZip x cef.tar.bz2 -y -bso0 -bsp1
+          if ($LASTEXITCODE -ne 0) { throw "7z bzip2 pass failed ($LASTEXITCODE)" }
+          Write-Host "bzip2 pass done in $(((Get-Date)-$stepStart).TotalSeconds)s"
+          if (-not (Test-Path cef.tar)) { throw "cef.tar missing after bzip2 pass" }
+          & $sevenZip x cef.tar -y -bso0 -bsp1
+          if ($LASTEXITCODE -ne 0) { throw "7z tar pass failed ($LASTEXITCODE)" }
+          Remove-Item cef.tar, cef.tar.bz2
           $dir = Get-ChildItem -Directory -Filter "cef_binary_*" | Select-Object -First 1
           if (-not $dir) { throw "No cef_binary_* directory after extract" }
           Move-Item $dir.FullName "cef-spike/cef"
-          Write-Host "Moved to cef-spike/cef total elapsed $(((Get-Date)-$stepStart).TotalSeconds)s"
+          Write-Host "Extracted to cef-spike/cef in $(((Get-Date)-$stepStart).TotalSeconds)s"
+
+      - name: Verify CEF tree
+        shell: pwsh
+        run: |
+          foreach ($p in @("cef-spike/cef/cmake/FindCEF.cmake",
+                           "cef-spike/cef/Release/libcef.dll",
+                           "cef-spike/cef/Resources/icudtl.dat")) {
+            if (-not (Test-Path $p)) { throw "Missing $p - CEF tree incomplete" }
+          }
+          $bytes = (Get-ChildItem cef-spike/cef -Recurse -File |
+            Measure-Object Length -Sum).Sum
+          Write-Host "CEF tree OK: $bytes bytes (cache hit: ${{ steps.cef-tree-cache.outputs.cache-hit }})"
 
       - name: Configure (Visual Studio 2022, x64)
         shell: pwsh
+        timeout-minutes: 10
         run: |
-          $stepStart = Get-Date
-          Write-Host "Step started: $($stepStart.ToString('o'))"
           cmake -S cef-spike -B cef-spike/build -G "Visual Studio 17 2022" -A x64
           if ($LASTEXITCODE -ne 0) { throw "CMake configure failed ($LASTEXITCODE)" }
-          $elapsed = (Get-Date) - $stepStart
-          Write-Host "Step finished: $((Get-Date).ToString('o')) elapsed $($elapsed.TotalSeconds)s"
 
       - name: Build Release
         shell: pwsh
+        timeout-minutes: 15
         run: |
-          $stepStart = Get-Date
-          Write-Host "Step started: $($stepStart.ToString('o'))"
           cmake --build cef-spike/build --config Release --parallel
           if ($LASTEXITCODE -ne 0) { throw "CMake build failed ($LASTEXITCODE)" }
-          $elapsed = (Get-Date) - $stepStart
-          Write-Host "Step finished: $((Get-Date).ToString('o')) elapsed $($elapsed.TotalSeconds)s"
 
       - name: Stage artifact
         shell: pwsh
         run: |
-          $stepStart = Get-Date
-          Write-Host "Step started: $($stepStart.ToString('o'))"
           New-Item -ItemType Directory -Force stage | Out-Null
           Copy-Item cef-spike/build/Release/mewpaw_cef_spike.exe stage/
           Copy-Item cef-spike/cef/Release/* stage/ -Recurse `
@@ -124,11 +136,9 @@ jobs:
           $stageBytes = (Get-ChildItem stage -Recurse -File |
             Measure-Object Length -Sum).Sum
           Write-Host "Staged $stageBytes bytes in stage/"
-          $elapsed = (Get-Date) - $stepStart
-          Write-Host "Step finished: $((Get-Date).ToString('o')) elapsed $($elapsed.TotalSeconds)s"
 
-      # upload-artifact zips the folder itself; no Compress-Archive needed
-      # (that was slow on the large CEF binaries).
+      # upload-artifact zips the folder itself; no Compress-Archive
+      # (slow on large CEF binaries).
       - uses: actions/upload-artifact@v4
         with:
           name: mewpaw-cef-spike-windows-x64
