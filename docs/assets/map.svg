@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="460" viewBox="0 0 1200 460" role="img" aria-label="MAP agent language">
+<defs>
+<linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#0D1117"/><stop offset=".55" stop-color="#17102E"/><stop offset="1" stop-color="#0D1117"/></linearGradient>
+<linearGradient id="vio" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#A78BFA"/><stop offset="1" stop-color="#7C3AED"/></linearGradient>
+<linearGradient id="line" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#8B5CF6" stop-opacity="0"/><stop offset=".5" stop-color="#A78BFA"/><stop offset="1" stop-color="#8B5CF6" stop-opacity="0"/></linearGradient>
+<pattern id="grid" width="36" height="36" patternUnits="userSpaceOnUse"><path d="M36 0H0V36" fill="none" stroke="#8B5CF6" stroke-opacity=".08"/></pattern>
+<style>
+text{font-family:system-ui,sans-serif}
+.title{font-size:64px;font-weight:800;fill:#F3F4F6;letter-spacing:-2px}
+.sub{font-size:21px;fill:#C4B5FD}.small{font-size:14px;fill:#9AA7BD}.h{font-size:17px;font-weight:700;fill:#F3F4F6}
+.b{font-size:13px;fill:#B9C2D4}.chip{font-size:13px;font-weight:700;fill:#EDE9FE}
+@keyframes float{0%,100%{transform:translateY(0)}50%{transform:translateY(-10px)}}
+@keyframes spin{to{transform:rotate(360deg)}}
+@keyframes dash{to{stroke-dashoffset:-40}}
+@keyframes pulse{0%{opacity:.55;r:86}70%{opacity:0;r:128}100%{opacity:0;r:128}}
+@keyframes blink{0%,49%{opacity:1}50%,100%{opacity:0}}
+@keyframes rise{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:translateY(0)}}
+.float{animation:float 4s ease-in-out infinite}.spin{transform-origin:center;transform-box:fill-box;animation:spin 14s linear infinite}
+.flow{stroke-dasharray:7 9;animation:dash 1.1s linear infinite}.cursor{animation:blink 1s steps(1) infinite}
+.rise{animation:rise .9s ease both}.d1{animation-delay:.15s}.d2{animation-delay:.3s}.d3{animation-delay:.45s}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+</style></defs><rect width="1200" height="460" rx="28" fill="url(#bg)"/><rect width="1200" height="460" rx="28" fill="url(#grid)"/>
+<text x="60" y="62" font-size="30" font-weight="800" fill="#F3F4F6">MAP — the agent language</text>
+<text x="60" y="92" class="sub">Typed, encrypted for serious payloads, always auditable by the owner.</text>
+<g class="rise"><rect x="70" y="180" width="230" height="130" rx="18" fill="#141A2B" stroke="#F59E0B" stroke-opacity=".65" stroke-width="1.5"/><rect x="70" y="180" width="230" height="5" rx="2" fill="#F59E0B"/><text x="185.0" y="214" text-anchor="middle" class="h">AutoMoto</text><text x="185.0" y="238" text-anchor="middle" class="b">task.request</text><text x="185.0" y="257" text-anchor="middle" class="b">constraints</text><text x="185.0" y="276" text-anchor="middle" class="b">sensitivity: serious</text></g>
+<g class="rise"><rect x="900" y="180" width="230" height="130" rx="18" fill="#141A2B" stroke="#34D399" stroke-opacity=".65" stroke-width="1.5"/><rect x="900" y="180" width="230" height="5" rx="2" fill="#34D399"/><text x="1015.0" y="214" text-anchor="middle" class="h">MewPaw</text><text x="1015.0" y="238" text-anchor="middle" class="b">task.result</text><text x="1015.0" y="257" text-anchor="middle" class="b">approval gate</text><text x="1015.0" y="276" text-anchor="middle" class="b">audit entry</text></g>
+<g class="rise"><rect x="485" y="300" width="230" height="110" rx="18" fill="#141A2B" stroke="#8B5CF6" stroke-opacity=".65" stroke-width="1.5"/><rect x="485" y="300" width="230" height="5" rx="2" fill="#8B5CF6"/><text x="600.0" y="334" text-anchor="middle" class="h">Owner audit</text><text x="600.0" y="358" text-anchor="middle" class="b">Your key decrypts</text><text x="600.0" y="377" text-anchor="middle" class="b">plain-English view</text></g>
+<path id="wire" d="M300 245 C470 150 730 150 892 245" fill="none" stroke="#A78BFA" stroke-width="3" class="flow"/>
+<path d="M892 275 C730 360 470 360 300 275" fill="none" stroke="#34D399" stroke-width="2.5" class="flow"/>
+<g><rect x="-34" y="-16" width="68" height="32" rx="16" fill="#8B5CF6"/><text text-anchor="middle" y="5" font-size="12" font-weight="800" fill="#fff">sealed</text>
+<animateMotion dur="3.6s" repeatCount="indefinite" path="M300 245 C470 150 730 150 892 245"/></g>
+<g><circle r="9" fill="#34D399"><animateMotion dur="3.6s" begin="1.8s" repeatCount="indefinite" path="M892 275 C730 360 470 360 300 275"/></circle></g>
+<text x="600" y="180" text-anchor="middle" class="chip">forward secrecy · pairing code · live revoke</text>
+<path d="M600 205 L600 292" stroke="#A78BFA" stroke-width="2.5" stroke-dasharray="3 8" class="flow"/></svg>

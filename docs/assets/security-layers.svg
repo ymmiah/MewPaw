@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="560" viewBox="0 0 1200 560" role="img" aria-label="MewPaw security layers">
+<defs>
+<linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#0D1117"/><stop offset=".55" stop-color="#17102E"/><stop offset="1" stop-color="#0D1117"/></linearGradient>
+<linearGradient id="vio" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#A78BFA"/><stop offset="1" stop-color="#7C3AED"/></linearGradient>
+<linearGradient id="line" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#8B5CF6" stop-opacity="0"/><stop offset=".5" stop-color="#A78BFA"/><stop offset="1" stop-color="#8B5CF6" stop-opacity="0"/></linearGradient>
+<pattern id="grid" width="36" height="36" patternUnits="userSpaceOnUse"><path d="M36 0H0V36" fill="none" stroke="#8B5CF6" stroke-opacity=".08"/></pattern>
+<style>
+text{font-family:system-ui,sans-serif}
+.title{font-size:64px;font-weight:800;fill:#F3F4F6;letter-spacing:-2px}
+.sub{font-size:21px;fill:#C4B5FD}.small{font-size:14px;fill:#9AA7BD}.h{font-size:17px;font-weight:700;fill:#F3F4F6}
+.b{font-size:13px;fill:#B9C2D4}.chip{font-size:13px;font-weight:700;fill:#EDE9FE}
+@keyframes float{0%,100%{transform:translateY(0)}50%{transform:translateY(-10px)}}
+@keyframes spin{to{transform:rotate(360deg)}}
+@keyframes dash{to{stroke-dashoffset:-40}}
+@keyframes pulse{0%{opacity:.55;r:86}70%{opacity:0;r:128}100%{opacity:0;r:128}}
+@keyframes blink{0%,49%{opacity:1}50%,100%{opacity:0}}
+@keyframes rise{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:translateY(0)}}
+.float{animation:float 4s ease-in-out infinite}.spin{transform-origin:center;transform-box:fill-box;animation:spin 14s linear infinite}
+.flow{stroke-dasharray:7 9;animation:dash 1.1s linear infinite}.cursor{animation:blink 1s steps(1) infinite}
+.rise{animation:rise .9s ease both}.d1{animation-delay:.15s}.d2{animation-delay:.3s}.d3{animation-delay:.45s}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+</style></defs><rect width="1200" height="560" rx="28" fill="url(#bg)"/><rect width="1200" height="560" rx="28" fill="url(#grid)"/>
+<text x="60" y="62" font-size="30" font-weight="800" fill="#F3F4F6">Security in layers</text>
+<text x="60" y="92" class="sub">Every layer assumes the one outside it can fail.</text>
+<g transform="translate(175 320)"><circle class="spin" r="118" fill="none" stroke="#8B5CF6" stroke-width="3" stroke-dasharray="4 14" opacity=".7"/><g class="float"><g transform="translate(0 -6) scale(1.05)" opacity="1">
+    <path d="M-62,-18 C-40,-34 -22,-22 0,-30 C22,-22 40,-34 62,-18 C62,28 40,66 0,88 C-40,66 -62,28 -62,-18 Z" fill="url(#vio)"/>
+    <ellipse cx="-34" cy="-42" rx="13" ry="19" fill="url(#vio)"/>
+    <ellipse cx="0" cy="-50" rx="14" ry="21" fill="url(#vio)"/>
+    <ellipse cx="34" cy="-42" rx="13" ry="19" fill="url(#vio)"/>
+    </g></g></g>
+<g class="rise d0"><rect x="330" y="130" width="760" height="60" rx="16" fill="#141A2B" stroke="#34D399" stroke-opacity=".6"/><rect x="330" y="130" width="8" height="60" rx="4" fill="#34D399"/><text x="366" y="157" class="h">1 · Process sandbox</text><text x="366" y="178" class="b">Fail-closed · site isolation</text><circle cx="1045" cy="160" r="7" fill="#34D399"><animate attributeName="opacity" values="1;.3;1" dur="2s" begin="0.0s" repeatCount="indefinite"/></circle></g><g class="rise d1"><rect x="330" y="206" width="760" height="60" rx="16" fill="#141A2B" stroke="#8B5CF6" stroke-opacity=".6"/><rect x="330" y="206" width="8" height="60" rx="4" fill="#8B5CF6"/><text x="366" y="233" class="h">2 · PawShield</text><text x="366" y="254" class="b">Signed filter lists · anti-phishing interstitial</text><circle cx="1045" cy="236" r="7" fill="#8B5CF6"><animate attributeName="opacity" values="1;.3;1" dur="2s" begin="0.3s" repeatCount="indefinite"/></circle></g><g class="rise d2"><rect x="330" y="282" width="760" height="60" rx="16" fill="#141A2B" stroke="#A78BFA" stroke-opacity=".6"/><rect x="330" y="282" width="8" height="60" rx="4" fill="#A78BFA"/><text x="366" y="309" class="h">3 · Permission broker</text><text x="366" y="330" class="b">Typed tools · approval before pay / submit / send</text><circle cx="1045" cy="312" r="7" fill="#A78BFA"><animate attributeName="opacity" values="1;.3;1" dur="2s" begin="0.6s" repeatCount="indefinite"/></circle></g><g class="rise d0"><rect x="330" y="358" width="760" height="60" rx="16" fill="#141A2B" stroke="#8B5CF6" stroke-opacity=".6"/><rect x="330" y="358" width="8" height="60" rx="4" fill="#8B5CF6"/><text x="366" y="385" class="h">4 · Encrypted vault</text><text x="366" y="406" class="b">Auto-lock · rate-limit · origin-bound autofill</text><circle cx="1045" cy="388" r="7" fill="#8B5CF6"><animate attributeName="opacity" values="1;.3;1" dur="2s" begin="0.8999999999999999s" repeatCount="indefinite"/></circle></g><g class="rise d1"><rect x="330" y="434" width="760" height="60" rx="16" fill="#141A2B" stroke="#34D399" stroke-opacity=".6"/><rect x="330" y="434" width="8" height="60" rx="4" fill="#34D399"/><text x="366" y="461" class="h">5 · Signed updates</text><text x="366" y="482" class="b">Pinned key · hash verify · never silent install</text><circle cx="1045" cy="464" r="7" fill="#34D399"><animate attributeName="opacity" values="1;.3;1" dur="2s" begin="1.2s" repeatCount="indefinite"/></circle></g></svg>

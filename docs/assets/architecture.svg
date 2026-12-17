@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="560" viewBox="0 0 1200 560" role="img" aria-label="MewPaw architecture">
+<defs>
+<linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#0D1117"/><stop offset=".55" stop-color="#17102E"/><stop offset="1" stop-color="#0D1117"/></linearGradient>
+<linearGradient id="vio" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#A78BFA"/><stop offset="1" stop-color="#7C3AED"/></linearGradient>
+<linearGradient id="line" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#8B5CF6" stop-opacity="0"/><stop offset=".5" stop-color="#A78BFA"/><stop offset="1" stop-color="#8B5CF6" stop-opacity="0"/></linearGradient>
+<pattern id="grid" width="36" height="36" patternUnits="userSpaceOnUse"><path d="M36 0H0V36" fill="none" stroke="#8B5CF6" stroke-opacity=".08"/></pattern>
+<style>
+text{font-family:system-ui,sans-serif}
+.title{font-size:64px;font-weight:800;fill:#F3F4F6;letter-spacing:-2px}
+.sub{font-size:21px;fill:#C4B5FD}.small{font-size:14px;fill:#9AA7BD}.h{font-size:17px;font-weight:700;fill:#F3F4F6}
+.b{font-size:13px;fill:#B9C2D4}.chip{font-size:13px;font-weight:700;fill:#EDE9FE}
+@keyframes float{0%,100%{transform:translateY(0)}50%{transform:translateY(-10px)}}
+@keyframes spin{to{transform:rotate(360deg)}}
+@keyframes dash{to{stroke-dashoffset:-40}}
+@keyframes pulse{0%{opacity:.55;r:86}70%{opacity:0;r:128}100%{opacity:0;r:128}}
+@keyframes blink{0%,49%{opacity:1}50%,100%{opacity:0}}
+@keyframes rise{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:translateY(0)}}
+.float{animation:float 4s ease-in-out infinite}.spin{transform-origin:center;transform-box:fill-box;animation:spin 14s linear infinite}
+.flow{stroke-dasharray:7 9;animation:dash 1.1s linear infinite}.cursor{animation:blink 1s steps(1) infinite}
+.rise{animation:rise .9s ease both}.d1{animation-delay:.15s}.d2{animation-delay:.3s}.d3{animation-delay:.45s}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+</style></defs><defs><marker id="arr" markerWidth="9" markerHeight="9" refX="7" refY="4.5" orient="auto"><path d="M0 0L9 4.5L0 9z" fill="#A78BFA"/></marker></defs>
+<rect width="1200" height="560" rx="28" fill="url(#bg)"/><rect width="1200" height="560" rx="28" fill="url(#grid)"/>
+<text x="60" y="62" font-size="30" font-weight="800" fill="#F3F4F6">How MewPaw is built</text>
+<text x="60" y="92" class="sub">Human browsing and AI browsing never share a profile.</text>
+<g class="rise"><rect x="60" y="150" width="220" height="120" rx="18" fill="#141A2B" stroke="#8B5CF6" stroke-opacity=".65" stroke-width="1.5"/><rect x="60" y="150" width="220" height="5" rx="2" fill="#8B5CF6"/><text x="170.0" y="184" text-anchor="middle" class="h">You</text><text x="170.0" y="208" text-anchor="middle" class="b">Human profile</text><text x="170.0" y="227" text-anchor="middle" class="b">tabs · history</text><text x="170.0" y="246" text-anchor="middle" class="b">no automation signals</text></g>
+<g class="rise"><rect x="370" y="150" width="240" height="120" rx="18" fill="#141A2B" stroke="#8B5CF6" stroke-opacity=".65" stroke-width="1.5"/><rect x="370" y="150" width="240" height="5" rx="2" fill="#8B5CF6"/><text x="490.0" y="184" text-anchor="middle" class="h">MewPaw shell</text><text x="490.0" y="208" text-anchor="middle" class="b">Three themes · dock</text><text x="490.0" y="227" text-anchor="middle" class="b">PawShield panel</text><text x="490.0" y="246" text-anchor="middle" class="b">same logo + sounds</text></g>
+<g class="rise"><rect x="700" y="150" width="200" height="120" rx="18" fill="#141A2B" stroke="#34D399" stroke-opacity=".65" stroke-width="1.5"/><rect x="700" y="150" width="200" height="5" rx="2" fill="#34D399"/><text x="800.0" y="184" text-anchor="middle" class="h">PawShield</text><text x="800.0" y="208" text-anchor="middle" class="b">Filter lists</text><text x="800.0" y="227" text-anchor="middle" class="b">anti-phishing</text><text x="800.0" y="246" text-anchor="middle" class="b">per-site toggles</text></g>
+<g class="rise"><rect x="960" y="150" width="180" height="120" rx="18" fill="#141A2B" stroke="#34D399" stroke-opacity=".65" stroke-width="1.5"/><rect x="960" y="150" width="180" height="5" rx="2" fill="#34D399"/><text x="1050.0" y="184" text-anchor="middle" class="h">Web</text><text x="1050.0" y="208" text-anchor="middle" class="b">Sandboxed</text><text x="1050.0" y="227" text-anchor="middle" class="b">site isolation</text><text x="1050.0" y="246" text-anchor="middle" class="b">deny by default</text></g>
+<g class="rise"><rect x="60" y="360" width="220" height="120" rx="18" fill="#141A2B" stroke="#F59E0B" stroke-opacity=".65" stroke-width="1.5"/><rect x="60" y="360" width="220" height="5" rx="2" fill="#F59E0B"/><text x="170.0" y="394" text-anchor="middle" class="h">AutoMoto</text><text x="170.0" y="418" text-anchor="middle" class="b">Typed tools only</text><text x="170.0" y="437" text-anchor="middle" class="b">no raw control</text><text x="170.0" y="456" text-anchor="middle" class="b">page = data</text></g>
+<g class="rise"><rect x="370" y="360" width="240" height="120" rx="18" fill="#141A2B" stroke="#F59E0B" stroke-opacity=".65" stroke-width="1.5"/><rect x="370" y="360" width="240" height="5" rx="2" fill="#F59E0B"/><text x="490.0" y="394" text-anchor="middle" class="h">Permission broker</text><text x="490.0" y="418" text-anchor="middle" class="b">Approval gates</text><text x="490.0" y="437" text-anchor="middle" class="b">allowlist · kill switch</text><text x="490.0" y="456" text-anchor="middle" class="b">audit replay</text></g>
+<g class="rise"><rect x="700" y="360" width="200" height="120" rx="18" fill="#141A2B" stroke="#F59E0B" stroke-opacity=".65" stroke-width="1.5"/><rect x="700" y="360" width="200" height="5" rx="2" fill="#F59E0B"/><text x="800.0" y="394" text-anchor="middle" class="h">Agent sandbox</text><text x="800.0" y="418" text-anchor="middle" class="b">In-memory profile</text><text x="800.0" y="437" text-anchor="middle" class="b">no human cookies</text><text x="800.0" y="456" text-anchor="middle" class="b">nothing persisted</text></g>
+<g class="rise"><rect x="960" y="360" width="180" height="120" rx="18" fill="#141A2B" stroke="#34D399" stroke-opacity=".65" stroke-width="1.5"/><rect x="960" y="360" width="180" height="5" rx="2" fill="#34D399"/><text x="1050.0" y="394" text-anchor="middle" class="h">Vault</text><text x="1050.0" y="418" text-anchor="middle" class="b">Encrypted</text><text x="1050.0" y="437" text-anchor="middle" class="b">model cannot see</text><text x="1050.0" y="456" text-anchor="middle" class="b">origin-bound fill</text></g>
+<path d="M280 210 L362 210" stroke="#A78BFA" stroke-width="2.5" class="flow" marker-end="url(#arr)"/><path d="M610 210 L692 210" stroke="#A78BFA" stroke-width="2.5" class="flow" marker-end="url(#arr)"/><path d="M900 210 L952 210" stroke="#A78BFA" stroke-width="2.5" class="flow" marker-end="url(#arr)"/>
+<path d="M280 420 L362 420" stroke="#A78BFA" stroke-width="2.5" class="flow" marker-end="url(#arr)"/><path d="M610 420 L692 420" stroke="#A78BFA" stroke-width="2.5" class="flow" marker-end="url(#arr)"/><path d="M800 360 L800 278" stroke="#A78BFA" stroke-width="2.5" class="flow" marker-end="url(#arr)"/>
+<path d="M1050 360 L1050 278" stroke="#34D399" stroke-width="2.5" stroke-dasharray="3 8" class="flow"/>
+<text x="1062" y="325" class="b">fill only</text><text x="1062" y="344" class="b">on your tap</text></svg>

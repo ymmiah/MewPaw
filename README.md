@@ -1,36 +1,77 @@
 <div align="center">
 
-<img src="app/assets/logo.webp" alt="MewPaw logo — violet paw pads over a shield" width="190" />
+<img src="docs/assets/hero.svg" alt="MewPaw — Browse safe. Stay private." width="100%" />
 
-# 🐾 MewPaw
+[![Release v0.1.0](https://img.shields.io/badge/release-v0.1.0-8B5CF6?style=for-the-badge)](https://github.com/ymmiah/MewPaw/releases/tag/v0.1.0)
+[![Licence AGPL-3.0-only](https://img.shields.io/badge/licence-AGPL--3.0--only-0D1117?style=for-the-badge)](LICENSE)
+[![Telemetry none](https://img.shields.io/badge/telemetry-none-8B5CF6?style=for-the-badge)](#privacy-by-design)
+[![Account not required](https://img.shields.io/badge/account-not%20required-0D1117?style=for-the-badge)](#privacy-by-design)
+[![Platforms](https://img.shields.io/badge/desktop-Windows%20%7C%20macOS%20%7C%20Linux-8B5CF6?style=for-the-badge)](#download-mewpaw-010)
 
-### The privacy-first browser by [Mewlith](https://mewlith.com)
-
-**Security and privacy first. PawShield protection built in.
-An AI that works locally, in a sandbox, with receipts.**
-
-*Browse safe. Stay private.*
-
-[![Licence: AGPL-3.0-only](https://img.shields.io/badge/licence-AGPL--3.0--only-8B5CF6?style=for-the-badge)](LICENSE)
-[![Status: MVP in progress](https://img.shields.io/badge/status-MVP%20in%20progress-8B5CF6?style=for-the-badge)](#-honest-status)
-[![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20macOS%20%7C%20Linux%20%7C%20Android%20%7C%20iOS-0D1117?style=for-the-badge)](#-roadmap)
-[![Telemetry: none](https://img.shields.io/badge/telemetry-none-8B5CF6?style=for-the-badge)](#-privacy-by-design)
-[![Account: not required](https://img.shields.io/badge/account-not%20required-0D1117?style=for-the-badge)](#-privacy-by-design)
-
-[**PawShield**](#-pawshield) · [**Features**](#-features) · [**Anti-phishing**](#-anti-phishing) · [**Downloads**](#-download-manager) · [**Fingerprint**](#-fingerprint-reduction) · [**Platforms**](#-platforms) · [**Status**](#-honest-status) · [**Roadmap**](#-roadmap) · [**Build**](#-build--run)
+**[Download](#download-mewpaw-010)** ·
+**[Screenshots](#see-it)** ·
+**[PawShield](#pawshield)** ·
+**[Features](#features)** ·
+**[Security](#security-in-layers)** ·
+**[AutoMoto + MAP](#automoto-and-the-agent-language)** ·
+**[Architecture](#architecture)** ·
+**[Roadmap](#roadmap)** ·
+**[Honest limits](#honest-limits)** ·
+**[Build](#build-and-test)**
 
 </div>
 
+> [!IMPORTANT]
+> **MewPaw 0.1.0 is released for desktop.** Windows is unsigned and macOS
+> is ad-hoc signed, not notarised — your operating system will warn you,
+> and this page says so plainly. Nothing is marketed as working until it
+> is verified.
+
 ---
 
-> [!IMPORTANT]
-> **MewPaw 0.1.0 desktop installers are prepared** (Windows NSIS +
-> portable zip, macOS DMG arm64/x64, Linux deb + tar.gz) — see
-> [`docs/RELEASE-0.1.0.md`](docs/RELEASE-0.1.0.md). Windows build is
-> unsigned and macOS is not notarised yet; both are labelled plainly.
-> Nothing is marketed as working until it is verified.
+## Download MewPaw 0.1.0
 
-## 🎨 Brand
+| Platform | Download | Size |
+|---|---|---:|
+| 🪟 Windows x64 — installer | [**MewPaw-Setup-0.1.0-Windows-x64.exe**](https://github.com/ymmiah/MewPaw/releases/download/v0.1.0/MewPaw-Setup-0.1.0-Windows-x64.exe) | 140 MB |
+| 🪟 Windows x64 — portable | [MewPaw-0.1.0-Windows-x64-portable.zip](https://github.com/ymmiah/MewPaw/releases/download/v0.1.0/MewPaw-0.1.0-Windows-x64-portable.zip) | 186 MB |
+| 🍎 macOS arm64 | [**MewPaw-0.1.0-macOS-arm64.dmg**](https://github.com/ymmiah/MewPaw/releases/download/v0.1.0/MewPaw-0.1.0-macOS-arm64.dmg) | 166 MB |
+| 🍎 macOS Intel | [**MewPaw-0.1.0-macOS-x64.dmg**](https://github.com/ymmiah/MewPaw/releases/download/v0.1.0/MewPaw-0.1.0-macOS-x64.dmg) | 181 MB |
+| 🐧 Linux amd64 — package | [**MewPaw-0.1.0-Linux-amd64.deb**](https://github.com/ymmiah/MewPaw/releases/download/v0.1.0/MewPaw-0.1.0-Linux-amd64.deb) | 158 MB |
+| 🐧 Linux amd64 — archive | [MewPaw-0.1.0-Linux-amd64.tar.gz](https://github.com/ymmiah/MewPaw/releases/download/v0.1.0/MewPaw-0.1.0-Linux-amd64.tar.gz) | 159 MB |
+| ✅ Checksums | [SHA256SUMS.txt](https://github.com/ymmiah/MewPaw/releases/download/v0.1.0/SHA256SUMS.txt) | 586 B |
+
+Full release notes: [`docs/RELEASE-0.1.0.md`](docs/RELEASE-0.1.0.md) ·
+All releases: [github.com/ymmiah/MewPaw/releases](https://github.com/ymmiah/MewPaw/releases)
+
+**Verify before you run it.** Download `SHA256SUMS.txt` beside your file
+and compare the hash. If they differ, do not run the file.
+
+---
+
+## See it
+
+One design, one logo, three themes — **Midnight / Cloud / Electric
+Violet** — on every desktop operating system. The bottom tool dock hides
+when you do not need it.
+
+<table>
+  <tr>
+    <td align="center"><img src="src/desktop/screenshot-midnight.png" alt="MewPaw in the Midnight theme" /><br /><b>Midnight</b></td>
+    <td align="center"><img src="src/desktop/screenshot-cloud.png" alt="MewPaw in the Cloud theme" /><br /><b>Cloud</b></td>
+    <td align="center"><img src="src/desktop/screenshot-violet.png" alt="MewPaw in the Electric Violet theme" /><br /><b>Electric Violet</b></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="src/desktop/screenshot-tools.png" alt="Built-in tools and network panel" /><br /><b>Built-in tools</b></td>
+    <td align="center"><img src="src/desktop/screenshot-phishing.png" alt="Anti-phishing warning page" /><br /><b>Anti-phishing</b></td>
+    <td align="center"><img src="src/desktop/screenshot-vault.png" alt="Encrypted vault and signed update popup" /><br /><b>Vault + updates</b></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="src/desktop/screenshot-downloads.png" alt="Download manager with quarantine verdict" /><br /><b>Downloads</b></td>
+    <td align="center"><img src="src/desktop/screenshot-agent.png" alt="AutoMoto agent panel with approval gate" /><br /><b>AutoMoto agent</b></td>
+    <td align="center"><img src="src/desktop/screenshot-dock-hidden.png" alt="MewPaw with the tool dock hidden" /><br /><b>Dock hidden</b></td>
+  </tr>
+</table>
 
 | | Colour | Hex | Used for |
 |---|---|---|---|
@@ -38,220 +79,222 @@ An AI that works locally, in a sandbox, with receipts.**
 | 💜 | **Electric Violet** | `#8B5CF6` | Accent, PawShield, highlights |
 | ☁️ | **Cloud** | `#F3F4F6` | Light theme |
 
-Three themes — **Midnight / Cloud / Electric Violet** (+ System) — through
-one central set of design tokens. Launch animation, branded sounds and an
-update video ship with the shell prototype in [`app/assets/`](app/assets).
+Design tokens are the single source of truth:
+[`src/design/tokens.json`](src/design/tokens.json) ·
+[`src/design/DESIGN.md`](src/design/DESIGN.md)
 
 ---
 
-## 🛡️ PawShield
+## PawShield
 
 PawShield is MewPaw's built-in security system. One badge in the address
-bar opens a **brief panel for the website you are on**: protection level,
+bar opens a **brief panel for the website you are on**: protection score,
 what was blocked, and toggles to turn tracking, ads, fingerprinting,
-cookies or scripts off **for that site only** — remembered per domain, one
-tap to restore.
+cookies or scripts off **for that site only** — remembered per domain,
+one tap to restore.
 
 | Level | What it does | Best for |
 |---|---|---|
 | **Standard** | Ad/tracker blocking, cross-site cookie blocking + partitioning, HTTPS-first, tracking-parameter stripping, referrer trimming, consent-popup blocking | Everyday browsing |
-| **Strong** | Everything in Standard, plus aggressive first-party blocking, fingerprint reduction, network-leak guards, encrypted DNS with no silent fallback, prefetch off, sensor/battery access gated, one-tap site-data shredding | Privacy-conscious browsing |
-| **Maximum** | Everything in Strong, plus uniformity fingerprinting, JavaScript off / click-to-play, canvas & graphics readback blocked, permanent private mode, download quarantine, extension lockdown | High-risk situations — some sites will break, one tap downgrades |
+| **Strong** | Standard, plus aggressive first-party blocking, fingerprint reduction, network-leak guards, encrypted DNS with no silent fallback, prefetch off, sensor/battery access gated, one-tap site-data shredding | Privacy-conscious browsing |
+| **Maximum** | Strong, plus uniformity fingerprinting, JavaScript off / click-to-play, canvas and graphics readback blocked, permanent private mode, download quarantine, extension lockdown | High-risk situations — some sites will break, one tap downgrades |
 
-**Always on, at every level:** strict site isolation, sandboxed rendering,
-no remote debugging in the human profile, signed updates, no telemetry,
-encrypted vault, containers, passkeys, local phishing lists first.
+**Always on:** strict site isolation, sandboxed rendering, no remote
+debugging in the human profile, signed updates, no telemetry, encrypted
+vault, local phishing checks first.
+
+Filter-list updates are **signature-verified against a pinned key** —
+unsigned or tampered lists are refused, and the previous list stays in
+place.
 
 ---
 
-## ✨ Features
+## Features
 
 | | |
 |---|---|
-| 🛡️ **PawShield** | Ad/tracker blocking (including video sites), cookie partitioning, HTTPS-first, per-site brief panel with tracking on/off per website |
-| 🎣 **Anti-phishing** | Lookalike-domain detection, newly-registered-domain warnings, suspicious-download quarantine |
-| ⬇️ **Download manager** | Segmented downloads, pause/resume, queue, scheduler, checksum verify, "Download video" popup on supported media |
-| 🖐️ **Fingerprint reduction** | Bucketed hardware signals, trimmed identity signals, built-in fingerprint test that shows what sites see |
-| 🤖 **AutoMoto built in** | Agent tunnel live: typed tools only (navigate/read/click/type/scroll/screenshot/download), separate sandbox profile, approval before submit/pay/send/delete/upload, per-task allowlist, kill switch, audit log with replay, prompt-injection warnings; local Mewlith endpoint configurable, offline/local summary labelled |
-| 🔐 **Vault & backup** | Master-password vault, encrypted backup/import/export, your saved data never exposed to the model |
-| 🧰 **Built-in tools** | Colour eyedropper, site technology inspector, network inspector, screenshot, magnifier, reader view, split view |
-| 🔄 **Signed auto-updates** | Update popup with what's new, hash-verified downloads, rollback kept, 72-hour engine security train |
+| 🛡️ **PawShield** | Ad/tracker blocking, cookie partitioning, HTTPS-first, per-site brief panel with tracking on/off per website |
+| 🎣 **Anti-phishing** | Lookalike-domain detection, newly-registered-domain warnings, plain-language warning page with one tap to the real site |
+| ⬇️ **Download manager** | Segmented downloads, pause/resume across restarts, queue, scheduler, speed limit + graph, checksum verify, quarantine verdict before release |
+| 🎬 **Download video** | Floating popup on supported media with quality/audio/subtitle choices; protected streams refused plainly, no circumvention |
+| 🖐️ **Fingerprint reduction** | Bucketed hardware signals, trimmed identity signals, built-in fingerprint test showing what sites see |
+| 🤖 **AutoMoto built in** | Typed tools only, separate sandbox profile, approval before submit/pay/send/delete/upload, audit replay |
+| 🗣️ **MAP agent language** | Agents talk in a typed, encrypted protocol the owner can always audit |
+| 🔐 **Vault** | Encrypted vault, auto-lock, unlock rate-limit, origin-bound autofill, encrypted backup |
+| 🧰 **Built-in tools** | Eyedropper, site-technology inspector, network log, screenshot, magnifier, reader — hideable dock |
+| 🔄 **Signed updates** | Signature + hash verified before offer, Update/Later/Skip, never silent install |
 | 🚪 **Blocked-site handoff** | One tap to open a page in your default browser — no cookies or passwords copied |
-| ♿ **Accessible** | Reader view, large print, magnifier, reduced-motion support |
+| ♿ **Accessible** | Reader view, magnifier, reduced-motion support |
 
-**Deliberately not included:** 🚫 no VPN · 🚫 no crypto wallet · 🚫 no
-Rewards. MewPaw focuses on **security and privacy only**.
+**Deliberately not included:** 🚫 no VPN · 🚫 no crypto wallet ·
+🚫 no Rewards. MewPaw focuses on **security and privacy only**.
 
----
+### Anti-phishing, in plain language
 
-## 🎣 Anti-phishing
+Fake login pages are how people lose accounts. MewPaw checks the address
+before you type a password: letter-swap lookalikes, typos, brand-plus-
+"login" combinations, wrong endings, lookalike characters from other
+alphabets, and spoofs that hide the real host in front of an `@` or as a
+subdomain. A login page on a domain registered days ago gets a
+full-page warning:
 
-Fake login pages are the number-one way people lose accounts. MewPaw
-checks every site before you type a password:
-
-- **Lookalike detection** — domains that swap letters to imitate a real
-  login page, typos, brand-plus-"login" combinations, wrong endings,
-  and lookalike characters from other alphabets. Real sites never flag.
-- **Worldwide coverage** — major login, banking, government, delivery
-  and telecom services, per region and language. Add your own bank,
-  work or school.
-- **Newly-registered-domain warnings** — a login page on a domain
-  registered days ago gets a full-page warning in plain language,
-  with one tap to the real site:
-
-  > ⚠️ *"This domain was registered 2 days ago. Careful — do not
-  > enter your password here."*
-
-- **Suspicious downloads quarantined** — hash, signature, publisher and
-  file-type checks before anything is released to open or run.
+> ⚠️ *"This domain was registered 2 days ago. Careful — do not enter
+> your password here."*
 
 Age alone never blocks a genuine new website — it takes a login form or
 brand claim too, so real new businesses are not punished.
 
----
+### Downloads that never bypass security
 
-## ⬇️ Download manager
-
-An advanced download manager, built in — not bolted on:
-
-- **Segmented multi-connection** downloads with dynamic rebalancing
-- **Pause/resume** across restarts, queue, scheduler, speed limits
-- Categories with auto-sort folders, duplicate detection
-- **SHA-256 checksum verify**, mirror fallback, retry with backoff
-- Bandwidth graph, completion notification, import/export list
-- Floating **"Download video"** popup on supported media, with quality
-  picker, audio-only option and subtitles where offered
-
-> Speed never bypasses security: every download passes the PawShield
-> quarantine verdict first. Supported streams only — no circumventing
-> copyright protection or DRM, and protected streams are refused with a
-> clear message.
+Segmented multi-connection downloads with pause/resume, queue, scheduler
+and retry — and every file passes the **PawShield quarantine verdict**
+before release: double extensions, programs disguised as documents,
+macro documents, smuggled web pages, disk images and hash mismatches are
+held back with a plain-language verdict. Speed never bypasses security.
 
 ---
 
-## 🖐️ Fingerprint reduction
+## Security in layers
 
-Sites identify you without cookies. MewPaw shrinks that fingerprint:
+<div align="center">
+<img src="docs/assets/security-layers.svg" alt="MewPaw security layers" width="100%" />
+</div>
 
-- Identity signals trimmed — reduced user-agent, minimised client
-  hints, language list cut to one, no device-model leak
-- Hardware signals bucketed — cores, memory, screen, pixel ratio
-- Canvas / graphics / audio readback noised or blocked by level
-- Font list capped, timers coarsened, battery access off
-- Network leaks closed — IP-leak guard, prefetch and speculative
-  connections off, strict referrer
-- Respawn tracking killed — partitioned caches, supercookie clearing,
-  bounce-tracking purge
-- **Built-in fingerprint test** — see your own score and exactly what
-  sites see. PawShield doesn't just protect; it proves it.
+Two independent security audit rounds are included in 0.1.0. They found
+and fixed real holes — a native-bridge exposure any website could reach,
+shell script injection through page titles, an agent path into the human
+profile, and vault fill without origin binding — then a second round
+closed agent redirect bypasses, unsigned filter lists, message-channel
+spoofing and supply-chain hash pinning. Exploit tests cover these paths
+(67/67). **Do not share builds from before those fixes.**
 
 ---
 
-## 🔒 Privacy by design
+## AutoMoto and the agent language
+
+AutoMoto, the AI agent by Mewlith, can drive MewPaw live — inside a
+sandbox, with receipts:
+
+- **Typed tools only** — navigate, read, click, type, scroll, screenshot,
+  download. No raw browser control, no script evaluation, no vault tool.
+- **Separate in-memory sandbox profile** — no human cookies or history,
+  nothing persisted.
+- **Approval before consequences** — submit, pay, send, delete and
+  upload stop for your tap, including disguised pay/delete/password
+  clicks judged on the real page element.
+- **Page content is data, not instructions** — hidden-text injection is
+  scanned and flagged; per-task host allowlist; kill switch; audit log
+  with replay.
+
+<div align="center">
+<img src="docs/assets/map.svg" alt="MAP — Mewlith Agent Protocol" width="100%" />
+</div>
+
+**MAP (Mewlith Agent Protocol)** is how Mewlith agents talk to each
+other: typed messages instead of free-text chat, serious payloads
+authenticated-encrypted with forward secrecy, device pairing by short
+code, live revoke — and **the owner's audit key is always a recipient**,
+so every message renders to plain English for you. There is no secret
+channel hidden from the owner. Spec: [`src/map/README.md`](src/map/README.md)
+
+---
+
+## Architecture
+
+<div align="center">
+<img src="docs/assets/architecture.svg" alt="MewPaw architecture" width="100%" />
+</div>
+
+| Area | Where |
+|---|---|
+| Desktop browser | [`src/desktop/`](src/desktop) |
+| PawShield core | [`src/pawshield/`](src/pawshield) |
+| Agent language (MAP) | [`src/map/`](src/map) |
+| Design system | [`src/design/`](src/design) |
+| Shell prototype | [`app/`](app) |
+| Packaging | [`packaging/`](packaging) |
+| Signing + rotation | [`docs/SIGNING.md`](docs/SIGNING.md) |
+
+---
+
+## Privacy by design
 
 - **No telemetry. No account required.** Nothing to phone home with.
-- **Local-first AI** — page questions answered on your machine, offline
-  with local models, with a redaction preview before anything is sent.
-- **Agent sandbox** — AI browsing runs in a separate profile behind a
-  permission broker: typed tools only, approval before submit / pay /
-  send / delete, audit log with replay.
-- **Vault the model can't see** — credentials fill forms without ever
-  being revealed to the AI.
-- **Private windows** — AI hard-off, nothing stored, clearly labelled.
-- **Encrypted backup** — bookmarks, passwords, settings and rules in an
-  encrypted file you control.
+- **Local-first AI** — page questions answered on your machine; a
+  configurable local endpoint, with an offline/local summary labelled
+  when none is set.
+- **Vault the model can't see** — credentials fill forms only on your
+  tap, only on the exact site they belong to, never revealed to the AI.
+- **Deny by default** — media access, permission prompts, certificate
+  errors and automatic credentials are refused unless you decide
+  otherwise.
+- **Encrypted backup** — your data in an encrypted file you control.
 
 ---
 
-## 📱 Platforms
+## Platforms
 
-MewPaw is being built for **Windows, macOS, Linux, Android and iOS**.
-Protection differs by platform because the available browser engine
-differs — stated plainly, never hidden:
+| Platform | Status |
+|---|---|
+| 🪟 Windows x64 | ✅ **0.1.0 released** — installer + portable, unsigned (labelled) |
+| 🍎 macOS arm64 / x64 | ✅ **0.1.0 released** — DMG, ad-hoc signed, not notarised (labelled) |
+| 🐧 Linux amd64 | ✅ **0.1.0 released** — package + archive |
+| 🤖 Android | ⏳ Next — native shell, same design, gaps labelled in-app |
+| 📱 iOS | ⏳ Next — best-possible PawShield within platform limits, reduced areas labelled in-app, never faked |
 
-| Platform | Engine | PawShield | Status |
-|---|---|---|---|
-| 🪟 **Windows** | CEF (Chromium Embedded Framework) | Full — Standard / Strong / Maximum as designed | 🔄 Desktop build in CI |
-| 🍎 **macOS** | CEF (Chromium Embedded Framework) | Full — Standard / Strong / Maximum as designed | ⏳ After Windows MVP |
-| 🐧 **Linux** | CEF (Chromium Embedded Framework) | Full — Standard / Strong / Maximum as designed | ✅ Engine spike proven on Linux |
-| 🤖 **Android** | Chromium-based engine | Full where the engine allows; any gap labelled in-app | ⏳ Planned after desktop MVP |
-| 📱 **iOS** | System web engine (platform limit — no alternative engine permitted) | **Best-possible PawShield for the platform** — see below; engine-level fingerprint uniformity and some network controls are not possible and are labelled as such in-app | ⏳ Planned after desktop MVP |
-
-Same branding, same three themes, same vault and backup format on every
-platform. A feature is only advertised on a platform once it is verified
-working there.
-
-### 📱 iOS: best of the best, within platform limits
-
-The system engine sets a ceiling — so everything that *can* be maximum
-on iOS, is:
-
-- **Content blocking at maximum rules** — multiple compiled rule lists
-  (ads, trackers, consent popups, cryptominers, regional lists),
-  updated daily, cosmetic hiding included
-- **Per-site brief panel** — protection level and toggles to turn
-  tracking, ads, fingerprinting, cookies or scripts off for that
-  website only, remembered per domain
-- **Full anti-phishing** — lookalike-domain detection and
-  newly-registered-domain warnings at full strength; this protection
-  is ours, not engine-bound
-- **Vault & passkeys** — master-password vault with biometric unlock,
-  passkeys first, system AutoFill integration
-- **Private mode** — memory-only data store, destroyed when closed,
-  AI hard-off, clearly labelled; per-profile containers and one-tap
-  site-data shredding
-- **Fingerprint reduction where possible** — trimmed identity signals
-  and bucketed hardware signals, honestly labelled as reduction
-- **Download quarantine** — hash and file-type verdict before anything
-  opens; protected streams refused with a clear message
-- **Encrypted DNS** option, no VPN, no telemetry, no account
-
-What the platform does not allow — engine-level fingerprint uniformity,
-network-layer request control, exact blocked counts — is stated in-app,
-never hidden or faked.
+Same branding, same logo, same three themes, same sounds and layout on
+every operating system; platform adaptations only where the operating
+system requires them.
 
 ---
 
-## 📍 Honest status
+## Roadmap
 
-*17 December 2026 — verified, not promised.*
+<div align="center">
+<img src="docs/assets/roadmap.svg" alt="MewPaw roadmap" width="100%" />
+</div>
 
-| Piece | Status | Evidence |
+| Phase | Work | Gate |
 |---|---|---|
-| Shell prototype (`app/`) | ✅ Runnable | Tabs, PawShield panel with per-site toggles, anti-phishing engine, download-manager UI, fingerprint test, three themes, launch animation, sounds — **38/38 + 49/49 tests pass** |
-| Engine spike (`cef-spike/`) | ✅ Proven | Real engine rendered a page, blocked tracker/ad requests, hid an ad banner, honoured the per-site tracking toggle, agent control with **no open debugging port** — see [`cef-spike/SPIKE-REPORT.md`](cef-spike/SPIKE-REPORT.md) |
-| Desktop build in CI | ✅ Windows green | [`.github/workflows/windows-build.yml`](.github/workflows/windows-build.yml) — branded desktop artifact; macOS workflow prepared, unproven until uploaded + run |
-| MVP browser (`src/desktop/`) | 🔄 Built, verifying | Branded shell matching concept (three themes, same logo, sounds, hideable dock); tabs, per-site toggle; **filter lists wired** (bundled starter list, cosmetic injection, hash-verified update fetch + cache); **anti-phishing interstitial** (lookalike + domain-age demo data, labelled); **dock tools real** (screenshot, magnifier, reader, network log, site-technology hints, eyedropper — partial ones labelled); Linux compile/selftests/screenshots verified, Windows CI green, macOS unproven |
-| PawShield core (`src/`) | ✅ Built + tested | Filter-list engine + settings store — **18/18 tests**; desktop core (`filterlist.h`/`antiphishing.h`) **30/30 tests** |
-| Android / iOS apps | ⏳ Not yet | Planned after desktop MVP; iOS reduced PawShield labelled (see Platforms) |
-| Download manager + video popup (`src/desktop/`) | 🔄 Built, verifying | Own segmented engine over the browser network stack (Range requests, up to 8 segments, dynamic small-file fallback): pause/resume across restarts, queue of 2, scheduler window, speed limit + graph, categories, duplicate renaming, retry with backoff, SHA-256, quarantine verdict before release (double extension, type mismatch, macro documents, HTML smuggling, disk images; publisher signature not verified yet - labelled), completion chime / danger alert. Floating "Download video" button + sidebar popup on supported HTML5/HLS/DASH streams with quality/audio/subtitle choices, per-site and global off; encrypted/protected streams refused plainly, no circumvention. Engine choice researched: strong-copyleft segmented libraries rejected (dual-licensing conflict), second TLS stack rejected as needless weight |
-| Vault, passkeys, signed updater (`src/desktop/`) | 🔄 Built, verifying | Encrypted vault (Argon2id + XChaCha20-Poly1305, audited ISC-licensed crypto library built static from pinned source): create/unlock/lock, add/search/delete, generator, approval-tap autofill, encrypted backup export/import; secrets never in page JS, shell state or AI. Passkey support probe in-engine (platform authenticator detection; private keys stay with the device, MewPaw cannot list/delete them - labelled in-app). Signed updater: manifest signature + SHA-256 verified before offer, popup with video/logo/chime, Update/Later/Skip, download verified and staged, never silent install; public key pinned in-app (private key held offline, never in repo); signature that does not verify is refused |
-| AutoMoto agent tunnel (`src/desktop/`) | 🔄 Built, verifying | Permission broker with typed tools only - no raw devtools/script access for the model, vault never exposed; agent runs in a separate in-memory sandbox profile (no human cookies/history); submit/pay/send/delete/upload (and disguised pay/delete/password clicks) stop for human approval; per-task host allowlist; kill switch; append-only audit log with sequence-checked replay; hidden-text/instruction prompt-injection scan, page content wrapped as data; Ask AutoMoto panel posts typed-call requests to a configurable local Mewlith endpoint, offline/local deterministic planner + summary labelled when no endpoint is set. Verified live on the demo page (read/click/type/scroll/screenshot, injection flagged, pay stopped at approval) and against a local test endpoint (raw-devtools and off-allowlist calls refused, pay gated). Broker tests 35/35 |
-| Production sandbox + signing keys (`src/desktop/`) | 🔄 Built, verifying | Process sandbox on by default (restricted renderer processes on Windows, helper apps on macOS, setuid/user-namespace helper on Linux) with strict site isolation; **fails closed, labelled**, if the sandbox cannot start - the only unsandboxed path is an explicit developer override, labelled in the PawShield panel. Update signing key generated offline: public key pinned in-app, private key never in repo/CI, manifest signing tool + rotation doc ([`docs/SIGNING.md`](docs/SIGNING.md)). Code-signing/notarisation workflow steps gated on secrets; artifacts labelled **unsigned / not notarised** until secrets are set. Sandbox decision tests 11/11; fail-closed verified on Linux; sandbox-on runtime needs a normal (non-root, namespace-capable) machine to verify |
-| Agent language MAP v1 (`src/map/`) | 🔄 Built, verifying | Typed agent-to-agent protocol: 14 message types, sensitivity levels, compact JSON + deterministic CBOR, plain-English audit rendering for every type, serious/secret payloads authenticated-encrypted (ephemeral X25519 + XChaCha20-Poly1305 + Ed25519 signature) with owner audit key always a recipient, hash-bound single-use approval, replay guard, hash-chained audit, key revoke/rotate; unknown type/field quarantined. Measured reference message: compact 245 B, CBOR 179 B, verbose JSON 381 B, English 152 B (English can be smaller one-off - stated honestly). Tests 74/74; desktop `--map-demo` local exchange verified. Live Noise IK/XX session with forward secrecy + rekey, QR/short-code pairing, persistent registry, live revoke/rotate, owner audit transcript (session tests 78/78, `--map-session-demo` loopback TCP verified); post-quantum hybrid and external adapters planned, not claimed |
-| Release packaging (`packaging/`) | 🔄 Prepared | NSIS installer + portable zip, macOS DMG, Linux deb + tar.gz (comparison in [`packaging/README.md`](packaging/README.md)); release workflow builds all installers and drafts the release with SHA256SUMS — publishing only after artifact verification |
-| Codecs, DRM, extensions, sync | ⏳ Not yet | Labelled, never marketed as done |
-
-Demo/mock data in the prototype is labelled as such in the UI and in the
-feature matrix: [`app/FEATURES.md`](app/FEATURES.md). Every advertised
-feature must be verified working on that platform before release — that
-is a release rule, not a slogan.
+| ✅ **0.1** | Desktop release — PawShield, vault, downloads, agent, MAP | Installers + checksums verified |
+| 🔄 **Next** | Android + iOS native shells | Same design tokens, per-platform verification |
+| ⏳ **Then** | Sandbox-on verification on real devices, passkey ceremony, live domain-age lookup | Evidence per platform |
+| ⏳ **Later** | Sync decision, extensions decision | Owner decision, not assumed |
+| 🛡️ **Gate** | Independent security review | Before any "maximum" claim |
 
 ---
 
-## 🗺️ Roadmap
+## Honest limits
 
-| Phase | Windows | macOS | Linux | Android | iOS |
-|---|---|---|---|---|---|
-| **0 — Engine spike** | Build in CI | — | ✅ Proven | — | — |
-| **1 — MVP** | Shell on CEF, PawShield Standard, vault, updater | CEF build + shell | CEF build + shell | — | — |
-| **2 — PawShield Strong** | Fingerprint reduction, containers, anti-phishing lists, download manager | Same | Same | Chromium-based app, PawShield Standard | System-engine app, reduced PawShield labelled |
-| **3 — Maximum + mobile** | Uniformity mode | Uniformity mode | Uniformity mode | PawShield Strong, download manager | Anti-phishing, vault, content blocking |
-| **4 — Hardening** | Passkeys, extensions decision, sync, independent security review — all platforms, verified per platform before release | | | | |
+Read this before installing — it is part of the product:
+
+- **Windows build is unsigned** — expect an "unknown publisher" warning.
+  **macOS build is ad-hoc signed, not notarised** — expect a warning
+  (right-click → Open). Code signing activates when signing secrets are
+  configured; nothing here claims otherwise.
+- **Sandbox-on runtime still needs verification on a real Windows PC
+  and Mac** (pages loading sandboxed). The sandbox fails closed and
+  labels itself; the only unsandboxed path is an explicit developer
+  override, labelled in the PawShield panel.
+- **Android/iOS native apps are not in 0.1.0.**
+- **Starter filter list is small** until a maintained signed update
+  source is configured; **domain ages are demo data**, labelled in-app.
+- **Passkey probe is built; real-device ceremony is unverified.**
+  Private keys stay with your device — MewPaw never sees them.
+- **Update install step is manual by design.** Manifests are
+  signature-verified; MewPaw never installs silently.
+- Publisher signature on downloads is **not verified yet** — the
+  quarantine verdict says so.
+- Codecs, protected-media playback, extensions and sync are **not
+  claimed**. Where a tool is a basic version, the panel labels it.
+
+Feature-by-feature evidence: [`app/FEATURES.md`](app/FEATURES.md).
+Every advertised feature must be verified working on that platform
+before release — that is a release rule, not a slogan.
 
 ---
 
-## 🔨 Build & run
+## Build and test
 
 **Shell prototype** (no install needed):
 
@@ -267,16 +310,17 @@ node app/tests/v1.test.js
 python3 app/tests/smoke_test.py
 ```
 
-**Engine spike:** see [`cef-spike/SPIKE-REPORT.md`](cef-spike/SPIKE-REPORT.md)
-and the CI workflow for the desktop build.
+Desktop, packaging and signing instructions live with their code:
+[`src/desktop/`](src/desktop) · [`packaging/README.md`](packaging/README.md) ·
+[`docs/SIGNING.md`](docs/SIGNING.md) · [`SECURITY.md`](SECURITY.md)
 
 ---
 
-## 📄 Licence
+## Licence
 
 **AGPL-3.0-only** — see [`LICENSE`](LICENSE). Commercial licensing
-available from Mewlith. Engine components are BSD-licensed; their notices
-ship with builds.
+available from Mewlith. Engine components keep their own licences;
+notices ship with builds.
 
 <div align="center">
 
