@@ -9,6 +9,7 @@
 #include <iterator>
 #include <utility>
 #include <cstdlib>
+#include <stdlib.h>  // _putenv_s on Windows, getenv/setenv elsewhere
 #include <fstream>
 #include <set>
 #include <sstream>
@@ -31,6 +32,10 @@
 #endif
 #include "include/cef_app.h"
 #include "include/cef_auth_callback.h"
+#include "include/cef_browser_process_handler.h"
+#include "include/cef_frame.h"
+#include "include/cef_process_message.h"
+#include "include/cef_v8.h"
 #include "include/cef_devtools_message_observer.h"
 #include "include/cef_registration.h"
 #include "include/cef_request.h"
@@ -597,7 +602,7 @@ class ShellHandler : public CefMessageRouterBrowserSide::Handler {
 class ResourceHandler : public CefResourceRequestHandler {
  public:
   explicit ResourceHandler(std::string top) : top_(std::move(top)) {}
-  ReturnValue OnBeforeResourceLoad(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame,
+  ReturnValue OnBeforeResourceLoad(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>,
       CefRefPtr<CefRequest> req, CefRefPtr<CefCallback>) override {
     std::string url = req->GetURL().ToString();
     bool blocked = g_shield.ShouldBlock(url, top_);
@@ -671,7 +676,7 @@ class Client : public CefClient, public CefLifeSpanHandler,
     return g_router && g_router->OnProcessMessageReceived(browser, frame, source, message);
   }
   bool OnBeforeBrowse(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame,
-      CefRefPtr<CefRequest> request, bool user_gesture, bool is_redirect) override {
+      CefRefPtr<CefRequest> request, bool, bool) override {
     if (g_router) g_router->OnBeforeBrowse(browser, frame);
     if (!frame->IsMain() || g_shell_ids.count(browser->GetIdentifier()))
       return false;

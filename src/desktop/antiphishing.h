@@ -75,18 +75,21 @@ inline PhishVerdict CheckPhishing(const std::string& url, int age_days = -2) {
       {"whatsapp", "whatsapp.com"}, {"apple", "apple.com"},
       {"amazon", "amazon.com"}, {"paypal", "paypal.com"},
       {"netflix", "netflix.com"}, {"mewlith", "mewlith.com"}};
-  static const std::map<std::string, std::vector<std::string>> allowed = {
-      {"microsoft", {"microsoft.com","live.com","outlook.com","office.com",
+  // Explicit vector type: nested braced init for map<string, vector>
+  // is a known MSVC weak spot, so spell it out.
+  using StrVec = std::vector<std::string>;
+  static const std::map<std::string, StrVec> allowed = {
+      {"microsoft", StrVec{"microsoft.com","live.com","outlook.com","office.com",
                      "microsoftonline.com","windows.com","xbox.com","github.com"}},
-      {"google", {"google.com","youtube.com","gmail.com","google.co.uk"}},
-      {"facebook", {"facebook.com","fb.com","meta.com","messenger.com"}},
-      {"instagram", {"instagram.com"}},
-      {"whatsapp", {"whatsapp.com","wa.me"}},
-      {"apple", {"apple.com","icloud.com"}},
-      {"amazon", {"amazon.com","amazon.co.uk","amazon.de"}},
-      {"paypal", {"paypal.com","paypal.co.uk"}},
-      {"netflix", {"netflix.com"}},
-      {"mewlith", {"mewlith.com"}}};
+      {"google", StrVec{"google.com","youtube.com","gmail.com","google.co.uk"}},
+      {"facebook", StrVec{"facebook.com","fb.com","meta.com","messenger.com"}},
+      {"instagram", StrVec{"instagram.com"}},
+      {"whatsapp", StrVec{"whatsapp.com","wa.me"}},
+      {"apple", StrVec{"apple.com","icloud.com"}},
+      {"amazon", StrVec{"amazon.com","amazon.co.uk","amazon.de"}},
+      {"paypal", StrVec{"paypal.com","paypal.co.uk"}},
+      {"netflix", StrVec{"netflix.com"}},
+      {"mewlith", StrVec{"mewlith.com"}}};
   static const std::vector<std::string> combo = {
       "login","signin","sign-in","secure","verify","support","account",
       "update","auth","help","official","online","web","app","id"};
