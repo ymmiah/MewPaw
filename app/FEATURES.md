@@ -105,3 +105,25 @@ selftest against a local range/playlist server.
   key pinned in-app, private key offline only; code signing gated
   on secrets, artifacts labelled unsigned/not notarised until set
   (docs/SIGNING.md).
+
+## Security round 2 (desktop, 2026-12-17)
+- Exploit tests `../src/desktop/tests/security_test.cc` 67/67.
+- Agent: allowlist enforced on navigation, redirects, popups and
+  in-page actions; click/type judged on the DOM-resolved element.
+- Filter updates: signed lists only (pinned key), version anti-replay.
+- Title channel: per-process nonce; forged page titles ignored.
+- Video/download fetches: private/local addresses refused, isolated
+  request context (no human cookies).
+- Downloads: re-hash + re-verdict at release, never overwrite.
+- Permissions/media/TLS/client-cert: explicit deny-by-default.
+- Vault: 5-minute idle / 30-minute absolute auto-lock, persisted
+  unlock rate-limit lockout, private files 0600 on POSIX (Windows
+  relies on the user-profile ACL - labelled residual).
+- Updater: release notes inside the signature, monotonic
+  anti-replay against highest version ever seen.
+- Anti-phishing: userinfo (`brand@evil`) and subdomain spoofs blocked.
+- CEF archives pinned by name/size/SHA-1/SHA-256 in workflows
+  (local files; workflow upload still required to take effect).
+- Residuals: DNS-rebinding hostnames resolving to private addresses
+  are not detectable at URL level; sandbox-on runtime still needs a
+  real machine; code signing/notarisation still secret-gated.

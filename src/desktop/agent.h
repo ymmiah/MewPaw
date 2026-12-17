@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <string>
 #include <vector>
+#include "security.h"
 
 namespace mewpaw {
 
@@ -83,6 +84,19 @@ struct AgentBroker {
     if ((c.tool == "navigate" || c.tool == "download") &&
         !HostAllowed(host))
       return {"deny", "Host not on this task's allowlist: " + host};
+    // In-page actions are judged against the page the agent is
+    // actually on: if a redirect/popup took it off-allowlist, even
+    // reads/clicks stop. Empty host = no page yet (navigate first).
+    if (!host.empty() && c.tool != "navigate" && c.tool != "download" &&
+        !HostAllowed(host))
+      return {"deny", "Agent page is off-allowlist (" + host +
+                      ") - action refused."};
+    // Private/loopback targets only if explicitly allowlisted.
+    if ((c.tool == "navigate" || c.tool == "download") &&
+        IsPrivateHost(host) &&
+        std::find(allow_hosts.begin(), allow_hosts.end(), AgentLow(host)) ==
+            allow_hosts.end())
+      return {"deny", "Private/local address refused: " + host};
     if (AgentLooksConsequential(c.tool, c.target, c.text))
       return {"approval", "Consequential action needs your approval "
                            "before it runs."};

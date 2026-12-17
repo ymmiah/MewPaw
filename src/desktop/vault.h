@@ -13,6 +13,7 @@
 #include <string>
 #include <vector>
 #include <sodium.h>
+#include "filterlist.h"  // Sha256Hex
 
 namespace mewpaw {
 
@@ -235,7 +236,8 @@ class Vault {
 
 // ---- Signed updater -------------------------------------------------
 // Manifest (JSON, flat strings): version, url, sha256, notes,
-// signature = base64 Ed25519 over "version\nurl\nsha256".
+// signature = base64 Ed25519 over "version\nurl\nsha256\nnotes"
+// (notes are signed too, so a mirror cannot swap in scary/fake text).
 // The public key below is pinned in the app at build time; it is not
 // read from settings, so a tampered settings file cannot swap the
 // trust anchor. The matching private key is held offline by the
@@ -273,7 +275,7 @@ inline bool ParseManifest(const std::string& json, UpdateManifest* m) {
          m->sha256.size() == 64 && !m->signature.empty();
 }
 inline std::string ManifestSignedText(const UpdateManifest& m) {
-  return m.version + "\n" + m.url + "\n" + m.sha256;
+  return m.version + "\n" + m.url + "\n" + m.sha256 + "\n" + m.notes;
 }
 inline bool VerifyManifest(const UpdateManifest& m,
                            const std::string& pubkey_b64, std::string* why) {
@@ -311,6 +313,76 @@ inline int CompareVersions(const std::string& a, const std::string& b) {
     if (pb < b.size()) pb++;
   }
   return 0;
+}
+
+
+// Anti-replay: an update must be strictly newer than both the
+// running version and the highest version ever offered/staged on
+// this machine (persisted by the caller), so a mirror cannot replay
+// an old signed-but-vulnerable release after a newer one was seen.
+inline bool UpdateIsMonotonic(const std::string& offered,
+                              const std::string& current,
+                              const std::string& highest_seen) {
+  if (CompareVersions(offered, current) <= 0) return false;
+  if (!highest_seen.empty() &&
+      CompareVersions(offered, highest_seen) <= 0) return false;
+  return true;
+}
+
+// Signed filter lists. A fetched/cached list must carry a trailer:
+//   ! MewPaw-Filter-Version: <version>
+//   ! MewPaw-Filter-Signature: <base64 Ed25519>
+// Signature is over "filter\n<version>\n<sha256hex of body>" where
+// body is everything before the trailer lines, verified against the
+// same pinned key as updates. Unsigned or tampered lists are refused;
+// the bundled starter list ships inside the signed app and is exempt.
+inline bool VerifySignedFilterList(const std::string& data,
+                                   const std::string& pubkey_b64,
+                                   std::string* version_out,
+                                   std::string* why);
+
+inline bool VerifySignedFilterList(const std::string& data,
+                                   const std::string& pubkey_b64,
+                                   std::string* version_out,
+                                   std::string* why) {
+  const std::string kVer = "! MewPaw-Filter-Version: ";
+  const std::string kSig = "! MewPaw-Filter-Signature: ";
+  auto vp = data.rfind(kVer);
+  auto sp = data.rfind(kSig);
+  if (vp == std::string::npos || sp == std::string::npos || sp < vp) {
+    *why = "Filter list is unsigned - refused, old list kept.";
+    return false;
+  }
+  auto line = [&](size_t at, size_t len) {
+    size_t e = data.find('\n', at);
+    std::string v = data.substr(at + len,
+        e == std::string::npos ? std::string::npos : e - at - len);
+    while (!v.empty() && (v.back() == '\r' || v.back() == ' '))
+      v.pop_back();
+    return v;
+  };
+  std::string version = line(vp, kVer.size());
+  std::string sig_b64 = line(sp, kSig.size());
+  if (version.empty() || sig_b64.empty()) {
+    *why = "Filter list signature trailer is malformed - refused.";
+    return false;
+  }
+  // Body is everything before the version trailer line.
+  size_t body_end = vp;
+  std::string body = data.substr(0, body_end);
+  std::string text = "filter\n" + version + "\n" + Sha256Hex(body);
+  std::string pk, sig;
+  if (!UnB64(pubkey_b64, &pk) || pk.size() != crypto_sign_PUBLICKEYBYTES ||
+      !UnB64(sig_b64, &sig) || sig.size() != crypto_sign_BYTES ||
+      crypto_sign_verify_detached(
+          reinterpret_cast<const unsigned char*>(sig.data()),
+          reinterpret_cast<const unsigned char*>(text.data()), text.size(),
+          reinterpret_cast<const unsigned char*>(pk.data())) != 0) {
+    *why = "Filter list signature does not verify - refused, old list kept.";
+    return false;
+  }
+  if (version_out) *version_out = version;
+  return true;
 }
 
 }  // namespace mewpaw

@@ -24,11 +24,23 @@ inline std::string FLow(std::string s) {
   return s;
 }
 inline std::string FHost(const std::string& u) {
+  // Real host only: userinfo (brand@evil spoof), port and brackets
+  // stripped, trailing dot removed. Never trust the part before '@'.
   auto p = u.find("://");
   if (p == std::string::npos) return "";
-  auto s = u.substr(p + 3);
-  auto e = s.find_first_of("/: ?#");
-  return FLow(s.substr(0, e));
+  std::string a = u.substr(p + 3);
+  auto e = a.find_first_of("/?#");
+  a = FLow(a.substr(0, e));
+  auto at = a.find_last_of('@');
+  if (at != std::string::npos) a = a.substr(at + 1);
+  if (!a.empty() && a[0] == '[') {
+    auto b = a.find(']');
+    return b == std::string::npos ? a : a.substr(1, b - 1);
+  }
+  auto colon = a.find(':');
+  if (colon != std::string::npos) a = a.substr(0, colon);
+  while (!a.empty() && a.back() == '.') a.pop_back();
+  return a;
 }
 inline bool FHostMatch(const std::string& host, const std::string& domain) {
   return host == domain ||

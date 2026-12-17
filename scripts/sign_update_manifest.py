@@ -25,7 +25,38 @@ def pinned_pubkey_b64() -> str:
     return m.group(1)
 
 def signed_text(m: dict) -> bytes:
-    return f"{m['version']}\n{m['url']}\n{m['sha256']}".encode()
+    # Notes are signed too: a mirror cannot swap in fake release text.
+    return f"{m['version']}\n{m['url']}\n{m['sha256']}\n{m.get('notes','')}".encode()
+
+def sign_filter(args) -> int:
+    """Append signed trailer to a filter list (pinned-key verified
+    in-app; unsigned fetched lists are refused)."""
+    key = pathlib.Path(args.key or os.environ.get(
+        "MEWPAW_UPDATE_KEY",
+        str(pathlib.Path.home() / "workspace/mewpaw/private/update-signing-key.pem")))
+    if not key.is_file():
+        sys.exit(f"private key not found at {key} (held offline, never in repo)")
+    if oct(key.stat().st_mode)[-3:] not in ("600", "400"):
+        sys.exit(f"refusing: {key} permissions must be 600")
+    body = pathlib.Path(args.file).read_bytes()
+    if not body.endswith(b"\n"):
+        body += b"\n"
+    msg = f"filter\n{args.version}\n{hashlib.sha256(body).hexdigest()}".encode()
+    with tempfile.NamedTemporaryFile(delete=False) as tf:
+        tf.write(msg); msg_path = tf.name
+    try:
+        sig = subprocess.run(
+            ["openssl", "pkeyutl", "-sign", "-inkey", str(key),
+             "-rawin", "-in", msg_path],
+            capture_output=True, check=True).stdout
+    finally:
+        os.unlink(msg_path)
+    if len(sig) != 64:
+        sys.exit("unexpected signature length")
+    out = body + f"! MewPaw-Filter-Version: {args.version}\n".encode() + \
+        f"! MewPaw-Filter-Signature: {base64.b64encode(sig).decode()}\n".encode()
+    sys.stdout.buffer.write(out)
+    return 0
 
 def sign(args) -> int:
     key = pathlib.Path(args.key or os.environ.get(
@@ -91,5 +122,10 @@ if __name__ == "__main__":
     v = sub.add_parser("verify")
     v.add_argument("manifest")
     v.set_defaults(fn=verify)
+    f = sub.add_parser("sign-filter")
+    f.add_argument("--version", required=True)
+    f.add_argument("--file", required=True)
+    f.add_argument("--key", default="")
+    f.set_defaults(fn=sign_filter)
     a = ap.parse_args()
     sys.exit(a.fn(a))

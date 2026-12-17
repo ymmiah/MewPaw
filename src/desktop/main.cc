@@ -18,6 +18,7 @@
 #include <cmath>
 #include <ctime>
 #include <map>
+#include <random>
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -52,6 +53,7 @@
 #include "include/cef_path_util.h"
 #include "include/cef_display_handler.h"
 #include "include/cef_download_handler.h"
+#include "include/cef_permission_handler.h"
 #include "include/cef_image.h"
 #include "include/cef_life_span_handler.h"
 #include "include/cef_keyboard_handler.h"
@@ -78,6 +80,7 @@
 #include "antiphishing.h"
 #include "vault.h"
 #include "agent.h"
+#include "security.h"
 
 static mewpaw::PawShield g_shield;
 static std::string g_start_url;
@@ -126,9 +129,36 @@ static std::vector<mewpaw::AgentAuditEntry> g_audit;
 static std::vector<mewpaw::AgentCall> g_agent_queue;
 static mewpaw::AgentCall g_pending_call;
 static bool g_pending_approval = false, g_agent_running = false;
+static mewpaw::AgentCall g_dom_probe_call;
+static bool g_dom_probe_pending = false;
 static bool g_agent_demo = false, g_agent_demo_started = false;
 static std::string g_agent_cli_task;
 static int g_agent_tab = -1;
+// Per-process title-channel nonce: page JS we inject reports back via
+// document.title; without the nonce any page could forge those
+// messages (fake video/passkey/agent results). Generated at startup,
+// never sent to the model or persisted.
+static std::string g_title_nonce;
+static std::string TitlePrefix(const char* kind) {
+  return "MEWPAW_" + g_title_nonce + "_" + kind + ":";
+}
+// Vault lock policy state (persisted failures/lockout in settings).
+static int64_t g_vault_unlocked_at = 0, g_vault_last_activity = 0;
+static int g_vault_failures = 0;
+static int64_t g_vault_lockout_until = 0;
+static std::string g_highest_update_seen;  // anti-replay, persisted
+static std::string g_filter_version_seen;  // signed filter anti-replay
+static CefRefPtr<CefRequestContext> g_isolated_ctx;
+// Isolated in-memory context for downloads/fetches: no human cookies.
+static CefRefPtr<CefRequestContext> IsolatedContext() {
+  if (!g_isolated_ctx) {
+    CefRequestContextSettings rcs;
+    rcs.persist_session_cookies = false;
+    g_isolated_ctx = CefRequestContext::CreateContext(rcs, nullptr);
+  }
+  return g_isolated_ctx;
+}
+static bool IsAgentBrowserId(int id);
 
 static bool FileExists(const std::string& p) { std::ifstream f(p); return f.good(); }
 static std::string ExeDir() {
@@ -194,7 +224,11 @@ static void SaveSettings() {
   bool first_off = true;
   for (auto& h : g_video_off_hosts) { if (!first_off) f << ","; first_off = false; f << h; }
   f << "\nagent_endpoint=" << g_agent_endpoint
-    << "\nagent_kill=" << (g_broker.kill_switch ? 1 : 0) << "\n";
+    << "\nagent_kill=" << (g_broker.kill_switch ? 1 : 0)
+    << "\nhighest_update_seen=" << g_highest_update_seen
+    << "\nfilter_version_seen=" << g_filter_version_seen
+    << "\nvault_failures=" << g_vault_failures
+    << "\nvault_lockout_until=" << g_vault_lockout_until << "\n";
 }
 static void LoadSettings() {
   g_dl_speed_kbps = 0; g_dl_sched_start = -1; g_dl_sched_end = -1;
@@ -216,6 +250,10 @@ static void LoadSettings() {
     if (line.rfind("video_popup=", 0) == 0) g_video_popup = line.substr(12) == "1";
     if (line.rfind("agent_endpoint=", 0) == 0) g_agent_endpoint = line.substr(15);
     if (line.rfind("agent_kill=", 0) == 0) g_broker.kill_switch = line.substr(11) == "1";
+    if (line.rfind("highest_update_seen=", 0) == 0) g_highest_update_seen = line.substr(20);
+    if (line.rfind("filter_version_seen=", 0) == 0) g_filter_version_seen = line.substr(20);
+    if (line.rfind("vault_failures=", 0) == 0) g_vault_failures = atoi(line.substr(15).c_str());
+    if (line.rfind("vault_lockout_until=", 0) == 0) g_vault_lockout_until = atoll(line.substr(20).c_str());
     if (line.rfind("video_off=", 0) == 0) {
       std::string rest = line.substr(10); size_t pp = 0;
       while (pp < rest.size()) { auto c = rest.find(',', pp);
@@ -265,6 +303,19 @@ static std::string ReadFile(const std::string& path) {
   std::ifstream f(path, std::ios::binary);
   return std::string((std::istreambuf_iterator<char>(f)),
                      std::istreambuf_iterator<char>());
+}
+// Write a private file: 0600 on POSIX. Windows relies on the user
+// profile ACL (labelled residual in docs/SIGNING.md).
+static bool WritePrivateFile(const std::string& path, const std::string& data,
+                             bool append = false) {
+  std::ofstream f(path, std::ios::binary |
+                            (append ? std::ios::app : std::ios::trunc));
+  f << data;
+  f.close();
+#ifndef _WIN32
+  chmod(path.c_str(), 0600);
+#endif
+  return f.good();
 }
 static std::string UserDataDir() {
   CefString d; CefGetPath(PK_USER_DATA, d);
@@ -317,6 +368,24 @@ static void EnsureDir(const std::string& dir) {
 static bool ApplyFilterUpdate(const std::string& data,
                               const std::string& expected_sha,
                               std::string* why) {
+  // Signed lists only (pinned key). An unsigned list from a
+  // compromised mirror must never swap in, however plausible.
+  std::string signed_version;
+  if (!mewpaw::VerifySignedFilterList(data, g_update_pubkey,
+                                      &signed_version, why)) {
+    printf("FILTERUPDATE rejected unsigned/bad-signature\n");
+    fflush(stdout);
+    return false;
+  }
+  if (!g_filter_version_seen.empty() &&
+      mewpaw::CompareVersions(signed_version, g_filter_version_seen) <= 0) {
+    *why = "Filter list version " + signed_version +
+           " is not newer than " + g_filter_version_seen +
+           " - replay refused, old list kept.";
+    printf("FILTERUPDATE rejected replay version=%s\n",
+           signed_version.c_str()); fflush(stdout);
+    return false;
+  }
   std::string sha = mewpaw::Sha256Hex(data);
   if (!expected_sha.empty() && mewpaw::FLow(expected_sha) != sha) {
     *why = "SHA-256 mismatch (got " + sha.substr(0,12) + "...) - update rejected, old list kept.";
@@ -332,13 +401,15 @@ static bool ApplyFilterUpdate(const std::string& data,
   }
   std::string cache = FilterCachePath();
   EnsureDir(UserDataDir() + "/filters");
-  { std::ofstream f(cache, std::ios::binary); f << data; }
-  { std::ofstream m(cache + ".meta");
-    m << "sha256=" << sha << "\nfetched_at=" << (long long)time(nullptr)
-      << "\nrules=" << n << "\nversion=" << probe.version << "\n"; }
+  WritePrivateFile(cache, data);
+  WritePrivateFile(cache + ".meta",
+      "sha256=" + sha + "\nfetched_at=" +
+      std::to_string((long long)time(nullptr)) + "\nrules=" +
+      std::to_string(n) + "\nversion=" + signed_version + "\n");
+  g_filter_version_seen = signed_version; SaveSettings();
   g_shield.LoadFilters(data, "cached update (" + std::to_string(n) +
                                  " rules, sha256 " + sha.substr(0,12) + "...)");
-  *why = "Filter list updated: " + std::to_string(n) + " rules, SHA-256 verified.";
+  *why = "Filter list updated: " + std::to_string(n) + " rules, signature + SHA-256 verified.";
   printf("FILTERUPDATE ok rules=%d sha256=%s\n", n, sha.c_str()); fflush(stdout);
   return true;
 }
@@ -347,12 +418,14 @@ static void LoadBundledFilters() {
   if (!cached.empty()) {
     std::string meta = ReadFile(FilterCachePath() + ".meta");
     std::string sha = mewpaw::Sha256Hex(cached);
-    if (meta.find("sha256=" + sha) != std::string::npos) {
-      g_shield.LoadFilters(cached, "cached update (hash verified)");
+    std::string cv, cwhy;
+    if (meta.find("sha256=" + sha) != std::string::npos &&
+        mewpaw::VerifySignedFilterList(cached, g_update_pubkey, &cv, &cwhy)) {
+      g_shield.LoadFilters(cached, "cached update (signature verified)");
       printf("FILTERS cached rules=%d\n", (int)g_shield.filters.rules.size());
       fflush(stdout); return;
     }
-    printf("FILTERS cache hash mismatch - ignoring cache\n"); fflush(stdout);
+    printf("FILTERS cache unsigned/hash mismatch - ignoring cache\n"); fflush(stdout);
   }
   for (const char* name : {"lists/pawshield-starter.txt",
                            "pawshield-starter.txt",
@@ -685,9 +758,9 @@ static void RunTool(const std::string& arg) {
     // next click's element colours. Result returns via document.title.
     b->GetMainFrame()->ExecuteJavaScript(
         "(async()=>{try{if(window.EyeDropper){const r=await new EyeDropper().open();"
-        "document.title='MEWPAW_COLOR:'+r.sRGBHex;return;}}catch(e){}"
+        "document.title=" + JsString(TitlePrefix("COLOR")) + "+r.sRGBHex;return;}}catch(e){}"
         "const h=e=>{e.preventDefault();const cs=getComputedStyle(e.target);"
-        "document.title='MEWPAW_COLOR:'+cs.backgroundColor+' / text '+cs.color;"
+        "document.title=" + JsString(TitlePrefix("COLOR")) + "+cs.backgroundColor+' / text '+cs.color;"
         "removeEventListener('click',h,true)};"
         "addEventListener('click',h,true);})();",
         b->GetMainFrame()->GetURL(), 0);
@@ -733,7 +806,7 @@ static void StartFilterUpdate() {
   auto req = CefRequest::Create();
   req->SetURL(g_filter_url);
   req->SetMethod("GET");
-  CefURLRequest::Create(req, new FilterFetch(), nullptr);
+  CefURLRequest::Create(req, new FilterFetch(), IsolatedContext());
   g_toast = "Checking for filter list updates...";
 }
 
@@ -743,8 +816,27 @@ static std::string VaultPath() { return UserDataDir() + "/vault.mewpawvault"; }
 static bool SaveVault() {
   std::string blob, why;
   if (!g_vault.Serialize(&blob, &why)) { g_vault_msg = why; return false; }
-  std::ofstream f(VaultPath(), std::ios::binary); f << blob;
-  return f.good();
+  return WritePrivateFile(VaultPath(), blob);
+}
+static void VaultTouch() { g_vault_last_activity = (int64_t)time(nullptr); }
+static void VaultUnlockedNow() {
+  g_vault_unlocked_at = g_vault_last_activity = (int64_t)time(nullptr);
+  g_vault_failures = 0; g_vault_lockout_until = 0; SaveSettings();
+}
+static bool VaultUnlockBlocked(std::string* why) {
+  int64_t now = (int64_t)time(nullptr);
+  if (now < g_vault_lockout_until) {
+    *why = "Too many wrong attempts - vault locked for " +
+           std::to_string(g_vault_lockout_until - now) + " more second(s).";
+    return true;
+  }
+  return false;
+}
+static void VaultUnlockFailed() {
+  g_vault_failures++;
+  int wait = mewpaw::VaultLockoutSeconds(g_vault_failures);
+  if (wait > 0) g_vault_lockout_until = (int64_t)time(nullptr) + wait;
+  SaveSettings();
 }
 static void LoadVaultState() {
   if (!g_vault.unlocked) g_vault.exists = FileExists(VaultPath());
@@ -762,23 +854,26 @@ static std::vector<std::string> SplitFields(const std::string& arg) {
   return out;
 }
 static void VaultAction(const std::string& action, const std::string& arg) {
+  if (g_vault.unlocked) VaultTouch();
   auto f = SplitFields(arg);
   std::string why;
   if (action == "vault-create" && !f.empty()) {
     if (g_vault.exists) { g_vault_msg = "A vault already exists - unlock it."; return; }
     std::string blob;
     if (g_vault.Create(f[0], &blob, &why)) {
-      std::ofstream out(VaultPath(), std::ios::binary); out << blob;
+      WritePrivateFile(VaultPath(), blob); VaultUnlockedNow();
       g_vault_msg = "Vault created and unlocked. Argon2id + XChaCha20-Poly1305.";
       printf("VAULT created\n"); fflush(stdout);
     } else g_vault_msg = why;
   } else if (action == "vault-unlock" && !f.empty()) {
-    if (g_vault.Unlock(f[0], ReadFile(VaultPath()), &why)) {
+    if (VaultUnlockBlocked(&why)) { g_vault_msg = why; }
+    else if (g_vault.Unlock(f[0], ReadFile(VaultPath()), &why)) {
+      VaultUnlockedNow();
       g_vault_msg = "Vault unlocked: " +
           std::to_string(g_vault.entries.size()) + " entr(ies).";
       printf("VAULT unlocked entries=%d\n", (int)g_vault.entries.size());
       fflush(stdout);
-    } else { g_vault_msg = why; PlaySoundFile("mewpaw-security-alert.wav"); }
+    } else { VaultUnlockFailed(); g_vault_msg = why; PlaySoundFile("mewpaw-security-alert.wav"); }
   } else if (action == "vault-lock") {
     g_vault.Lock(); g_generated.clear();
     g_vault_msg = "Vault locked. Secrets wiped from memory.";
@@ -803,7 +898,7 @@ static void VaultAction(const std::string& action, const std::string& arg) {
     std::string blob = ReadFile(VaultPath());
     if (blob.empty()) { g_vault_msg = "No vault to export."; return; }
     std::string path = UserDataDir() + "/vault-backup.mewpawvault";
-    std::ofstream out(path, std::ios::binary); out << blob;
+    WritePrivateFile(path, blob);
     g_vault_msg = "Encrypted backup written: " + path +
         " (still needs your vault password to open).";
     printf("VAULT exported %s\n", path.c_str()); fflush(stdout);
@@ -811,12 +906,14 @@ static void VaultAction(const std::string& action, const std::string& arg) {
     std::string blob = ReadFile(UserDataDir() + "/vault-backup.mewpawvault");
     mewpaw::Vault probe;
     if (blob.empty()) { g_vault_msg = "No vault-backup.mewpawvault found to import."; return; }
+    if (VaultUnlockBlocked(&why)) { g_vault_msg = why; return; }
     if (!probe.Unlock(f[0], blob, &why)) {
+      VaultUnlockFailed();
       g_vault_msg = "Import refused: " + why; return;
     }
     g_vault.Lock();
-    std::ofstream out(VaultPath(), std::ios::binary); out << blob;
-    g_vault = probe; g_vault.exists = true;
+    WritePrivateFile(VaultPath(), blob);
+    g_vault = probe; g_vault.exists = true; VaultUnlockedNow();
     g_vault_msg = "Backup imported and unlocked: " +
         std::to_string(g_vault.entries.size()) + " entr(ies).";
     printf("VAULT imported entries=%d\n", (int)g_vault.entries.size());
@@ -863,7 +960,7 @@ static void ProbePasskeys() {
       "isConditionalMediationAvailable()}catch(e){r.conditional=false}"
       "try{if(PublicKeyCredential.getClientCapabilities)"
       "r.caps=await PublicKeyCredential.getClientCapabilities()}catch(e){}"
-      "document.title='MEWPAW_PASSKEY:'+JSON.stringify(r)})();",
+      "document.title=" + JsString(TitlePrefix("PASSKEY")) + "+JSON.stringify(r)})();",
       b->GetMainFrame()->GetURL(), 0);
   g_passkey_status = "Checking this device for passkey support...";
 }
@@ -896,10 +993,20 @@ static void HandleManifest(const std::string& json) {
     printf("UPDATE rejected signature\n"); fflush(stdout);
     Broadcast(); return;
   }
-  if (mewpaw::CompareVersions(m.version, kVersion) <= 0) {
-    g_update_msg = "MewPaw " + std::string(kVersion) + " is up to date.";
+  if (!mewpaw::UpdateIsMonotonic(m.version, kVersion,
+                                 g_highest_update_seen)) {
+    // Anti-replay: old signed releases are refused even though the
+    // signature is genuine.
+    g_update_msg = "Update " + m.version +
+        " refused: not newer than current/highest seen (" +
+        (g_highest_update_seen.empty() ? std::string(kVersion)
+                                      : g_highest_update_seen) +
+        "). Possible replay.";
+    printf("UPDATE rejected replay version=%s\n", m.version.c_str());
+    fflush(stdout);
     g_update_available = false; Broadcast(); return;
   }
+  g_highest_update_seen = m.version; SaveSettings();
   if (m.version == g_skipped_version) {
     g_update_msg = "Version " + m.version + " skipped by you.";
     g_update_available = false; Broadcast(); return;
@@ -928,7 +1035,7 @@ inline void UpdateFetch::OnRequestComplete(CefRefPtr<CefURLRequest> req) {
   std::string dir = UserDataDir() + "/updates";
   EnsureDir(dir);
   std::string path = dir + "/mewpaw-" + g_pending_update.version + ".bin";
-  std::ofstream f(path, std::ios::binary); f << data;
+  WritePrivateFile(path, data);
   g_update_available = false;
   g_update_msg = "Update " + g_pending_update.version +
       " verified (signature + SHA-256) and staged at " + path +
@@ -947,14 +1054,14 @@ static void StartUpdateCheck() {
   }
   auto req = CefRequest::Create();
   req->SetURL(g_update_url); req->SetMethod("GET");
-  CefURLRequest::Create(req, new UpdateFetch(true), nullptr);
+  CefURLRequest::Create(req, new UpdateFetch(true), IsolatedContext());
   g_update_msg = "Checking for signed updates...";
 }
 static void StartUpdateDownload() {
   if (!g_update_available) { g_update_msg = "No verified update waiting."; return; }
   auto req = CefRequest::Create();
   req->SetURL(g_pending_update.url); req->SetMethod("GET");
-  CefURLRequest::Create(req, new UpdateFetch(false), nullptr);
+  CefURLRequest::Create(req, new UpdateFetch(false), IsolatedContext());
   g_update_msg = "Downloading update " + g_pending_update.version + "...";
 }
 
@@ -1209,7 +1316,7 @@ static void FetchRange(DlItem& d, size_t seg, const std::string& url,
   headers.insert(std::make_pair("Range", range));
   req->SetHeaderMap(headers);
   auto client = new SegFetch(d.id, seg, probe);
-  client->req = CefURLRequest::Create(req, client, nullptr);
+  client->req = CefURLRequest::Create(req, client, IsolatedContext());
   g_dl_requests[d.id + ":" + std::to_string(seg) + (probe ? "p" : "")] =
       client->req;
 }
@@ -1290,6 +1397,19 @@ static std::string AddDownload(const std::string& url,
                                const std::string& name_override = "",
                                const std::vector<std::string>& seg_urls = {}) {
   if (url.rfind("https://",0)!=0 && url.rfind("http://",0)!=0) { g_dl_msg="Download refused: only http/https addresses."; Broadcast(); return ""; }
+  if (mewpaw::UrlHostIsPrivate(url) && !g_selftest_dl) {
+    g_dl_msg = "Download refused: private/local address (" +
+               mewpaw::UrlRealHost(url) + ").";
+    PlaySoundFile("mewpaw-security-alert.wav");
+    Broadcast(); return "";
+  }
+  for (auto& su : seg_urls)
+    if ((su.rfind("https://",0)!=0 && su.rfind("http://",0)!=0) ||
+        (mewpaw::UrlHostIsPrivate(su) && !g_selftest_dl)) {
+      g_dl_msg = "Download refused: a segment address is private/local or not http/https.";
+      PlaySoundFile("mewpaw-security-alert.wav");
+      Broadcast(); return "";
+    }
   DlItem d;
   d.id = "dl" + std::to_string(g_dl_seq++);
   d.url = url;
@@ -1348,6 +1468,23 @@ static void DownloadAction(const std::string& action,
     }
   } else if (action == "dl-release" && !f.empty()) {
     if (DlItem* d = FindDl(f[0]); d && d->status == "quarantine") {
+      // Re-hash + re-verdict at release time: the quarantined file
+      // may have been swapped since the original verdict.
+      std::string qdata = ReadFile(d->final_path);
+      auto rq = mewpaw::QuarantineCheck(d->name, qdata, d->sha256);
+      if (!d->sha256.empty() && rq.sha256 != d->sha256) {
+        d->verdict = "danger";
+        d->findings = "File changed in quarantine (hash mismatch) - release refused.";
+        g_dl_msg = d->findings;
+        PlaySoundFile("mewpaw-security-alert.wav");
+        SaveDownloads(); Broadcast(); return;
+      }
+      d->verdict = rq.verdict;
+      d->findings.clear();
+      for (size_t i = 0; i < rq.findings.size(); i++) {
+        if (i) d->findings += " ";
+        d->findings += rq.findings[i];
+      }
       std::string dir = DownloadsDir() + "/" + d->category;
       EnsureDir(dir);
       std::vector<std::string> existing;
@@ -1357,9 +1494,19 @@ static void DownloadAction(const std::string& action,
           existing.push_back(x.name);
       std::string name = mewpaw::DedupeName(d->name, existing);
       std::string dest = dir + "/" + name;
+      // Never overwrite an existing file on disk, whatever state says.
+      for (int i = 2; FileExists(dest) && i < 1000; i++) {
+        std::vector<std::string> ex = existing;
+        ex.push_back(name);
+        name = mewpaw::DedupeName(d->name, ex);
+        dest = dir + "/" + name;
+      }
+      if (FileExists(dest)) {
+        g_dl_msg = "Release refused: destination already exists.";
+        Broadcast(); return;
+      }
       if (rename(d->final_path.c_str(), dest.c_str()) != 0) {
-        std::string data = ReadFile(d->final_path);
-        std::ofstream out(dest, std::ios::binary); out << data;
+        WritePrivateFile(dest, qdata);
         remove(d->final_path.c_str());
       }
       size_t parts = d->kind == "stream" ? 1 : d->segments.size();
@@ -1383,6 +1530,15 @@ static void DownloadAction(const std::string& action,
 // Speed/graph tick + scheduler wake-up.
 struct DlTickTask : CefTask {
   void Execute() override {
+    if (g_vault.unlocked &&
+        mewpaw::VaultShouldAutoLock(g_vault_unlocked_at,
+                                    g_vault_last_activity,
+                                    (int64_t)time(nullptr))) {
+      g_vault.Lock(); g_generated.clear();
+      g_vault_msg = "Vault auto-locked (idle limit). Secrets wiped.";
+      printf("VAULT auto-locked\n"); fflush(stdout);
+      Broadcast();
+    }
     bool any = false;
     for (auto& d : g_downloads) {
       if (d.status == "downloading") {
@@ -1481,11 +1637,23 @@ struct PlaylistFetch : CefURLRequestClient {
   IMPLEMENT_REFCOUNTING(PlaylistFetch);
 };
 static void FetchPlaylist(const std::string& url, int variant_index) {
+  if ((url.rfind("https://",0)!=0 && url.rfind("http://",0)!=0) ||
+      (mewpaw::UrlHostIsPrivate(url) && !g_selftest_dl)) {
+    g_video.msg = "Video fetch refused: private/local address.";
+    PlaySoundFile("mewpaw-security-alert.wav");
+    Broadcast(); return;
+  }
   auto req = CefRequest::Create();
   req->SetURL(url); req->SetMethod("GET");
-  CefURLRequest::Create(req, new PlaylistFetch(url, variant_index), nullptr);
+  CefURLRequest::Create(req, new PlaylistFetch(url, variant_index), IsolatedContext());
 }
 static void VideoFound(const std::string& url, bool page_protected) {
+  if ((url.rfind("https://",0)!=0 && url.rfind("http://",0)!=0) ||
+      (mewpaw::UrlHostIsPrivate(url) && !g_selftest_dl)) {
+    printf("VIDEO refused private/non-http %s\n", url.c_str());
+    fflush(stdout);
+    return;
+  }
   std::string host = mewpaw::HostOf(url);
   if (!g_video_popup || g_video_off_hosts.count(ActiveHost())) return;
   if (g_video.url == url && g_video.fetched) return;
@@ -1547,6 +1715,8 @@ static void VideoAction(const std::string& action, const std::string& arg) {
 }
 // Page-side detector + floating button (branded, dismissible).
 static std::string VideoDetectJs() {
+  std::string vp = JsString(TitlePrefix("VIDEO"));
+  std::string vd = JsString(TitlePrefix("VIDEODL"));
   return
     "(()=>{if(window.__mewpawVideo)return;window.__mewpawVideo=1;"
     "let prot=false;"
@@ -1559,7 +1729,7 @@ static std::string VideoDetectJs() {
     "if(/\\.(m3u8|mpd)(\\?|$)/i.test(r.name))urls.push(r.name)})}catch(e){}"
     "const u=urls.find(x=>/\\.(m3u8|mpd)(\\?|$)/i.test(x))||urls[0];"
     "if(!u)return;"
-    "document.title='MEWPAW_VIDEO:'+(prot?'1':'0')+'|'+encodeURIComponent(u);"
+    "document.title="+vp+"+(prot?'1':'0')+'|'+encodeURIComponent(u);"
     "if(!document.getElementById('mewpaw-dl')){"
     "const b=document.createElement('button');b.id='mewpaw-dl';"
     "b.textContent='\\u2B07 Download video';"
@@ -1567,7 +1737,7 @@ static std::string VideoDetectJs() {
     "background:#8B5CF6;color:#fff;border:0;border-radius:999px;"
     "padding:11px 18px;font:700 14px system-ui;cursor:pointer;"
     "box-shadow:0 10px 30px rgba(0,0,0,.4)';"
-    "b.onclick=()=>{document.title='MEWPAW_VIDEODL:'+encodeURIComponent(u)};"
+    "b.onclick=()=>{document.title="+vd+"+encodeURIComponent(u)};"
     "document.body.appendChild(b)}};"
     "setTimeout(report,800);setTimeout(report,2500);})();";
 }
@@ -1602,6 +1772,12 @@ static void AgentAudit(const std::string& tool, const std::string& target,
   printf("AGENT audit seq=%d tool=%s verdict=%s target=%.80s\n", e.seq,
          tool.c_str(), verdict.c_str(), target.c_str());
   fflush(stdout);
+}
+static bool IsAgentBrowserId(int id) {
+  return g_agent_tab >= 0 && g_agent_tab < (int)g_tabs.size() &&
+         g_tabs[g_agent_tab].agent && g_tabs[g_agent_tab].view &&
+         g_tabs[g_agent_tab].view->GetBrowser() &&
+         g_tabs[g_agent_tab].view->GetBrowser()->GetIdentifier() == id;
 }
 static CefRefPtr<CefBrowser> AgentBrowser() {
   if (g_agent_tab >= 0 && g_agent_tab < (int)g_tabs.size() &&
@@ -1650,14 +1826,27 @@ static std::string AgentReadJs() {
     "var out={title:document.title,url:location.href,"
     "text:(document.body?document.body.innerText:'').slice(0,4000),"
     "elements:els,hidden:hidden.slice(0,10)};"
-    "document.title='MEWPAW_AGENT:'+encodeURIComponent(JSON.stringify(out));"
+    "document.title=" + JsString(TitlePrefix("AGENT")) + "+encodeURIComponent(JSON.stringify(out));"
     "})();";
 }
+struct DomProbeTimeoutTask : CefTask {
+  void Execute() override {
+    if (g_dom_probe_pending) {
+      g_dom_probe_pending = false;
+      AgentAudit(g_dom_probe_call.tool, g_dom_probe_call.target, "deny",
+                 "DOM probe timed out - nothing executed.");
+      g_agent_msg = "AutoMoto DOM check timed out - nothing ran.";
+      Broadcast();
+    }
+    AgentNextStep();
+  }
+  IMPLEMENT_REFCOUNTING(DomProbeTimeoutTask);
+};
 static bool ExecuteAgentCall(const mewpaw::AgentCall& c, bool approved) {
   auto b = AgentBrowser();
   std::string host = mewpaw::HostOf(c.target);
-  if (c.tool == "navigate" || c.tool == "download") host = mewpaw::HostOf(c.target);
-  else if (b) host = "";
+  if (c.tool != "navigate" && c.tool != "download" && b)
+    host = mewpaw::HostOf(b->GetMainFrame()->GetURL().ToString());
   auto d = g_broker.Decide(c, host);
   if (d.verdict == "deny") {
     AgentAudit(c.tool, c.target, "deny", d.reason);
@@ -1690,6 +1879,27 @@ static bool ExecuteAgentCall(const mewpaw::AgentCall& c, bool approved) {
     AgentSchedule(200);
     return true;
   }
+  // DOM-resolved approval: click/type are judged on the actual
+  // element (tag/type/label/form), not the model's description.
+  // Probe first; execution happens from the title-channel reply.
+  if (!approved && b && (c.tool == "click" || c.tool == "type")) {
+    g_dom_probe_call = c; g_dom_probe_pending = true;
+    std::string js =
+        "(function(){var s=" + JsString(c.target) + ";"
+        "var e=document.querySelector(s);"
+        "if(!e){var all=document.querySelectorAll('a,button,[role=button],input,select,textarea');"
+        "for(var i=0;i<all.length;i++)if(((all[i].innerText||all[i].value||'')+'')"
+        ".toLowerCase().indexOf(s.toLowerCase())>=0){e=all[i];break}}"
+        "var o=e?{found:true,tag:e.tagName.toLowerCase(),type:e.type||'',"
+        "label:((e.innerText||e.value||e.getAttribute('aria-label')||e.placeholder||'')+'').trim().slice(0,120),"
+        "form:e.form?(e.form.action||''):'' ,ac:e.getAttribute('autocomplete')||''}:{found:false};"
+        "document.title=" + JsString(TitlePrefix("AGENTDOM")) +
+        "+encodeURIComponent(JSON.stringify(o));})();";
+    b->GetMainFrame()->ExecuteJavaScript(js, b->GetMainFrame()->GetURL(), 0);
+    CefPostDelayedTask(TID_UI, new DomProbeTimeoutTask(), 1500);
+    Broadcast();
+    return true;
+  }
   AgentAudit(c.tool, c.target, approved ? "approved" : "allow", d.reason);
   g_agent_status = "Running: " + c.tool;
   if (c.tool == "navigate") {
@@ -1713,8 +1923,8 @@ static bool ExecuteAgentCall(const mewpaw::AgentCall& c, bool approved) {
         "for(var i=0;i<all.length;i++)if((all[i].innerText||'')"
         ".toLowerCase().indexOf(s.toLowerCase())>=0){e=all[i];break}}"
         "if(e){e.scrollIntoView();e.click();"
-        "document.title='MEWPAW_AGENTCLICK:ok'}"
-        "else document.title='MEWPAW_AGENTCLICK:not-found'})();";
+        "document.title=" + JsString(TitlePrefix("AGENTCLICK") + "ok") + "}"
+        "else document.title=" + JsString(TitlePrefix("AGENTCLICK") + "not-found") + "})();";
     b->GetMainFrame()->ExecuteJavaScript(js, b->GetMainFrame()->GetURL(), 0);
     AgentSchedule(900);
   } else if (c.tool == "type" || c.tool == "upload") {
@@ -1745,7 +1955,8 @@ static bool ExecuteAgentCall(const mewpaw::AgentCall& c, bool approved) {
   return true;
 }
 static void AgentNextStep() {
-  if (g_broker.kill_switch || g_pending_approval) return;
+  if (g_broker.kill_switch || g_pending_approval || g_dom_probe_pending)
+    return;
   if (g_agent_queue.empty()) {
     if (g_agent_running) {
       g_agent_running = false;
@@ -1911,7 +2122,7 @@ static void StartAgentTask(const std::string& task,
     el->SetToBytes(payload.size(), payload.data());
     post->AddElement(el);
     req->SetPostData(post);
-    CefURLRequest::Create(req, new AgentFetch(), nullptr);
+    CefURLRequest::Create(req, new AgentFetch(), IsolatedContext());
     g_agent_msg = "Asking local Mewlith endpoint for typed tool calls...";
     Broadcast(); return;
   }
@@ -2144,7 +2355,7 @@ class ResourceHandler : public CefResourceRequestHandler {
 class Client : public CefClient, public CefLifeSpanHandler,
                public CefLoadHandler, public CefDisplayHandler,
                public CefKeyboardHandler, public CefRequestHandler,
-               public CefDownloadHandler {
+               public CefDownloadHandler, public CefPermissionHandler {
  public:
   CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler() override { return this; }
   CefRefPtr<CefLoadHandler> GetLoadHandler() override { return this; }
@@ -2152,6 +2363,94 @@ class Client : public CefClient, public CefLifeSpanHandler,
   CefRefPtr<CefRequestHandler> GetRequestHandler() override { return this; }
   CefRefPtr<CefKeyboardHandler> GetKeyboardHandler() override { return this; }
   CefRefPtr<CefDownloadHandler> GetDownloadHandler() override { return this; }
+  CefRefPtr<CefPermissionHandler> GetPermissionHandler() override { return this; }
+  // Deny-by-default permissions: camera/mic/location/notifications
+  // etc. are refused explicitly (no silent default, no prompt yet).
+  bool OnRequestMediaAccessPermission(
+      CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, const CefString& origin,
+      uint32_t, CefRefPtr<CefMediaAccessCallback> callback) override {
+    if (callback) callback->Cancel();
+    g_toast = "Permission denied by PawShield: media access for " +
+              origin.ToString();
+    Broadcast();
+    return true;
+  }
+  bool OnShowPermissionPrompt(
+      CefRefPtr<CefBrowser>, uint64_t, const CefString& origin, uint32_t,
+      CefRefPtr<CefPermissionPromptCallback> callback) override {
+    if (callback) callback->Continue(CEF_PERMISSION_RESULT_DENY);
+    g_toast = "Permission denied by PawShield for " + origin.ToString();
+    Broadcast();
+    return true;
+  }
+  // TLS errors are never bypassed.
+  bool OnCertificateError(CefRefPtr<CefBrowser>, cef_errorcode_t,
+                          const CefString& url, CefRefPtr<CefSSLInfo>,
+                          CefRefPtr<CefCallback> callback) override {
+    if (callback) callback->Cancel();
+    g_toast = "Blocked: invalid TLS certificate for " + url.ToString();
+    PlaySoundFile("mewpaw-security-alert.wav");
+    Broadcast();
+    return true;
+  }
+  bool OnSelectClientCertificate(
+      CefRefPtr<CefBrowser>, bool, const CefString&, int,
+      const X509CertificateList&,
+      CefRefPtr<CefSelectClientCertificateCallback> callback) override {
+    if (callback) callback->Select(nullptr);
+    return true;
+  }
+  bool GetAuthCredentials(CefRefPtr<CefBrowser>, const CefString&, bool,
+                          const CefString&, int, const CefString&,
+                          const CefString&,
+                          CefRefPtr<CefAuthCallback>) override {
+    return false;  // never supply credentials automatically
+  }
+  // Popups: deny-by-default. A user-gesture http/https popup becomes
+  // a normal tab; agent popups only to allowlisted hosts; everything
+  // else (window.open spam, file/data/javascript) is refused.
+  bool OnBeforePopup(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame>,
+                     int, const CefString& target_url, const CefString&,
+                     cef_window_open_disposition_t, bool user_gesture,
+                     const CefPopupFeatures&, CefWindowInfo&,
+                     CefRefPtr<CefClient>&, CefBrowserSettings&,
+                     CefRefPtr<CefDictionaryValue>&, bool*) override {
+    std::string url = target_url.ToString();
+    bool web = url.rfind("https://", 0) == 0 ||
+               url.rfind("http://", 0) == 0;
+    if (IsAgentBrowserId(browser->GetIdentifier())) {
+      std::string host = mewpaw::HostOf(url);
+      if (web && g_broker.HostAllowed(host) &&
+          !mewpaw::IsPrivateHost(host)) {
+        AgentAudit("popup", url, "allow",
+                   "Agent popup to allowlisted host opened in sandbox tab.");
+        browser->GetMainFrame()->LoadURL(url);
+      } else {
+        AgentAudit("popup", url, "deny",
+                   "Agent popup off-allowlist/private refused.");
+        PlaySoundFile("mewpaw-security-alert.wav");
+      }
+      return true;
+    }
+    if (web && user_gesture) { AddTab(url); return true; }
+    g_toast = "Popup blocked by PawShield: " + url.substr(0, 80);
+    Broadcast();
+    return true;
+  }
+  bool OnOpenURLFromTab(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame>,
+                        const CefString& target_url,
+                        cef_window_open_disposition_t, bool user_gesture) override {
+    std::string url = target_url.ToString();
+    bool web = url.rfind("https://", 0) == 0 ||
+               url.rfind("http://", 0) == 0;
+    if (IsAgentBrowserId(browser->GetIdentifier())) {
+      if (web && g_broker.HostAllowed(mewpaw::HostOf(url))) return false;
+      AgentAudit("popup", url, "deny", "Agent open-url off-allowlist refused.");
+      return true;
+    }
+    if (web && user_gesture) { AddTab(url); return true; }
+    return !web;  // non-web schemes refused; web loads in place
+  }
   bool OnBeforeDownload(CefRefPtr<CefBrowser>,
       CefRefPtr<CefDownloadItem> item, const CefString&,
       CefRefPtr<CefBeforeDownloadCallback>) override {
@@ -2201,8 +2500,39 @@ class Client : public CefClient, public CefLifeSpanHandler,
       else browser->GetMainFrame()->LoadURL(FileUrl(FindAsset("start.html")));
       return true;
     }
-    if (url.rfind("http://", 0) != 0 && url.rfind("https://", 0) != 0)
+    if (url.rfind("http://", 0) != 0 && url.rfind("https://", 0) != 0) {
+      // Agent tab: only its own demo/start/interstitial file pages.
+      if (IsAgentBrowserId(browser->GetIdentifier()) &&
+          !(url.rfind("file://", 0) == 0 &&
+            (url.find("agent-demo.html") != std::string::npos ||
+             url.find("start.html") != std::string::npos ||
+             url.find("interstitial.html") != std::string::npos))) {
+        AgentAudit("navigate", url, "deny",
+                   "Agent navigation to non-web/local page refused.");
+        return true;
+      }
       return false;
+    }
+    // Agent navigation + redirects: allowlist enforced on every hop,
+    // not just the model's first navigate call.
+    if (IsAgentBrowserId(browser->GetIdentifier())) {
+      std::string host = mewpaw::HostOf(url);
+      bool explicit_private =
+          std::find(g_broker.allow_hosts.begin(),
+                    g_broker.allow_hosts.end(), host) !=
+          g_broker.allow_hosts.end();
+      if (g_broker.kill_switch || !g_broker.HostAllowed(host) ||
+          (mewpaw::IsPrivateHost(host) && !explicit_private)) {
+        AgentAudit("navigate", url, "deny",
+                   "Agent navigation/redirect off-allowlist or private: " +
+                   host);
+        g_agent_msg = "Blocked agent navigation to " + host +
+                      " (off-allowlist).";
+        PlaySoundFile("mewpaw-security-alert.wav");
+        Broadcast();
+        return true;
+      }
+    }
     auto verdict = mewpaw::CheckPhishing(url);
     if (verdict.verdict == "block" &&
         !g_phish_allowed.count(verdict.host)) {
@@ -2251,9 +2581,9 @@ class Client : public CefClient, public CefLifeSpanHandler,
   }
   void OnTitleChange(CefRefPtr<CefBrowser> b, const CefString& title) override {
     std::string t = title.ToString();
-    if (t.rfind("MEWPAW_AGENT:", 0) == 0) {
+    if (t.rfind(TitlePrefix("AGENT"), 0) == 0) {
       if (g_agent_tab<0||g_agent_tab>=(int)g_tabs.size()||!g_tabs[g_agent_tab].view->GetBrowser()||g_tabs[g_agent_tab].view->GetBrowser()->GetIdentifier()!=b->GetIdentifier()) return;
-      g_agent_page = UrlDecode(t.substr(13));
+      g_agent_page = UrlDecode(t.substr(TitlePrefix("AGENT").size()));
       auto findings = mewpaw::AgentInjectionScan(g_agent_page);
       std::string fl;
       for (size_t i = 0; i < findings.size(); i++) {
@@ -2274,12 +2604,49 @@ class Client : public CefClient, public CefLifeSpanHandler,
       Broadcast();
       return;
     }
-    if (t.rfind("MEWPAW_AGENTCLICK:", 0) == 0) {
-      printf("AGENT click %s\n", t.substr(18).c_str()); fflush(stdout);
+    if (t.rfind(TitlePrefix("AGENTDOM"), 0) == 0) {
+      if (!IsAgentBrowserId(b->GetIdentifier()) || !g_dom_probe_pending)
+        return;
+      g_dom_probe_pending = false;
+      std::string j = UrlDecode(t.substr(TitlePrefix("AGENTDOM").size()));
+      auto field = [&](const char* k) {
+        return mewpaw::JsonField(j, k);
+      };
+      bool found = j.find("\"found\":true") != std::string::npos;
+      auto call = g_dom_probe_call;
+      if (!found) {
+        AgentAudit(call.tool, call.target, "deny",
+                   "DOM probe: element not found, nothing executed.");
+        g_agent_msg = "AutoMoto target not found on page - nothing ran.";
+        AgentSchedule(200); Broadcast(); return;
+      }
+      if (mewpaw::DomLooksConsequential(field("tag"), field("type"),
+                                         field("label"), field("form"),
+                                         field("ac"))) {
+        g_pending_call = call; g_pending_approval = true;
+        AgentAudit(call.tool, call.target, "approval-pending",
+                   "DOM-resolved consequential element: " + field("tag") +
+                   "/" + field("type") + " '" + field("label") + "'");
+        g_agent_status = "Waiting for your approval";
+        g_agent_msg = "AutoMoto wants to " + call.tool + " '" +
+                      field("label") + "' (" + field("tag") + "/" +
+                      field("type") + ") - nothing has run.";
+        PlaySoundFile("mewpaw-security-alert.wav");
+        Broadcast(); return;
+      }
+      ExecuteAgentCall(call, true);
       return;
     }
-    if (t.rfind("MEWPAW_PASSKEY:", 0) == 0) {
-      std::string r = t.substr(15);
+    if (t.rfind(TitlePrefix("AGENTCLICK"), 0) == 0) {
+      if (!IsAgentBrowserId(b->GetIdentifier())) return;
+      printf("AGENT click %s\n",
+             t.substr(TitlePrefix("AGENTCLICK").size()).c_str());
+      fflush(stdout);
+      return;
+    }
+    if (t.rfind(TitlePrefix("PASSKEY"), 0) == 0) {
+      if (g_shell_ids.count(b->GetIdentifier())) return;
+      std::string r = t.substr(TitlePrefix("PASSKEY").size());
       bool platform = r.find("\"platform\":true") != std::string::npos;
       bool webauthn = r.find("\"webauthn\":true") != std::string::npos;
       g_passkey_status = !webauthn
@@ -2296,22 +2663,27 @@ class Client : public CefClient, public CefLifeSpanHandler,
       Broadcast();
       return;
     }
-    if (t.rfind("MEWPAW_VIDEO:", 0) == 0) {
-      std::string rest = t.substr(13);
+    if (t.rfind(TitlePrefix("VIDEO"), 0) == 0) {
+      if (g_shell_ids.count(b->GetIdentifier()) ||
+          IsAgentBrowserId(b->GetIdentifier())) return;
+      std::string rest = t.substr(TitlePrefix("VIDEO").size());
       bool prot = rest.rfind("1|", 0) == 0;
       VideoFound(UrlDecode(rest.substr(2)), prot);
       return;
     }
-    if (t.rfind("MEWPAW_VIDEODL:", 0) == 0) {
-      VideoFound(UrlDecode(t.substr(15)), false);
+    if (t.rfind(TitlePrefix("VIDEODL"), 0) == 0) {
+      if (g_shell_ids.count(b->GetIdentifier()) ||
+          IsAgentBrowserId(b->GetIdentifier())) return;
+      VideoFound(UrlDecode(t.substr(TitlePrefix("VIDEODL").size())), false);
       g_sidebar = true;
       if (g_sidebar_view) g_sidebar_view->SetVisible(true);
       if (g_window) g_window->Layout();
       Broadcast();
       return;
     }
-    if (t.rfind("MEWPAW_COLOR:", 0) == 0) {
-      std::string colour = t.substr(13);
+    if (t.rfind(TitlePrefix("COLOR"), 0) == 0) {
+      if (g_shell_ids.count(b->GetIdentifier())) return;
+      std::string colour = t.substr(TitlePrefix("COLOR").size());
       g_toast = "Eyedropper sampled: " + colour;
       SetTool("Eyedropper", "Sampled colour:\n" + colour +
                                 "\nTap Eyedropper again to sample another.");
@@ -2688,6 +3060,11 @@ int main(int argc, char* argv[]) {
     return 2;
   }
   LoadSettings();
+  {
+    std::random_device rd;
+    const char* hex = "0123456789abcdef";
+    for (int i = 0; i < 16; i++) g_title_nonce += hex[rd() & 15];
+  }
   for (int i = 1; i < argc; i++) {
     std::string a = argv[i];
     if (a == "--selftest") g_selftest = true;

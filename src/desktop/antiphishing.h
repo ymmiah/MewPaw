@@ -100,6 +100,42 @@ inline PhishVerdict CheckPhishing(const std::string& url, int age_days = -2) {
   std::string name = v.registrable.substr(0, v.registrable.find('.'));
   std::string ext = v.registrable.substr(v.registrable.find('.') + 1);
   bool severe = false;
+  // Userinfo spoof: https://microsoft.com@evil.example/ - the real
+  // host is after '@'. Any userinfo on a login-looking URL is blocked.
+  {
+    auto p = url.find("://");
+    std::string auth = p == std::string::npos ? "" : url.substr(p + 3);
+    auth = auth.substr(0, auth.find_first_of("/?#"));
+    if (auth.find('@') != std::string::npos) {
+      v.findings.push_back("userinfo-spoof");
+      severe = true;
+    }
+  }
+  // Subdomain spoof: microsoft.com.evil.example, login.microsoft
+  // .evil.example - brand labels under someone else's registrable
+  // domain. The registrable domain decides who you are talking to.
+  if (v.host != v.registrable) {
+    std::string sub = v.host.substr(0, v.host.size() - v.registrable.size() - 1);
+    for (auto& [brand, real] : brands) {
+      bool own = false;
+      for (auto& a : allowed.at(brand)) if (v.registrable == a) own = true;
+      if (own) continue;
+      std::string folded_sub = VisualFold(sub);
+      if (folded_sub == brand || folded_sub == real ||
+          folded_sub.rfind(brand + ".", 0) == 0 ||
+          folded_sub.rfind(real + ".", 0) == 0 ||
+          folded_sub.find("." + brand + ".") != std::string::npos ||
+          folded_sub.find("." + real + ".") != std::string::npos ||
+          (folded_sub.size() > brand.size() &&
+           folded_sub.compare(folded_sub.size() - brand.size(),
+                              brand.size(), brand) == 0 &&
+           folded_sub[folded_sub.size() - brand.size() - 1] == '.')) {
+        v.findings.push_back("subdomain-spoof");
+        v.brand = brand; v.real_site = real; severe = true;
+        break;
+      }
+    }
+  }
   for (auto& [brand, real] : brands) {
     bool ok = false;
     for (auto& a : allowed.at(brand)) if (v.registrable == a) ok = true;
