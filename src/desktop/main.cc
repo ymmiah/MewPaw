@@ -163,7 +163,7 @@ static std::string FileUrl(const std::string& path) {
 static void PlaySoundFile(const std::string& name) {
   if (g_muted) return;
   std::string p = FindAsset(name);
-  if (!FileExists(p)) return;
+  if (!FileExists(p) || p.find('\'')!=std::string::npos) return;
 #ifdef _WIN32
   PlaySoundA(p.c_str(), nullptr, SND_FILENAME | SND_ASYNC);
 #else
@@ -235,6 +235,29 @@ static std::string JsonEscape(const std::string& s) {
   return o;
 }
 
+// Proper JS string literal (double-quoted, all breakouts escaped).
+static std::string JsString(const std::string& v){
+ std::string o="\""; char buf[8];
+ for(size_t i=0;i<v.size();i++){unsigned char c=v[i];
+  if(c=='"'||c=='\\'){o+='\\';o+=(char)c;}
+  else if(c=='\n')o+="\\n"; else if(c=='\r')o+="\\r";
+  else if(c=='\t')o+="\\t"; else if(c=='<')o+="\\u003c";
+  else if(c==0xe2&&i+2<v.size()&&(unsigned char)v[i+1]==0x80&&((unsigned char)v[i+2]==0xa8||(unsigned char)v[i+2]==0xa9)){o+=((unsigned char)v[i+2]==0xa8?"\\u2028":"\\u2029");i+=2;}
+  else if(c<0x20){snprintf(buf,sizeof buf,"\\u%04x",c);o+=buf;}
+  else o+=(char)c;}
+ return o+"\"";}
+static bool IsShellUrl(const std::string& u){
+ if(u.rfind("file://",0)!=0)return false;
+ std::string path=u.substr(7); auto q=path.find('?'); if(q!=std::string::npos)path=path.substr(0,q);
+ auto h=path.find('#'); if(h!=std::string::npos)path=path.substr(0,h);
+ return path.size()>=8 && path.compare(path.size()-8,8,"/ui.html")==0;}
+static bool IsInterstitialUrl(const std::string& u){
+ if(u.rfind("file://",0)!=0)return false;
+ std::string path=u.substr(7); auto q=path.find('?'); if(q!=std::string::npos)path=path.substr(0,q);
+ return path.size()>=18 && path.compare(path.size()-18,18,"/interstitial.html")==0;}
+static bool HttpsOrLocal(const std::string& u){
+ if(u.rfind("https://",0)==0)return true;
+ return u.rfind("http://127.0.0.1",0)==0||u.rfind("http://localhost",0)==0;}
 static std::string ReadFile(const std::string& path) {
   std::ifstream f(path, std::ios::binary);
   return std::string((std::istreambuf_iterator<char>(f)),
@@ -284,8 +307,8 @@ static void EnsureDir(const std::string& dir) {
 #ifdef _WIN32
   CreateDirectoryA(dir.c_str(), nullptr);
 #else
-  std::string cmd = "mkdir -p '" + dir + "'";
-  int rc = system(cmd.c_str()); (void)rc;
+  // mkdir -p without a shell (path cannot inject commands).
+  std::string cur; for(size_t i=0;i<=dir.size();i++){ if(i==dir.size()||dir[i]=='/'){ if(!cur.empty()) mkdir(cur.c_str(),0700); if(i<dir.size())cur+='/'; } else cur+=dir[i]; }
 #endif
 }
 static bool ApplyFilterUpdate(const std::string& data,
@@ -698,6 +721,7 @@ struct FilterFetch : CefURLRequestClient {
   IMPLEMENT_REFCOUNTING(FilterFetch);
 };
 static void StartFilterUpdate() {
+  if (!g_filter_url.empty() && !HttpsOrLocal(g_filter_url)) { g_toast="Filter update refused: address must be https (or local)."; Broadcast(); return; }
   if (g_filter_url.empty()) {
     g_toast = "No filter update URL set (filter_url in settings). Bundled list in use: " +
               std::to_string(g_shield.filters.rules.size()) + " rules.";
@@ -813,8 +837,8 @@ static void VaultAction(const std::string& action, const std::string& arg) {
         "const set=(el,v)=>{if(!el)return;el.focus();el.value=v;"
         "el.dispatchEvent(new Event('input',{bubbles:true}));"
         "el.dispatchEvent(new Event('change',{bubbles:true}))};"
-        "set(u,'" + JsonEscape(e->username) + "');"
-        "set(p,'" + JsonEscape(e->password) + "');})();";
+        "set(u," + JsString(e->username) + ");"
+        "set(p," + JsString(e->password) + ");})();";
     b->GetMainFrame()->ExecuteJavaScript(js, b->GetMainFrame()->GetURL(), 0);
     g_vault_msg = "Filled '" + e->title + "' on " + ActiveHost() +
         " after your approval. Check the site is really " + e->site + ".";
@@ -909,6 +933,7 @@ inline void UpdateFetch::OnRequestComplete(CefRefPtr<CefURLRequest> req) {
   Broadcast();
 }
 static void StartUpdateCheck() {
+  if (!g_update_url.empty() && !HttpsOrLocal(g_update_url)) { g_update_msg="Update check refused: address must be https (or local)."; Broadcast(); return; }
   if (g_update_url.empty()) {
     g_update_msg = "No update address set (update_url in settings). "
         "Signed updates only - no address, no check.";
@@ -981,6 +1006,9 @@ static void LoadDownloads() {
     d.total = atoll(p[4].c_str());
     d.status = p[5] == "quarantine" ? "quarantine" : "paused";
     d.seg_index = (size_t)atoll(p[6].c_str());
+    for (auto& c : d.name) if (c=='/'||c=='\\'||c==':'||c=='*'||c=='?'||c=='"'||c=='<'||c=='>'||c=='|') c='_';
+    if (d.name.empty()||d.name=="."||d.name=="..") d.name="download.bin";
+    for (auto& c : d.id) if (!isalnum((unsigned char)c)&&c!='-'&&c!='_') c='_';
     d.category = mewpaw::CategoryOf(d.name);
     d.probed = d.total > 0;
     if (p.size() > 7 && !p[7].empty()) {
@@ -1255,6 +1283,7 @@ static void FinishDownload(DlItem& d) {
 static std::string AddDownload(const std::string& url,
                                const std::string& name_override = "",
                                const std::vector<std::string>& seg_urls = {}) {
+  if (url.rfind("https://",0)!=0 && url.rfind("http://",0)!=0) { g_dl_msg="Download refused: only http/https addresses."; Broadcast(); return ""; }
   DlItem d;
   d.id = "dl" + std::to_string(g_dl_seq++);
   d.url = url;
@@ -1264,6 +1293,7 @@ static std::string AddDownload(const std::string& url,
   for (auto& c : d.name)
     if (c == '/' || c == '\\' || c == ':' || c == '*' || c == '?' ||
         c == '"' || c == '<' || c == '>' || c == '|') c = '_';
+  if (d.name.empty()||d.name=="."||d.name=="..") d.name="download.bin";
   std::vector<std::string> existing;
   for (auto& x : g_downloads) existing.push_back(x.name);
   d.name = mewpaw::DedupeName(d.name, existing);
@@ -1641,6 +1671,11 @@ static bool ExecuteAgentCall(const mewpaw::AgentCall& c, bool approved) {
     return false;  // queue paused until human decides
   }
   if ((c.tool == "navigate" || c.tool == "download") &&
+      c.target.rfind("https://",0)!=0 && c.target.rfind("http://",0)!=0 &&
+      !(c.target.rfind("file://",0)==0 && c.target.find("agent-demo.html")!=std::string::npos)) {
+    AgentAudit(c.tool,c.target,"deny","Only http/https (or demo page) agent targets allowed.");
+    g_agent_msg="Refused: only http/https agent targets allowed."; AgentSchedule(200); return true; }
+  if ((c.tool == "navigate" || c.tool == "download") &&
       c.target.rfind("file://", 0) == 0 &&
       c.target.find("agent-demo.html") == std::string::npos) {
     AgentAudit(c.tool, c.target, "deny",
@@ -1666,7 +1701,7 @@ static bool ExecuteAgentCall(const mewpaw::AgentCall& c, bool approved) {
   } else if (c.tool == "click" || c.tool == "submit" || c.tool == "pay" ||
              c.tool == "send" || c.tool == "delete") {
     std::string js =
-        "(function(){var s='" + JsonEscape(c.target) + "';"
+        "(function(){var s=" + JsString(c.target) + ";"
         "var e=document.querySelector(s);"
         "if(!e){var all=document.querySelectorAll('a,button,[role=button]');"
         "for(var i=0;i<all.length;i++)if((all[i].innerText||'')"
@@ -1678,9 +1713,9 @@ static bool ExecuteAgentCall(const mewpaw::AgentCall& c, bool approved) {
     AgentSchedule(900);
   } else if (c.tool == "type" || c.tool == "upload") {
     std::string js =
-        "(function(){var e=document.querySelector('" +
-        JsonEscape(c.target) + "');if(!e)return;"
-        "e.focus();e.value='" + JsonEscape(c.text) + "';"
+        "(function(){var e=document.querySelector(" +
+        JsString(c.target) + ");if(!e)return;"
+        "e.focus();e.value=" + JsString(c.text) + ";"
         "e.dispatchEvent(new Event('input',{bubbles:true}));"
         "e.dispatchEvent(new Event('change',{bubbles:true}));})();";
     b->GetMainFrame()->ExecuteJavaScript(js, b->GetMainFrame()->GetURL(), 0);
@@ -1846,6 +1881,7 @@ static void StartAgentTask(const std::string& task,
     g_agent_msg = "Kill switch is on - agent stopped. Turn it off to run.";
     g_agent_running = false; Broadcast(); return;
   }
+  if (!endpoint.empty() && !HttpsOrLocal(endpoint)) { g_agent_msg="Endpoint refused: must be https or local (127.0.0.1/localhost). Nothing sent."; g_agent_running=false; AgentAudit("endpoint",endpoint,"deny","Non-https non-local endpoint refused."); Broadcast(); return; }
   if (!endpoint.empty()) {
     // Connected path: local Mewlith endpoint proposes typed calls.
     // Payload carries page data wrapped as untrusted; never vault.
@@ -1962,9 +1998,12 @@ static void AgentAction(const std::string& action, const std::string& arg) {
 
 class ShellHandler : public CefMessageRouterBrowserSide::Handler {
  public:
-  bool OnQuery(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>,
+  bool OnQuery(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame,
                int64_t, const CefString& request, bool,
                CefRefPtr<Callback> callback) override {
+    if (!browser || !g_shell_ids.count(browser->GetIdentifier()) ||
+        !frame || !IsShellUrl(frame->GetURL().ToString())) {
+      callback->Failure(403, "shell only"); return true; }
     std::string req = request.ToString();
     std::string action = req, arg;
     auto p = req.find('|');
@@ -2139,7 +2178,8 @@ class Client : public CefClient, public CefLifeSpanHandler,
     if (!frame->IsMain() || g_shell_ids.count(browser->GetIdentifier()))
       return false;
     std::string url = request->GetURL().ToString();
-    if (url.rfind("mewpaw://proceed", 0) == 0) {
+    if (url.rfind("mewpaw://proceed", 0) == 0 &&
+        IsInterstitialUrl(browser->GetMainFrame()->GetURL().ToString())) {
       auto q = url.find("url=");
       std::string target = q == std::string::npos ? "" : UrlDecode(url.substr(q + 4));
       g_phish_allowed.insert(mewpaw::HostOf(target));
@@ -2147,7 +2187,8 @@ class Client : public CefClient, public CefLifeSpanHandler,
       browser->GetMainFrame()->LoadURL(target);
       return true;
     }
-    if (url.rfind("mewpaw://back", 0) == 0) {
+    if (url.rfind("mewpaw://back", 0) == 0 &&
+        IsInterstitialUrl(browser->GetMainFrame()->GetURL().ToString())) {
       if (browser->CanGoBack()) browser->GoBack();
       else browser->GetMainFrame()->LoadURL(FileUrl(FindAsset("start.html")));
       return true;
@@ -2203,6 +2244,7 @@ class Client : public CefClient, public CefLifeSpanHandler,
   void OnTitleChange(CefRefPtr<CefBrowser> b, const CefString& title) override {
     std::string t = title.ToString();
     if (t.rfind("MEWPAW_AGENT:", 0) == 0) {
+      if (g_agent_tab<0||g_agent_tab>=(int)g_tabs.size()||!g_tabs[g_agent_tab].view->GetBrowser()||g_tabs[g_agent_tab].view->GetBrowser()->GetIdentifier()!=b->GetIdentifier()) return;
       g_agent_page = UrlDecode(t.substr(13));
       auto findings = mewpaw::AgentInjectionScan(g_agent_page);
       std::string fl;
@@ -2291,8 +2333,8 @@ class Client : public CefClient, public CefLifeSpanHandler,
         css += "{display:none !important}";
         std::string js =
             "(()=>{const s=document.createElement('style');"
-            "s.id='mewpaw-cosmetic';s.textContent='" + JsonEscape(css) +
-            "';(document.head||document.documentElement).appendChild(s);"
+            "s.id='mewpaw-cosmetic';s.textContent=" + JsString(css) +
+            ";(document.head||document.documentElement).appendChild(s);"
             "document.title=document.title;})();";
         f->ExecuteJavaScript(js, f->GetURL(), 0);
         printf("COSMETIC injected %d selector(s) on %s\n",
@@ -2464,7 +2506,6 @@ class App : public CefApp, public CefBrowserProcessHandler,
     mewpaw::Vault::InitCrypto();
     LoadVaultState();
     if (const char* mf = getenv("MEWPAW_UPDATE_MANIFEST_FILE")) {
-      if (const char* pk = getenv("MEWPAW_UPDATE_PUBKEY")) g_update_pubkey = pk;
       HandleManifest(ReadFile(mf));
     }
     LoadBundledFilters();
@@ -2517,7 +2558,7 @@ class App : public CefApp, public CefBrowserProcessHandler,
   }
   void OnContextCreated(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame,
                         CefRefPtr<CefV8Context> context) override {
-    if (frame->GetURL().ToString().find("ui.html") != std::string::npos)
+    if (IsShellUrl(frame->GetURL().ToString()))
       renderer_router_->OnContextCreated(browser, frame, context);
   }
   void OnContextReleased(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame,

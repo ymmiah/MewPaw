@@ -32,7 +32,7 @@ live registration lookup lands.</p>
 <p class="muted" style="margin-top:16px">Browse safe. Stay private.</p>
 </div><script>
 const q=new URLSearchParams(location.search);
-document.documentElement.dataset.theme=q.get('theme')||'midnight';
+document.documentElement.dataset.theme=['midnight','cloud','violet'].includes(q.get('theme'))?q.get('theme'):'midnight';
 const logo=document.getElementById('logo');
 logo.onerror=()=>{logo.onerror=null;logo.src='../../app/assets/logo.webp'};
 logo.src='logo.webp';
@@ -40,7 +40,7 @@ document.getElementById('msg').textContent=q.get('msg')||'';
 document.getElementById('host').textContent=q.get('host')||'';
 const real=q.get('real')||'';
 const realBtn=document.getElementById('real');
-if(real){realBtn.href='https://'+real;realBtn.textContent='Go to the real site: '+real;}
+if(/^[a-z0-9.-]+\.[a-z]{2,}$/i.test(real)){realBtn.href='https://'+real;realBtn.textContent='Go to the real site: '+real;}
 else realBtn.style.display='none';
 document.getElementById('proceed').href='mewpaw://proceed?url='+encodeURIComponent(q.get('url')||'');
 const labels={'visual-substitution':'Letters swapped to look like the real name (for example rn reads as m)',
@@ -52,5 +52,5 @@ const labels={'visual-substitution':'Letters swapped to look like the real name 
 'domain-age-red':'Registered only days ago and asking for a login',
 'domain-age-amber':'Registered recently'};
 document.getElementById('findings').innerHTML=(q.get('findings')||'').split(',')
- .filter(Boolean).map(f=>'<li>'+(labels[f]||f)+'</li>').join('');
+ .filter(f=>labels[f]).map(f=>'<li>'+labels[f]+'</li>').join('');
 </script></body></html>

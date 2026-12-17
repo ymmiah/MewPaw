@@ -25,7 +25,10 @@ class HelperApp : public CefApp, public CefRenderProcessHandler {
   void OnContextCreated(CefRefPtr<CefBrowser> browser,
                         CefRefPtr<CefFrame> frame,
                         CefRefPtr<CefV8Context> context) override {
-    if (frame->GetURL().ToString().find("ui.html") != std::string::npos)
+    std::string u = frame->GetURL().ToString();
+    std::string path = u.rfind("file://",0)==0 ? u.substr(7) : "";
+    auto q = path.find('?'); if (q!=std::string::npos) path=path.substr(0,q);
+    if (path.size()>=8 && path.compare(path.size()-8,8,"/ui.html")==0)
       router_->OnContextCreated(browser, frame, context);
   }
   void OnContextReleased(CefRefPtr<CefBrowser> browser,

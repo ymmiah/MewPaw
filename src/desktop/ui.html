@@ -259,8 +259,8 @@ function renderVault(){const q=(document.getElementById('vaultSearch').value||''
  const list=_entries.filter(e=>!q||(e.title+' '+e.site+' '+e.username).toLowerCase().includes(q));
  document.getElementById('vaultEntries').innerHTML=list.length?list.map(e=>
   `<div class="entry"><div><b>${e.type==='passkey'?'🔑':'🔒'} ${esc(e.title)}</b><small>${esc(e.site)} · ${esc(e.username)}</small></div>`+
-  (e.type==='passkey'?'':`<button onclick="send('vault-fill|${enc(e.id)}')">Fill</button>`)+
-  `<button class="del" onclick="send('vault-delete|${enc(e.id)}')">Delete</button></div>`).join('')
+  (e.type==='passkey'?'':`<button onclick="send('vault-fill|${esc(enc(e.id))}')">Fill</button>`)+
+  `<button class="del" onclick="send('vault-delete|${esc(enc(e.id))}')">Delete</button></div>`).join('')
   :'<p>No entries yet.</p>'}
 function dlAdd(){const u=document.getElementById('dlUrl').value.trim();if(u)send('dl-add|'+enc(u));document.getElementById('dlUrl').value=''}
 function dlSettings(){const g=id=>enc(document.getElementById(id).value||'-1');
@@ -275,12 +275,12 @@ function renderDownloads(s){
   const pct=d.total>0?Math.min(100,Math.round(d.done/d.total*100)):0;
   let btns='';
   if(d.status==='downloading'||d.status==='queued'||d.status==='scheduled')
-    btns=`<button onclick="send('dl-pause|${enc(d.id)}')">Pause</button>`;
+    btns=`<button onclick="send('dl-pause|${esc(enc(d.id))}')">Pause</button>`;
   if(d.status==='paused'||d.status==='error')
-    btns=`<button onclick="send('dl-resume|${enc(d.id)}')">Resume</button>`;
+    btns=`<button onclick="send('dl-resume|${esc(enc(d.id))}')">Resume</button>`;
   if(d.status==='quarantine')
-    btns=`<button onclick="send('dl-release|${enc(d.id)}')">${d.verdict==='danger'?'Release anyway':'Release'}</button>`;
-  btns+=`<button class="del" onclick="send('dl-cancel|${enc(d.id)}')">Remove</button>`;
+    btns=`<button onclick="send('dl-release|${esc(enc(d.id))}')">${d.verdict==='danger'?'Release anyway':'Release'}</button>`;
+  btns+=`<button class="del" onclick="send('dl-cancel|${esc(enc(d.id))}')">Remove</button>`;
   return `<div class="dlItem"><b>${esc(d.name)}</b>
    <small>${esc(d.category)} · ${esc(d.status)} · ${fmtB(d.done)}${d.total>0?' / '+fmtB(d.total)+' ('+pct+'%)':''}${d.speed?' · '+fmtB(d.speed)+'/s':''}</small>
    <div class="dlBar"><i style="width:${pct}%"></i></div>
@@ -313,7 +313,7 @@ window.mewpawState=s=>{
  if(document.activeElement!==urlEl)urlEl.value=s.url||'';
  document.getElementById('pillScore').textContent=s.score;
  const tabs=document.getElementById('tabs');
- tabs.innerHTML=(s.tabs||[]).map((t,i)=>`<div class="tab ${i===s.active?'active':''}" onclick="send('tab|${i}')"><span>${t.title||t.host||'New tab'}</span><button class="x" onclick="event.stopPropagation();send('closetab|${i}')">×</button></div>`).join('')
+ tabs.innerHTML=(s.tabs||[]).map((t,i)=>`<div class="tab ${i===s.active?'active':''}" onclick="send('tab|${i}')"><span>${esc(t.title||t.host||'New tab')}</span><button class="x" onclick="event.stopPropagation();send('closetab|${i}')">×</button></div>`).join('')
   +`<button id="newtab" onclick="send('newtab')">+</button>`;
  document.getElementById('host').textContent=s.host||'—';
  document.getElementById('score').textContent=s.score;
