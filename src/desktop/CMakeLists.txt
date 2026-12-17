@@ -100,11 +100,65 @@ if(APPLE)
     MACOSX_RPATH TRUE)
 elseif(WIN32)
   target_link_libraries(mewpaw libcef_dll_wrapper ${CEF_LIB_RELEASE} ${CEF_STANDARD_LIBS} winmm)
+  # Production process sandbox: link the engine sandbox library so
+  # renderer processes run restricted. Without it the app fails
+  # closed at startup (labelled) rather than running unsandboxed.
+  find_library(MEWPAW_CEF_SANDBOX_LIB cef_sandbox
+    PATHS "${CEF_BINARY_DIR_RELEASE}" "${CEF_ROOT}/Release"
+          "${CEF_BINARY_DIR}" NO_DEFAULT_PATH)
+  if(MEWPAW_CEF_SANDBOX_LIB)
+    target_link_libraries(mewpaw "${MEWPAW_CEF_SANDBOX_LIB}" delayimp)
+    target_compile_definitions(mewpaw PRIVATE MEWPAW_CEF_SANDBOX)
+    set_target_properties(mewpaw PROPERTIES
+      LINK_FLAGS "/DELAYLOAD:libcef.dll")
+    message(STATUS "MewPaw: Windows process sandbox library linked")
+  else()
+    message(WARNING
+      "MewPaw: cef_sandbox.lib not found; build will fail closed "
+      "at startup unless MEWPAW_ALLOW_NO_SANDBOX=1 (development).")
+  endif()
 else()
   target_link_libraries(mewpaw libcef_dll_wrapper ${CEF_BINARY_DIR}/libcef.so ${CEF_STANDARD_LIBS})
   set_target_properties(mewpaw PROPERTIES BUILD_RPATH "$ORIGIN" INSTALL_RPATH "$ORIGIN")
 endif()
 add_dependencies(mewpaw libcef_dll_wrapper)
+
+if(APPLE)
+  # Helper executable for the sandboxed helper app bundles staged by
+  # the macOS workflow (Renderer/GPU/Plugin/Alerts variants are copies
+  # of this binary in their own bundles, per engine convention).
+  add_executable(mewpaw_helper helper_main.cc)
+  set_target_properties(mewpaw_helper PROPERTIES
+    OUTPUT_NAME "MewPaw Helper"
+    BUILD_RPATH "@executable_path/../../../.."
+    INSTALL_RPATH "@executable_path/../../../.."
+    MACOSX_RPATH TRUE)
+  target_include_directories(mewpaw_helper PRIVATE ${CEF_ROOT})
+  target_compile_definitions(mewpaw_helper PRIVATE ${CEF_COMPILER_DEFINES})
+  target_compile_options(mewpaw_helper PRIVATE ${CEF_COMPILER_FLAGS}
+    $<$<CONFIG:Debug>:${CEF_COMPILER_FLAGS_DEBUG}>
+    $<$<CONFIG:Release>:${CEF_COMPILER_FLAGS_RELEASE}>)
+  target_link_libraries(mewpaw_helper libcef_dll_wrapper
+    "${CEF_BINARY_DIR_RELEASE}/Chromium Embedded Framework.framework/Chromium Embedded Framework"
+    ${CEF_STANDARD_LIBS})
+  add_dependencies(mewpaw_helper libcef_dll_wrapper)
+endif()
+
+if(UNIX AND NOT APPLE)
+  # Linux sandbox helper beside the executable. Installed packages
+  # should own it as root with mode 4755; extracted archives fall
+  # back to the user-namespace sandbox (still sandboxed, labelled).
+  if(EXISTS "${CEF_BINARY_DIR}/chrome-sandbox")
+    add_custom_command(TARGET mewpaw POST_BUILD
+      COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${CEF_BINARY_DIR}/chrome-sandbox" $<TARGET_FILE_DIR:mewpaw>
+      COMMENT "Copying Linux sandbox helper beside the executable")
+  else()
+    message(WARNING
+      "MewPaw: chrome-sandbox not in CEF tree; Linux build will "
+      "fail closed at startup without it.")
+  endif()
+endif()
 
 # Branded shell beside the executable. ui.html/start.html are text and
 # always in the repo, so those copies stay required.

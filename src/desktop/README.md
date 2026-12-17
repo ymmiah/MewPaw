@@ -67,7 +67,11 @@ Core tests: `tests/pawshield_core_test.cc` 30/30.
 Honest limits: bundled starter list is small (50 rules) until a
 maintained update URL is configured; domain ages are demo data;
 reader/network/site-technology tools are basic versions, labelled;
-update popup is a demo; production sandbox not yet enabled; no
-vault/agent tunnel yet; macOS build workflow prepared
+production process sandbox on by default and fail-closed
+(labelled; sandbox-on runtime still needs verification on a normal
+machine - the build container blocks namespaces); update public key
+pinned in-app, private key offline only, code signing gated on
+secrets and labelled unsigned until set (docs/SIGNING.md); macOS
+build workflow prepared
 (`.github/workflows/macos-build.yml`) but unproven until uploaded
 and run, and needs real-Mac runtime verification.

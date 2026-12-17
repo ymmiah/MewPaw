@@ -236,8 +236,14 @@ class Vault {
 // ---- Signed updater -------------------------------------------------
 // Manifest (JSON, flat strings): version, url, sha256, notes,
 // signature = base64 Ed25519 over "version\nurl\nsha256".
-// The public key is pinned in settings (update_pubkey=); with no key
-// pinned the updater refuses - an unsigned update is never offered.
+// The public key below is pinned in the app at build time; it is not
+// read from settings, so a tampered settings file cannot swap the
+// trust anchor. The matching private key is held offline by the
+// release owner and is never committed (see docs/SIGNING.md). With a
+// signature that does not verify against this key the updater
+// refuses - an unsigned update is never offered.
+inline const char* kPinnedUpdatePubkey =
+    "FwRhrlMZrElqtlmT6lDNdmvonvVLMR3iMGLLmOUqZvQ=";
 struct UpdateManifest {
   std::string version, url, sha256, notes, signature;
 };
@@ -273,7 +279,7 @@ inline bool VerifyManifest(const UpdateManifest& m,
                            const std::string& pubkey_b64, std::string* why) {
   std::string pk, sig;
   if (pubkey_b64.empty()) {
-    *why = "No update signing key pinned (update_pubkey in settings) - refusing unsigned updates.";
+    *why = "No update signing key available - refusing unsigned updates.";
     return false;
   }
   if (!UnB64(pubkey_b64, &pk) || pk.size() != crypto_sign_PUBLICKEYBYTES) {

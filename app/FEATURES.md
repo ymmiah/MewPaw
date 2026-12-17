@@ -94,4 +94,14 @@ selftest against a local range/playlist server.
   raw-devtools call and off-allowlist navigate refused; pay gated.
 - Limits: endpoint protocol is typed-call JSON (model quality is the
   endpoint's); read is DOM/accessibility-style extraction, not full
-  accessibility tree; production sandbox still off.
+  accessibility tree.
+- Production process sandbox (2026-12-17): on by default per
+  platform (restricted renderers / helper apps / setuid-or-namespace
+  helper), strict site isolation, fails closed labelled if it cannot
+  start; explicit developer override labelled in PawShield panel.
+  Decision tests 11/11, fail-closed verified on Linux (root);
+  sandbox-on runtime unverified in the build container (namespaces
+  blocked there) - needs a normal machine. Update Ed25519 public
+  key pinned in-app, private key offline only; code signing gated
+  on secrets, artifacts labelled unsigned/not notarised until set
+  (docs/SIGNING.md).

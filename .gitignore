@@ -24,3 +24,11 @@ Thumbs.db
 .vscode/
 .idea/
 *.user
+
+# Signing keys / certificates: NEVER commit (docs/SIGNING.md)
+*.pem
+*.key
+*.p12
+*.pfx
+*.p8
+private/

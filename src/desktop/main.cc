@@ -29,8 +29,15 @@
 #include <mmsystem.h>
 #else
 #include <unistd.h>
+#include <sys/stat.h>
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#endif
 #endif
 #include "include/cef_app.h"
+#if defined(_WIN32) && defined(MEWPAW_CEF_SANDBOX)
+#include "include/cef_sandbox_win.h"
+#endif
 #include "include/cef_auth_callback.h"
 #include "include/cef_browser_process_handler.h"
 #include "include/cef_frame.h"
@@ -67,6 +74,7 @@
 #include "include/wrapper/cef_helpers.h"
 #include "include/wrapper/cef_message_router.h"
 #include "pawshield_core.h"
+#include "sandbox.h"
 #include "antiphishing.h"
 #include "vault.h"
 #include "agent.h"
@@ -96,7 +104,11 @@ static std::string g_selftest_tool;
 static const char* kVersion = "0.1.0";
 static mewpaw::Vault g_vault;
 static std::string g_vault_msg, g_generated, g_passkey_status;
-static std::string g_update_url, g_update_pubkey, g_skipped_version;
+static std::string g_update_url, g_skipped_version;
+// Pinned at build time (vault.h); never read from settings.
+static std::string g_update_pubkey = mewpaw::kPinnedUpdatePubkey;
+static std::string g_sandbox_label = "Process sandbox: checking...";
+static bool g_sandbox_namespace = false;  // Linux userns mode
 static mewpaw::UpdateManifest g_pending_update;
 static bool g_update_available = false;
 static bool g_scroll_vault = false;
@@ -171,7 +183,6 @@ static void SaveSettings() {
     << "\ndock=" << (g_dock_visible ? 1 : 0)
     << "\nfilter_url=" << g_filter_url
     << "\nupdate_url=" << g_update_url
-    << "\nupdate_pubkey=" << g_update_pubkey
     << "\nskipped_version=" << g_skipped_version
     << "\ndl_speed_kbps=" << g_dl_speed_kbps
     << "\ndl_sched_start=" << g_dl_sched_start
@@ -193,7 +204,8 @@ static void LoadSettings() {
     if (line.rfind("dock=", 0) == 0) g_dock_visible = line.substr(5) == "1";
     if (line.rfind("filter_url=", 0) == 0) g_filter_url = line.substr(11);
     if (line.rfind("update_url=", 0) == 0) g_update_url = line.substr(11);
-    if (line.rfind("update_pubkey=", 0) == 0) g_update_pubkey = line.substr(14);
+    // update_pubkey in old settings is ignored: the key is pinned
+    // in the app (see vault.h / docs/SIGNING.md).
     if (line.rfind("skipped_version=", 0) == 0) g_skipped_version = line.substr(16);
     if (line.rfind("dl_speed_kbps=", 0) == 0) g_dl_speed_kbps = atoi(line.substr(14).c_str());
     if (line.rfind("dl_sched_start=", 0) == 0) g_dl_sched_start = atoi(line.substr(15).c_str());
@@ -413,6 +425,7 @@ static void Broadcast() {
      << "\",updateAvailable:" << (g_update_available ? "true" : "false")
      << ",updateVersion:\"" << JsonEscape(g_pending_update.version)
      << "\",updateNotes:\"" << JsonEscape(g_pending_update.notes)
+     << "\",sandbox:\"" << JsonEscape(g_sandbox_label)
      << "\",updateMsg:\"" << JsonEscape(g_update_msg)
      << "\",version:\"" << kVersion << "\",vaultEntries:[";
   if (g_vault.unlocked) {
@@ -2431,6 +2444,16 @@ class WindowDelegate : public CefWindowDelegate {
 class App : public CefApp, public CefBrowserProcessHandler,
             public CefRenderProcessHandler {
  public:
+  void OnBeforeCommandLineProcessing(
+      const CefString& process_type,
+      CefRefPtr<CefCommandLine> command_line) override {
+    if (!process_type.empty()) return;  // browser process only
+    // Strict site isolation: one renderer process per site, so a
+    // compromised page cannot read another site's process memory.
+    command_line->AppendSwitch("site-per-process");
+    if (g_sandbox_namespace)
+      command_line->AppendSwitch("disable-setuid-sandbox");
+  }
   CefRefPtr<CefBrowserProcessHandler> GetBrowserProcessHandler() override { return this; }
   CefRefPtr<CefRenderProcessHandler> GetRenderProcessHandler() override { return this; }
   void OnContextInitialized() override {
@@ -2511,6 +2534,42 @@ class App : public CefApp, public CefBrowserProcessHandler,
   CefRefPtr<CefMessageRouterRendererSide> renderer_router_;
 };
 
+// Executable directory before CEF initialises (sandbox helper lookup).
+static std::string ExeDirEarly(const char* argv0) {
+#ifdef _WIN32
+  char buf[MAX_PATH];
+  DWORD n = GetModuleFileNameA(nullptr, buf, MAX_PATH);
+  std::string p(buf, n);
+  size_t slash = p.find_last_of("\\/");
+  return slash == std::string::npos ? "." : p.substr(0, slash);
+#elif defined(__APPLE__)
+  char buf[4096]; uint32_t size = sizeof(buf);
+  if (_NSGetExecutablePath(buf, &size) == 0) {
+    std::string p(buf);
+    size_t slash = p.find_last_of('/');
+    if (slash != std::string::npos) return p.substr(0, slash);
+  }
+  (void)argv0; return ".";
+#else
+  char buf[4096];
+  ssize_t n = readlink("/proc/self/exe", buf, sizeof(buf) - 1);
+  if (n > 0) {
+    buf[n] = 0;
+    std::string p(buf);
+    size_t slash = p.find_last_of('/');
+    if (slash != std::string::npos) return p.substr(0, slash);
+  }
+  (void)argv0; return ".";
+#endif
+}
+static bool PathExistsEarly(const std::string& p) {
+#ifdef _WIN32
+  return GetFileAttributesA(p.c_str()) != INVALID_FILE_ATTRIBUTES;
+#else
+  struct stat st; return stat(p.c_str(), &st) == 0;
+#endif
+}
+
 int main(int argc, char* argv[]) {
 #ifdef _WIN32
   CefMainArgs main_args(GetModuleHandle(nullptr));
@@ -2518,8 +2577,65 @@ int main(int argc, char* argv[]) {
   CefMainArgs main_args(argc, argv);
 #endif
   CefRefPtr<App> app(new App());
-  int exit_code = CefExecuteProcess(main_args, app, nullptr);
+  // Production process sandbox: helper processes confined by the OS.
+  // Fail closed (labelled) if it cannot be enabled; the only way to
+  // run unsandboxed is the explicit developer override, labelled in
+  // the PawShield panel. See sandbox.h for the decision table.
+  bool is_browser_process = true;
+  for (int i = 1; i < argc; i++)
+    if (std::string(argv[i]).rfind("--type=", 0) == 0)
+      is_browser_process = false;
+  mewpaw::SandboxFacts facts;
+  const char* override_env = getenv("MEWPAW_ALLOW_NO_SANDBOX");
+  facts.explicit_override = override_env && std::string(override_env) == "1";
+  std::string exe_dir = ExeDirEarly(argc > 0 ? argv[0] : "");
+  std::string platform = "linux";
+  std::string helper_path;
+#if defined(_WIN32)
+  platform = "windows";
+#ifdef MEWPAW_CEF_SANDBOX
+  facts.sandbox_lib_linked = true;
+#endif
+#elif defined(__APPLE__)
+  platform = "macos";
+  helper_path = exe_dir +
+      "/../Frameworks/MewPaw Helper.app/Contents/MacOS/MewPaw Helper";
+  facts.helper_present = PathExistsEarly(helper_path);
+#else
+  helper_path = exe_dir + "/chrome-sandbox";
+  facts.helper_present = PathExistsEarly(helper_path);
+  facts.running_as_root = getuid() == 0;
+  struct stat st;
+  if (facts.helper_present && stat(helper_path.c_str(), &st) == 0)
+    facts.helper_setuid_root = (st.st_mode & S_ISUID) && st.st_uid == 0;
+#endif
+  mewpaw::SandboxDecision sandbox =
+      mewpaw::DecideSandbox(platform, facts);
+  g_sandbox_label = sandbox.label;
+  g_sandbox_namespace = sandbox.disable_setuid_switch;
+  void* sandbox_info = nullptr;
+#if defined(_WIN32) && defined(MEWPAW_CEF_SANDBOX)
+  CefScopedSandboxInfo scoped_sandbox;
+  sandbox_info = scoped_sandbox.InitializeSandboxInfo(main_args);
+  if (!sandbox_info && sandbox.enabled) {
+    sandbox.enabled = false;
+    sandbox.start_allowed = facts.explicit_override;
+    sandbox.mode = "unavailable";
+    g_sandbox_label = "Process sandbox unavailable (initialisation "
+                      "failed) - refusing to start unsandboxed.";
+  }
+#endif
+  int exit_code = CefExecuteProcess(main_args, app, sandbox_info);
   if (exit_code >= 0) return exit_code;
+  printf("SANDBOX mode=%s enabled=%d\n", sandbox.mode.c_str(),
+         sandbox.enabled ? 1 : 0);
+  fflush(stdout);
+  if (is_browser_process && !sandbox.start_allowed) {
+    fprintf(stderr, "MewPaw: %s\nSet MEWPAW_ALLOW_NO_SANDBOX=1 only "
+                    "for development; pages would not be isolated "
+                    "from your files.\n", g_sandbox_label.c_str());
+    return 2;
+  }
   LoadSettings();
   for (int i = 1; i < argc; i++) {
     std::string a = argv[i];
@@ -2595,9 +2711,13 @@ int main(int argc, char* argv[]) {
     }
   }
   CefSettings settings;
-  settings.no_sandbox = true;  // MVP: production sandbox is an open item
+  settings.no_sandbox = !sandbox.enabled;
+#ifdef __APPLE__
+  if (sandbox.enabled)
+    CefString(&settings.browser_subprocess_path) = helper_path;
+#endif
   settings.log_severity = LOGSEVERITY_WARNING;
-  if (!CefInitialize(main_args, settings, app, nullptr)) return 1;
+  if (!CefInitialize(main_args, settings, app, sandbox_info)) return 1;
   CefRunMessageLoop();
   CefShutdown();
   return 0;

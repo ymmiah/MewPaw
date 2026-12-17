@@ -55,6 +55,12 @@ int main() {
   std::string pub = mewpaw::B64(pk2, sizeof pk2);
   check(mewpaw::VerifyManifest(m, pub, &why));
   check(!mewpaw::VerifyManifest(m, "", &why));  // no pinned key = refuse
+  // Pinned production key: valid 32-byte key; a manifest signed by
+  // any other key (like the test key above) must be refused.
+  std::string pinned_raw;
+  check(mewpaw::UnB64(mewpaw::kPinnedUpdatePubkey, &pinned_raw));
+  check(pinned_raw.size() == crypto_sign_PUBLICKEYBYTES);
+  check(!mewpaw::VerifyManifest(m, mewpaw::kPinnedUpdatePubkey, &why));
   mewpaw::UpdateManifest evil = m;
   evil.url = "https://evil.example.com/mewpaw.zip";
   check(!mewpaw::VerifyManifest(evil, pub, &why));
