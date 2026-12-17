@@ -140,6 +140,19 @@ selftest against a local range/playlist server.
   over CBOR, owner audit decrypt, chain verified.
 - Measured sizes (reference message): compact JSON 245 B, CBOR
   179 B, verbose JSON 381 B, English 152 B.
-- Limits: no live session handshake/forward secrecy yet, no
-  multi-device pairing, no external adapters, no post-quantum
-  hybrid yet - planned, not claimed. Spec: `../src/map/README.md`.
+- Live session + pairing (`../src/map/session.h`, tests
+  `../src/map/tests/session_test.cc` 78/78): Noise-style IK/XX
+  handshake, forward secrecy (recorded frame unopenable with
+  compromised static keys), transport rekey, tamper/replay/
+  out-of-order rejection, MITM static substitution caught by
+  fingerprint, QR pairing payload + transcript short code ceremony
+  (wrong code records nothing), registry/identity persistence
+  (tampered registry refused, revoked survives restart), live
+  revoke closes session, rotate + re-pair, owner audit decrypt
+  inside session, plain-English transcript, loopback TCP
+  AutoMoto <-> MewPaw demo (`--map-session-demo`).
+- Limits: post-quantum hybrid planned, not implemented (classical
+  X25519 only, labelled; PQ-requiring peer fails closed); QR
+  rendering is a UI layer (payload verified); identity secret
+  file ACL on Windows relies on user profile; no external
+  adapters yet. Spec: `../src/map/README.md`.

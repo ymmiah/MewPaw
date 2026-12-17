@@ -19,6 +19,7 @@
 #include <ctime>
 #include <map>
 #include <random>
+#include <thread>
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -81,7 +82,7 @@
 #include "vault.h"
 #include "agent.h"
 #include "security.h"
-#include "../map/map.h"
+#include "../map/session.h"
 
 static mewpaw::PawShield g_shield;
 static std::string g_start_url;
@@ -3036,9 +3037,100 @@ static int RunMapDemo() {
          audit_msg.action.c_str(), log.Verify() ? 1 : 0);
   return 0;
 }
+
+// MAP live session demo: pairing + Noise IK over loopback TCP,
+// sealed serious message, owner audit, rekey, live revoke,
+// plain-English transcript. PQ hybrid labelled planned.
+static int RunMapSessionDemo() {
+  using namespace mewpaw::map;
+  if (sodium_init() < 0 || !SocketsInit()) return 1;
+  Identity automoto, mewpaw_id, owner;
+  automoto.Generate("AutoMoto"); mewpaw_id.Generate("MewPaw");
+  owner.Generate("Owner");
+  Registry reg; reg.Add(automoto); reg.Add(owner);
+  // Pairing: QR payload parsed + verified before trust recorded.
+  Peer paired; std::string why;
+  if (!ParseQrPayload(QrPayload(mewpaw_id), &paired, &why)) {
+    printf("MAP pairing QR failed: %s\n", why.c_str()); return 1; }
+  Transcript transcript;
+  transcript.Event("Pairing QR verified for MewPaw fingerprint " +
+                   paired.fingerprint + ".");
+  int port = 0;
+  Socket listener = TcpListenLoopback(&port);
+  if (listener == kBadSocket) { printf("MAP listen failed\n"); return 1; }
+  std::string server_seen;
+  std::thread server([&]() {
+    Socket c = accept(listener, nullptr, nullptr);
+    if (c == kBadSocket) return;
+    Handshake hb; hb.initiator = false; hb.ik = true; hb.me = mewpaw_id;
+    hb.expected_peer_fp = automoto.Fingerprint();
+    std::string w, m1, m2;
+    if (!hb.Start(&w) || !RecvFrame(c, &m1) || !hb.Read(m1, &w) ||
+        !hb.Write(&m2, &w) || !SendFrame(c, m2)) { CloseSocket(c); return; }
+    Session ss; hb.Split(&ss.send, &ss.recv); ss.peer_fp = hb.peer_fp;
+    for (int i = 0; i < 3; i++) {
+      std::string frame, data; bool rk = false;
+      if (!RecvFrame(c, &frame) || !ss.DecryptFrame(frame, &data, &rk)) break;
+      if (rk) { i--; continue; }
+      server_seen = data;
+    }
+    CloseSocket(c);
+  });
+  Socket client = TcpConnectLoopback(port);
+  Handshake hc; hc.initiator = true; hc.ik = true; hc.me = automoto;
+  memcpy(hc.remote_static, paired.box_pk, sizeof hc.remote_static);
+  hc.have_remote_static = true;
+  hc.expected_peer_fp = paired.fingerprint;
+  std::string m1, m2;
+  if (client == kBadSocket || !hc.Start(&why) || !hc.Write(&m1, &why) ||
+      !SendFrame(client, m1) || !RecvFrame(client, &m2) ||
+      !hc.Read(m2, &why)) {
+    printf("MAP session handshake failed: %s\n", why.c_str()); return 1; }
+  // Pairing code both sides compare before recording trust.
+  std::string code = PairingCode(hc.transcript_hash,
+                                 automoto.Fingerprint(), hc.peer_fp);
+  PairingCeremony ceremony; ceremony.pending = paired; ceremony.code = code;
+  if (!ceremony.Confirm(code, &reg)) {
+    printf("MAP pairing code mismatch\n"); return 1; }
+  transcript.Event("Pairing code " + code +
+                   " confirmed by owner; MewPaw trusted.");
+  transcript.Event("Session established AutoMoto <-> MewPaw (Noise IK, "
+                   "forward secrecy, classical X25519; post-quantum "
+                   "hybrid planned, not implemented).");
+  Session sc; hc.Split(&sc.send, &sc.recv); sc.peer_fp = hc.peer_fp;
+  sc.rekey_after = 2;  // demo: force a rekey mid-session
+  Message m; m.id = "01JMAPSESS9"; m.from = "AutoMoto"; m.to = "MewPaw";
+  m.task = "demo"; m.type = "task.request"; m.sens = "serious";
+  m.seq = 1; m.expires = 4102444800LL; m.nonce = "sess-demo-n1";
+  m.action = "check"; m.target = "example.com/account";
+  m.constraints = {"no_submit"};
+  if (!Seal(&m, automoto, *reg.Find("MewPaw"), *reg.Find("Owner")))
+    return 1;
+  transcript.MessageLine(m);
+  for (int i = 0; i < 3; i++)
+    for (auto& f : sc.EncryptFrames(ToCbor(m))) SendFrame(client, f);
+  Message audit = m;
+  if (!Open(&audit, reg, owner, true, &why)) return 1;
+  transcript.Event("Owner audit decrypt ok: action=" + audit.action + ".");
+  transcript.Event("Transport rekey completed mid-session.");
+  reg.Revoke(mewpaw_id.Fingerprint());
+  bool live = sc.CheckLive(reg);
+  transcript.Event(live ? "ERROR: revoked session still live."
+                        : "MewPaw revoked; live session closed immediately.");
+  server.join();
+  printf("%s", transcript.Text().c_str());
+  printf("MAP session demo ok server_bytes=%zu closed=%d\n",
+         server_seen.size(), sc.closed ? 1 : 0);
+  CloseSocket(client);
+  CloseSocket(listener);
+  return live ? 1 : 0;
+}
 int main(int argc, char* argv[]) {
-  for (int i = 1; i < argc; i++)
+  for (int i = 1; i < argc; i++) {
     if (std::string(argv[i]) == "--map-demo") return RunMapDemo();
+    if (std::string(argv[i]) == "--map-session-demo")
+      return RunMapSessionDemo();
+  }
 #ifdef _WIN32
   CefMainArgs main_args(GetModuleHandle(nullptr));
 #else

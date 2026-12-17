@@ -99,7 +99,7 @@ if(APPLE)
     INSTALL_RPATH "@executable_path/../Frameworks"
     MACOSX_RPATH TRUE)
 elseif(WIN32)
-  target_link_libraries(mewpaw libcef_dll_wrapper ${CEF_LIB_RELEASE} ${CEF_STANDARD_LIBS} winmm)
+  target_link_libraries(mewpaw libcef_dll_wrapper ${CEF_LIB_RELEASE} ${CEF_STANDARD_LIBS} winmm ws2_32)
   # Production process sandbox: link the engine sandbox library so
   # renderer processes run restricted. Without it the app fails
   # closed at startup (labelled) rather than running unsandboxed.

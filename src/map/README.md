@@ -72,6 +72,43 @@ envelope seal/open for recipient and owner, wrong-key, tamper,
 transplant and forged-sender rejection, approval, replay, audit
 chain, revocation and rotation. Desktop demo: `mewpaw --map-demo`
 runs a local AutoMoto to MewPaw exchange and prints the audit
-rendering. Not yet built: live session handshake with forward
-secrecy, multi-device pairing, external adapters, post-quantum
-hybrid exchange. Those stay labelled planned, not claimed.
+rendering.
+
+## Live session and pairing
+
+`src/map/session.h` adds Noise-style IK (initiator knows the
+responder static key) and XX (mutual discovery) handshakes:
+X25519 + ChaCha20-Poly1305 + SHA-256, prologue bound to the MAP
+schema hash. Ephemeral keys are wiped after the handshake, so
+recorded sessions stay sealed even if static keys later leak
+(forward secrecy, tested). Transport frames are AEAD with a nonce
+counter: tampered, replayed or out-of-order frames fail closed.
+Sessions rekey after a message threshold (default 1000 per
+direction); old keys cannot open new frames. A substituted static
+key (man-in-the-middle) is caught by fingerprint expectation from
+pairing/registry.
+
+Pairing: a QR payload text carries name, fingerprint and public
+keys only (fingerprint must match keys or the payload is refused;
+QR rendering is a UI layer). Both devices show a short code
+derived from the handshake transcript and both fingerprints; the
+owner compares codes and confirms before trust is recorded in the
+registry. Wrong code records nothing.
+
+Identity registry and identity persist to disk; a tampered
+registry file fails closed, revoked stays revoked across restarts,
+and revoking or rotating a peer closes its live session
+immediately. Identity secret files are 0600 on POSIX; on Windows
+they rely on the user profile ACL (labelled limit). Serious
+payloads inside a session still travel as owner-wrapped envelopes,
+so the owner audit decrypt works without session keys, and every
+event renders into a plain-English transcript.
+
+Desktop demo: `mewpaw --map-session-demo` runs pairing, a Noise IK
+session over loopback TCP, a sealed serious message, owner audit,
+mid-session rekey and live revoke, printing the transcript.
+
+Post-quantum hybrid (X25519 + ML-KEM-768) is planned, not
+implemented: sessions are classical X25519 only, labelled in the
+transcript, and a peer requiring PQ fails closed instead of
+silently downgrading. External adapters also stay planned.
