@@ -105,27 +105,55 @@ jobs:
         shell: pwsh
         timeout-minutes: 10
         run: |
-          cmake -S src/desktop -B cef-spike/build -DCEF_ROOT=$PWD/cef-spike/cef -G "Visual Studio 17 2022" -A x64
+          # Quote + forward-slash the path: an unquoted -DCEF_ROOT=$PWD/...
+          # reaches CMake unexpanded/backslashed from pwsh and FindCEF fails.
+          $cefRoot = "$($PWD.Path.Replace('\','/'))/cef-spike/cef"
+          Write-Host "CEF_ROOT=$cefRoot"
+          cmake -S src/desktop -B build/desktop "-DCEF_ROOT=$cefRoot" -G "Visual Studio 17 2022" -A x64
           if ($LASTEXITCODE -ne 0) { throw "CMake configure failed ($LASTEXITCODE)" }
 
       - name: Build Release
         shell: pwsh
         timeout-minutes: 15
         run: |
-          cmake --build cef-spike/build --config Release --parallel
+          cmake --build build/desktop --config Release --parallel
           if ($LASTEXITCODE -ne 0) { throw "CMake build failed ($LASTEXITCODE)" }
 
       - name: Stage artifact
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force stage | Out-Null
-          Copy-Item cef-spike/build/Release/mewpaw.exe stage/
+          Copy-Item build/desktop/Release/mewpaw.exe stage/
           Copy-Item cef-spike/cef/Release/* stage/ -Recurse `
             -Exclude *.lib,*.exp
           Copy-Item cef-spike/cef/Resources/* stage/ -Recurse
           Copy-Item cef-spike/demo.html stage/
-          Copy-Item src/desktop/ui.html,src/desktop/start.html,src/desktop/logo.png,src/desktop/logo.webp stage/
-          Copy-Item app/assets/mewpaw-launch.wav,app/assets/mewpaw-launch-long.wav,app/assets/mewpaw-security-alert.wav,app/assets/mewpaw-update-ready.wav stage/
+          # Required shell pages: fail loudly if missing.
+          foreach ($p in @("src/desktop/ui.html", "src/desktop/start.html")) {
+            if (-not (Test-Path $p)) { throw "Required file missing: $p" }
+            Copy-Item $p stage/
+          }
+          # Logo (webp): prefer desktop copy, fall back to app/assets.
+          if (Test-Path "src/desktop/logo.webp") {
+            Copy-Item "src/desktop/logo.webp" stage/
+          } elseif (Test-Path "app/assets/logo.webp") {
+            Copy-Item "app/assets/logo.webp" stage/
+            Write-Host "logo.webp staged from app/assets fallback"
+          } else {
+            Write-Warning "logo.webp not found in src/desktop or app/assets - continuing without it"
+          }
+          # Optional assets: copy only if present, never fail the stage.
+          foreach ($p in @("src/desktop/logo.png",
+                           "app/assets/mewpaw-launch.wav",
+                           "app/assets/mewpaw-launch-long.wav",
+                           "app/assets/mewpaw-security-alert.wav",
+                           "app/assets/mewpaw-update-ready.wav")) {
+            if (Test-Path $p) {
+              Copy-Item $p stage/
+            } else {
+              Write-Warning "Optional asset missing, skipping: $p"
+            }
+          }
           Copy-Item cef-spike/cef/LICENSE.txt stage/CEF-LICENSE.txt
           Copy-Item cef-spike/cef/CREDITS.html stage/CEF-CREDITS.html
           @"
