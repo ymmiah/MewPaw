@@ -25,42 +25,60 @@ jobs:
           path: cef.tar.bz2
           key: cef-windows64-minimal-${{ env.CEF_VERSION }}
 
-      - name: Download CEF 158 windows64 minimal (hash-checked)
+      - name: CEF index lookup
         shell: pwsh
+        timeout-minutes: 5
         run: |
           $stepStart = Get-Date
-          Write-Host "Step started: $($stepStart.ToString('o'))"
-          Write-Host "CEF cache hit: ${{ steps.cef-cache.outputs.cache-hit }}"
-          $index = Invoke-RestMethod "https://cef-builds.spotifycdn.com/index.json"
+          $index = Invoke-RestMethod "https://cef-builds.spotifycdn.com/index.json" -TimeoutSec 120
           $version = $index.windows64.versions |
             Where-Object { $_.cef_version -eq $env:CEF_VERSION } |
             Select-Object -First 1
-          if (-not $version) { throw "CEF $env:CEF_VERSION not in cef-builds index" }
-          $file = $version.files | Where-Object { $_.type -eq "minimal" } |
-            Select-Object -First 1
-          if (-not $file) { throw "No minimal windows64 file for $env:CEF_VERSION" }
+          if (-not $version) { throw "CEF $env:CEF_VERSION not in index" }
+          $file = $version.files | Where-Object { $_.type -eq "minimal" } | Select-Object -First 1
+          if (-not $file) { throw "No minimal windows64 file" }
+          "CEF_FILE_NAME=$($file.name)" | Out-File -Append $env:GITHUB_ENV
+          "CEF_FILE_SIZE=$($file.size)" | Out-File -Append $env:GITHUB_ENV
+          "CEF_FILE_SHA1=$($file.sha1)" | Out-File -Append $env:GITHUB_ENV
+          Write-Host "Index OK: $($file.name) $($file.size) bytes sha1 $($file.sha1) elapsed $(((Get-Date)-$stepStart).TotalSeconds)s"
+
+      - name: CEF download
+        shell: pwsh
+        timeout-minutes: 12
+        run: |
+          $stepStart = Get-Date
+          Write-Host "Cache hit: ${{ steps.cef-cache.outputs.cache-hit }}"
           if (Test-Path cef.tar.bz2) {
-            Write-Host "Using cached $($file.name) ($((Get-Item cef.tar.bz2).Length) bytes)"
+            Write-Host "Cached file $((Get-Item cef.tar.bz2).Length) bytes"
           } else {
-            Write-Host "Downloading $($file.name) ($($file.size) bytes)"
-            # NOTE: [System.Web.HttpUtility] is not available in pwsh 7 on
-            # the runner (that was the 24s failure). EscapeDataString is.
-            $url = "https://cef-builds.spotifycdn.com/" +
-              [uri]::EscapeDataString($file.name)
-            curl.exe -L --fail --retry 3 --retry-delay 5 -o cef.tar.bz2 $url
+            $url = "https://cef-builds.spotifycdn.com/" + [uri]::EscapeDataString($env:CEF_FILE_NAME)
+            Write-Host "Downloading $url"
+            curl.exe -L --fail --retry 3 --retry-delay 5 --connect-timeout 30 --max-time 600 --speed-limit 10240 --speed-time 60 -o cef.tar.bz2 $url
             if ($LASTEXITCODE -ne 0) { throw "CEF download failed ($LASTEXITCODE)" }
           }
+          Write-Host "Download done $((Get-Item cef.tar.bz2).Length) bytes elapsed $(((Get-Date)-$stepStart).TotalSeconds)s"
+
+      - name: CEF SHA1 verify
+        shell: pwsh
+        timeout-minutes: 5
+        run: |
+          $stepStart = Get-Date
           $sha1 = (Get-FileHash cef.tar.bz2 -Algorithm SHA1).Hash.ToLower()
-          Write-Host "SHA1 expected $($file.sha1) actual $sha1"
-          if ($sha1 -ne $file.sha1.ToLower()) { throw "CEF SHA1 mismatch" }
-          tar -xf cef.tar.bz2
+          Write-Host "SHA1 expected $env:CEF_FILE_SHA1 actual $sha1 elapsed $(((Get-Date)-$stepStart).TotalSeconds)s"
+          if ($sha1 -ne $env:CEF_FILE_SHA1.ToLower()) { throw "CEF SHA1 mismatch" }
+
+      - name: CEF extract
+        shell: pwsh
+        timeout-minutes: 10
+        run: |
+          $stepStart = Get-Date
+          tar -xvf cef.tar.bz2 > extract.log
           if ($LASTEXITCODE -ne 0) { throw "CEF extract failed ($LASTEXITCODE)" }
-          $dir = Get-ChildItem -Directory -Filter "cef_binary_*" |
-            Select-Object -First 1
+          Write-Host "Extracted $((Get-Content extract.log).Count) entries elapsed $(((Get-Date)-$stepStart).TotalSeconds)s"
+          $dir = Get-ChildItem -Directory -Filter "cef_binary_*" | Select-Object -First 1
+          if (-not $dir) { throw "No cef_binary_* directory after extract" }
           Move-Item $dir.FullName "cef-spike/cef"
-          # Keep cef.tar.bz2 in place so actions/cache can save it.
-          $elapsed = (Get-Date) - $stepStart
-          Write-Host "Step finished: $((Get-Date).ToString('o')) elapsed $($elapsed.TotalSeconds)s"
+          Write-Host "Moved to cef-spike/cef total elapsed $(((Get-Date)-$stepStart).TotalSeconds)s"
 
       - name: Configure (Visual Studio 2022, x64)
         shell: pwsh
