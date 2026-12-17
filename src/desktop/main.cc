@@ -2,7 +2,12 @@
 // real content browser views. Midnight/Cloud/Electric Violet themes,
 // PawShield sidebar + tool dock, sounds, launch animation (in ui.html).
 // Original code. Tagline: Browse safe. Stay private.
+#include <algorithm>
+#include <cctype>
 #include <cstdio>
+#include <cstdint>
+#include <iterator>
+#include <utility>
 #include <cstdlib>
 #include <fstream>
 #include <set>
@@ -25,6 +30,11 @@
 #include <unistd.h>
 #endif
 #include "include/cef_app.h"
+#include "include/cef_auth_callback.h"
+#include "include/cef_devtools_message_observer.h"
+#include "include/cef_registration.h"
+#include "include/cef_request.h"
+#include "include/cef_request_context.h"
 #include "include/cef_browser.h"
 #include "include/cef_client.h"
 #include "include/cef_path_util.h"
@@ -738,10 +748,10 @@ class Client : public CefClient, public CefLifeSpanHandler,
       return;
     }
     if (g_shell_ids.count(b->GetIdentifier())) return;
-    for (auto& t : g_tabs)
-      if (t.view->GetBrowser() &&
-          t.view->GetBrowser()->GetIdentifier() == b->GetIdentifier())
-        t.title = title.ToString();
+    for (auto& tab : g_tabs)
+      if (tab.view->GetBrowser() &&
+          tab.view->GetBrowser()->GetIdentifier() == b->GetIdentifier())
+        tab.title = title.ToString();
     Broadcast();
   }
   void OnLoadEnd(CefRefPtr<CefBrowser> b, CefRefPtr<CefFrame> f, int) override {

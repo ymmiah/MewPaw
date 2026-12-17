@@ -36,7 +36,17 @@ target_compile_definitions(mewpaw PRIVATE ${CEF_COMPILER_DEFINES})
 target_compile_options(mewpaw PRIVATE ${CEF_COMPILER_FLAGS}
   $<$<CONFIG:Debug>:${CEF_COMPILER_FLAGS_DEBUG}>
   $<$<CONFIG:Release>:${CEF_COMPILER_FLAGS_RELEASE}>)
-if(WIN32)
+if(APPLE)
+  # macOS CEF ships as a framework, not libcef.so (the Linux branch
+  # below); linking libcef.so here was the macOS build #1 failure.
+  target_link_libraries(mewpaw libcef_dll_wrapper
+    "${CEF_BINARY_DIR_RELEASE}/Chromium Embedded Framework.framework/Chromium Embedded Framework"
+    ${CEF_STANDARD_LIBS})
+  set_target_properties(mewpaw PROPERTIES
+    BUILD_RPATH "@executable_path/../Frameworks"
+    INSTALL_RPATH "@executable_path/../Frameworks"
+    MACOSX_RPATH TRUE)
+elseif(WIN32)
   target_link_libraries(mewpaw libcef_dll_wrapper ${CEF_LIB_RELEASE} ${CEF_STANDARD_LIBS} winmm)
 else()
   target_link_libraries(mewpaw libcef_dll_wrapper ${CEF_BINARY_DIR}/libcef.so ${CEF_STANDARD_LIBS})

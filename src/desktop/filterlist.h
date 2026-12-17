@@ -20,7 +20,7 @@
 
 namespace mewpaw {
 inline std::string FLow(std::string s) {
-  for (char& c : s) c = tolower((unsigned char)c);
+  for (char& c : s) c = (char)tolower((unsigned char)c);
   return s;
 }
 inline std::string FHost(const std::string& u) {
