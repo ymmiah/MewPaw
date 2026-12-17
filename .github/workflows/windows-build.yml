@@ -5,6 +5,7 @@ on:
   push:
     paths:
       - "cef-spike/**"
+      - "src/desktop/**"
       - ".github/workflows/windows-build.yml"
 
 env:
@@ -104,7 +105,7 @@ jobs:
         shell: pwsh
         timeout-minutes: 10
         run: |
-          cmake -S cef-spike -B cef-spike/build -G "Visual Studio 17 2022" -A x64
+          cmake -S src/desktop -B cef-spike/build -DCEF_ROOT=$PWD/cef-spike/cef -G "Visual Studio 17 2022" -A x64
           if ($LASTEXITCODE -ne 0) { throw "CMake configure failed ($LASTEXITCODE)" }
 
       - name: Build Release
@@ -118,20 +119,20 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force stage | Out-Null
-          Copy-Item cef-spike/build/Release/mewpaw_cef_spike.exe stage/
+          Copy-Item cef-spike/build/Release/mewpaw.exe stage/
           Copy-Item cef-spike/cef/Release/* stage/ -Recurse `
             -Exclude *.lib,*.exp
           Copy-Item cef-spike/cef/Resources/* stage/ -Recurse
           Copy-Item cef-spike/demo.html stage/
+          Copy-Item src/desktop/ui.html,src/desktop/start.html,src/desktop/logo.png,src/desktop/logo.webp stage/
+          Copy-Item app/assets/mewpaw-launch.wav,app/assets/mewpaw-launch-long.wav,app/assets/mewpaw-security-alert.wav,app/assets/mewpaw-update-ready.wav stage/
           Copy-Item cef-spike/cef/LICENSE.txt stage/CEF-LICENSE.txt
           Copy-Item cef-spike/cef/CREDITS.html stage/CEF-CREDITS.html
           @"
-          MewPaw CEF spike - Windows build
-          Run: mewpaw_cef_spike.exe demo.html screenshot.ppm
-          Per-site PawShield toggle test:
-            set PAWSHIELD_TRACKING=off  (then run again; blocked=0)
-          This is the engine spike (windowless render + hooks test),
-          not the finished browser. See cef-spike/SPIKE-REPORT.md.
+          MewPaw desktop MVP - Windows build
+          Run: mewpaw.exe
+          Branded shell: tabs, rounded address bar, PawShield pill/sidebar, tool dock, three themes, sounds.
+          MVP: production sandbox and full filter lists are open items.
           "@ | Set-Content stage/README.txt
           $stageBytes = (Get-ChildItem stage -Recurse -File |
             Measure-Object Length -Sum).Sum
@@ -141,6 +142,6 @@ jobs:
       # (slow on large CEF binaries).
       - uses: actions/upload-artifact@v4
         with:
-          name: mewpaw-cef-spike-windows-x64
+          name: mewpaw-desktop-windows-x64
           path: stage
           if-no-files-found: error
