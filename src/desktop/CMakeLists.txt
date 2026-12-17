@@ -44,17 +44,61 @@ else()
 endif()
 add_dependencies(mewpaw libcef_dll_wrapper)
 
-# Branded shell + same logo + sounds beside the executable.
+# Branded shell beside the executable. ui.html/start.html are text and
+# always in the repo, so those copies stay required.
 add_custom_command(TARGET mewpaw POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_if_different
     ${CMAKE_CURRENT_SOURCE_DIR}/ui.html
     ${CMAKE_CURRENT_SOURCE_DIR}/start.html
-    ${CMAKE_CURRENT_SOURCE_DIR}/logo.png
-    ${CMAKE_CURRENT_SOURCE_DIR}/logo.webp
-    $<TARGET_FILE_DIR:mewpaw>
-  COMMAND ${CMAKE_COMMAND} -E copy_if_different
-    ${CMAKE_CURRENT_SOURCE_DIR}/../../app/assets/mewpaw-launch.wav
-    ${CMAKE_CURRENT_SOURCE_DIR}/../../app/assets/mewpaw-launch-long.wav
-    ${CMAKE_CURRENT_SOURCE_DIR}/../../app/assets/mewpaw-security-alert.wav
-    ${CMAKE_CURRENT_SOURCE_DIR}/../../app/assets/mewpaw-update-ready.wav
     $<TARGET_FILE_DIR:mewpaw>)
+
+# Logo + sounds are binary assets uploaded separately, so a fresh
+# checkout may not have them under src/desktop yet. They are optional:
+# copy what exists, warn about the rest, and never fail the build for a
+# missing optional asset (the app already tolerates their absence).
+set(_MEWPAW_OPTIONAL_ASSETS "")
+
+# logo.webp: prefer a copy beside the sources, else the canonical
+# branding asset in app/assets (present in the repo).
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/logo.webp")
+  list(APPEND _MEWPAW_OPTIONAL_ASSETS
+    "${CMAKE_CURRENT_SOURCE_DIR}/logo.webp")
+elseif(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../app/assets/logo.webp")
+  list(APPEND _MEWPAW_OPTIONAL_ASSETS
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../app/assets/logo.webp")
+else()
+  message(WARNING
+    "MewPaw: logo.webp not found in src/desktop or app/assets; "
+    "building without it.")
+endif()
+
+# logo.png (window icon): copy only if it exists; never generate or
+# require it here.
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/logo.png")
+  list(APPEND _MEWPAW_OPTIONAL_ASSETS
+    "${CMAKE_CURRENT_SOURCE_DIR}/logo.png")
+else()
+  message(WARNING
+    "MewPaw: src/desktop/logo.png not present; "
+    "building without the window icon.")
+endif()
+
+# Sounds: same rule, each checked on its own.
+foreach(_sound mewpaw-launch.wav mewpaw-launch-long.wav
+               mewpaw-security-alert.wav mewpaw-update-ready.wav)
+  if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../app/assets/${_sound}")
+    list(APPEND _MEWPAW_OPTIONAL_ASSETS
+      "${CMAKE_CURRENT_SOURCE_DIR}/../../app/assets/${_sound}")
+  else()
+    message(WARNING
+      "MewPaw: app/assets/${_sound} not present; building without it.")
+  endif()
+endforeach()
+
+if(_MEWPAW_OPTIONAL_ASSETS)
+  add_custom_command(TARGET mewpaw POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+      ${_MEWPAW_OPTIONAL_ASSETS}
+      $<TARGET_FILE_DIR:mewpaw>
+    COMMENT "Copying MewPaw logo/sounds beside the executable")
+endif()
