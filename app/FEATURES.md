@@ -22,7 +22,7 @@ tested on real platforms. Evidence = test names in `tests/v1.test.js`
 | Clean file passes quarantine | v1: clean pdf ok |
 | Video policy: protected stream refused | v1: video protected refused, supported allowed |
 | Segmented sim tick / pause | v1: tick completes to quarantine, paused does not tick |
-| Fingerprint bucketing + letterbox | v1: bucket cores/memory, letterbox rounds |
+| Fingerprint Strong/Maximum | Desktop: per-site levels, canvas/WebGL/audio noise or block, generic GPU, font/language/hardware bucketing, battery/sensors off, timer coarsen, WebRTC guard/off, letterbox+UTC+click-to-play Maximum, JS-off per site, measured test page 66→72→77; JS injection detectable, true farbling needs fork (docs/FINGERPRINT.md) |
 | Fingerprint score + deductions | v1: assess deductions, minimal signals |
 | Three themes + tokens + PawShield levels | smoke: theme/token/level checks |
 | Assets (logo, sounds, update video) present | smoke: file checks |

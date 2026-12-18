@@ -302,6 +302,20 @@ h3{font-size:13px;margin:16px 0 9px;color:var(--muted);text-transform:uppercase;
   <p id="updateStatus">Signed updates only: signature and hash are verified before anything is offered, and nothing installs silently.</p>
   <button class="act" style="width:100%" onclick="send('update-check')">Check for signed updates</button>
  </div>
+<div class="vault" id="fingerprintBox">
+  <h4><svg class="ic" aria-hidden="true"><use href="#i-fingerprint"/></svg> Fingerprint protection</h4>
+  <p id="fpStatus">Level for this site: standard</p>
+  <div class="row"><button class="act" onclick="send('fp-level|standard')">Standard</button>
+  <button class="act" onclick="send('fp-level|strong')">Strong</button>
+  <button class="act" onclick="send('fp-level|maximum')">Maximum</button></div>
+  <div class="row"><button class="act" onclick="send('fp-global|standard')">Everywhere: Standard</button>
+  <button class="act" onclick="send('fp-global|strong')">Strong</button>
+  <button class="act" onclick="send('fp-global|maximum')">Maximum</button></div>
+  <div class="row"><button class="act" id="fpJsBtn" onclick="send('fp-jsoff')">JavaScript off for this site</button>
+  <button class="act" onclick="send('fp-test')">Fingerprint test page</button></div>
+  <p>Strong: per-site canvas/WebGL/audio noise, generic GPU, font/language/hardware bucketing, battery/sensors off, WebRTC host addresses hidden. Maximum adds readback blocking, letterboxed window, UTC timezone, WebRTC off, click-to-play — sites may break. Injected protection is detectable by a determined site; true engine farbling needs a Chromium fork.</p>
+  <p id="fpMsg"></p>
+ </div>
 <div class="vault" id="settingsBox">
   <h4><svg class="ic" aria-hidden="true"><use href="#i-settings"/></svg> Settings</h4>
   <p>Theme, dock, sounds and protection — same on every operating system.</p>
@@ -496,7 +510,7 @@ window.mewpawState=s=>{
  tb.innerHTML=icon(s.tracking?'shield':'alert','ic sm')+(s.tracking?' Tracking protection ON for this site — tap to turn off':' Tracking protection OFF for this site — tap to turn on');
  tb.classList.toggle('off',!s.tracking);
  document.getElementById('cookies').textContent=s.tracking?'Protected':'Off';
- document.getElementById('finger').textContent=s.tracking?'Protected':'Off';
+ document.getElementById('finger').textContent=s.tracking?(s.fpLevel||'standard'):'Off';const fp=document.getElementById('fpStatus');if(fp)fp.textContent='Level for this site: '+(s.fpLevel||'standard')+' · everywhere: '+(s.fpGlobal||'standard')+(s.fpJsOff?' · JavaScript OFF':'');const fm=document.getElementById('fpMsg');if(fm)fm.textContent=s.fpMsg||'';const fj=document.getElementById('fpJsBtn');if(fj)fj.textContent=s.fpJsOff?'JavaScript back on for this site':'JavaScript off for this site';
  document.getElementById('toast').textContent=s.toast||'';
  const tp=document.getElementById('toolPanel');
  tp.classList.toggle('on',!!s.toolTitle);

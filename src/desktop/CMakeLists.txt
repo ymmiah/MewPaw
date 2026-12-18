@@ -168,6 +168,7 @@ add_custom_command(TARGET mewpaw POST_BUILD
     ${CMAKE_CURRENT_SOURCE_DIR}/start.html
     ${CMAKE_CURRENT_SOURCE_DIR}/interstitial.html
     ${CMAKE_CURRENT_SOURCE_DIR}/agent-demo.html
+    ${CMAKE_CURRENT_SOURCE_DIR}/fingerprint-test.html
     $<TARGET_FILE_DIR:mewpaw>)
 add_custom_command(TARGET mewpaw POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E make_directory

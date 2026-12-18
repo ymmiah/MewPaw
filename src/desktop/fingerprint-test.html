@@ -1,0 +1,70 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<title>MewPaw fingerprint test</title>
+<style>
+:root{--bg:#0D1117;--panel:#161b26;--text:#F3F4F6;--muted:#9aa4b2;--violet:#8B5CF6;--violet2:#a78bfa;--border:#262d3d}
+body{background:var(--bg);color:var(--text);font-family:system-ui,sans-serif;margin:0;padding:28px;max-width:860px;margin-inline:auto}
+h1{font-size:26px}h1 span{color:var(--violet2)}p{color:var(--muted);line-height:1.6}
+.card{background:var(--panel);border:1px solid var(--border);border-radius:16px;padding:18px;margin:16px 0}
+.score{font-size:52px;font-weight:800;color:var(--violet2)}
+table{width:100%;border-collapse:collapse;font-size:14px}
+td{padding:8px 6px;border-bottom:1px solid var(--border);vertical-align:top;word-break:break-word}
+td:first-child{color:var(--muted);width:190px}.bad{color:#f87171}.good{color:#4ade80}
+button{background:var(--violet);color:#fff;border:0;border-radius:10px;padding:10px 18px;font-weight:700;cursor:pointer}
+</style></head><body>
+<h1><span>MewPaw</span> fingerprint test</h1>
+<p>Real values measured in this page, right now — nothing faked. Change the
+PawShield level for this site in the sidebar (Standard / Strong / Maximum),
+reload, and measure again to see the before/after. Injected protection is
+detectable by a determined site; true engine farbling needs a Chromium fork
+(see docs/FINGERPRINT.md). Maximum may break sites: UTC timezone,
+letterboxed window, WebRTC off, click-to-play media.</p>
+<div class="card"><div class="score" id="score">–</div>
+<div id="level"></div><p id="note"></p>
+<button onclick="measure()">Measure again</button></div>
+<div class="card"><table id="rows"></table></div>
+<script>
+function hash(s){let h=5381;for(let i=0;i<s.length;i++)h=((h<<5)+h+s.charCodeAt(i))>>>0;return h.toString(16)}
+async function measure(){
+  const rows=[];let d=0;
+  const add=(label,value,points)=>{rows.push([label,value,points]);d+=points};
+  const ua=navigator.userAgent;
+  add('User agent',ua,ua.length>60?5:2);
+  add('Language(s)',navigator.language+' / '+(navigator.languages||[]).join(','),
+      (navigator.languages||[]).length>1?4:1);
+  add('Window',innerWidth+'×'+innerHeight,
+      (innerWidth%200||innerHeight%100)?6:2);
+  add('Screen',screen.width+'×'+screen.height+' depth '+screen.colorDepth,0);
+  add('CPU cores',String(navigator.hardwareConcurrency??'hidden'),
+      [2,4,8,16].includes(navigator.hardwareConcurrency)?1:4);
+  add('Device memory',navigator.deviceMemory?navigator.deviceMemory+' GB':'hidden',
+      navigator.deviceMemory>8?4:navigator.deviceMemory?1:0);
+  let tz='';try{tz=Intl.DateTimeFormat().resolvedOptions().timeZone}catch(e){}
+  add('Timezone',tz+' (offset '+new Date().getTimezoneOffset()+')',tz&&tz!=='UTC'?5:0);
+  const c=document.createElement('canvas');c.width=240;c.height=60;
+  const x=c.getContext('2d');x.font='16px Arial';x.fillText('MewPaw 🐾 123',8,30);
+  x.fillStyle='rgba(139,92,246,.7)';x.fillRect(10,36,120,14);
+  const ch=hash(c.toDataURL());
+  add('Canvas hash',ch,8);
+  let gpu='hidden';
+  try{const gl=document.createElement('canvas').getContext('webgl');
+    const ext=gl.getExtension('WEBGL_debug_renderer_info');
+    gpu=ext?gl.getParameter(ext.UNMASKED_RENDERER_WEBGL):gl.getParameter(gl.RENDERER);}catch(e){}
+  add('GPU renderer',gpu,gpu.includes('Generic')?0:6);
+  add('Pixel ratio',String(devicePixelRatio),devicePixelRatio!==1?2:0);
+  add('Battery API',navigator.getBattery?'exposed':'off',navigator.getBattery?3:0);
+  add('WebRTC',window.RTCPeerConnection?'available':'off',0);
+  add('Fonts check (rare font)',document.fonts.check('16px "Comic Sans MS"')?'present':'absent/capped',0);
+  add('Touch points',String(navigator.maxTouchPoints),0);
+  const score=Math.max(0,100-d);
+  document.getElementById('score').textContent=score+' / 100';
+  document.getElementById('level').textContent=
+    'PawShield injection: '+(window.__mewpawFp||'standard (network reduction only)');
+  document.getElementById('note').textContent=
+    'Estimate from visible signals only — real fingerprinting uses far more.';
+  document.getElementById('rows').innerHTML=rows.map(r=>
+    '<tr><td>'+r[0]+'</td><td>'+String(r[1]).replace(/</g,'&lt;')+
+    '</td><td class="'+(r[2]?'bad':'good')+'">'+(r[2]?'-'+r[2]:'ok')+'</td></tr>').join('');
+  document.title='MEWPAW_FP_SCORE:'+score+':'+(window.__mewpawFp||'standard');
+}
+measure();
+</script></body></html>

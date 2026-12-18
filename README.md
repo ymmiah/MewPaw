@@ -121,7 +121,7 @@ place.
 | 🎣 **Anti-phishing** | Lookalike-domain detection, newly-registered-domain warnings, plain-language warning page with one tap to the real site |
 | ⬇️ **Download manager** | Segmented downloads, search/filter/sort, bulk pause/resume/cancel, mirrors with automatic fallback, import/export lists, category rules, open file/folder, copy link/hash, ETA, aggregate bandwidth graph, quarantine verdict before release |
 | 🎬 **Download video** | Floating popup on supported media with quality/audio/subtitle choices; protected streams refused plainly, no circumvention |
-| 🖐️ **Fingerprint reduction** | Bucketed hardware signals, trimmed identity signals, built-in fingerprint test showing what sites see |
+| 🖐️ **Fingerprint reduction** | Per-site Strong/Maximum: canvas/WebGL/audio noise or block, generic GPU, bucketed hardware, letterbox/UTC/WebRTC-off Maximum, measured test page (66→72→77); injected protection is detectable, true farbling needs an engine fork |
 | 🤖 **AutoMoto built in** | Typed tools only, separate sandbox profile, approval before submit/pay/send/delete/upload, audit replay |
 | 🗣️ **MAP agent language** | Agents talk in a typed, encrypted protocol the owner can always audit |
 | 🔖 **Library + sync** | Bookmarks with folders, history, omnibox suggestions, session restore, private tabs never recorded; end-to-end encrypted sync, no account, vault excluded |

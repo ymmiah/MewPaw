@@ -85,6 +85,7 @@
 #include "security.h"
 #include "../map/session.h"
 #include "sync.h"
+#include "fingerprint.h"
 
 static mewpaw::PawShield g_shield;
 static std::string g_start_url;
@@ -111,6 +112,9 @@ static const char* kDefaultFilterUrl =
 static bool g_rdap_enabled = true;  // settings rdap=off disables
 static mewpaw::RdapCache g_rdap_cache;
 static std::set<std::string> g_rdap_inflight;
+static mewpaw::FpStore g_fp;
+static uint32_t g_fp_salt = 0;
+static std::string g_fp_msg;
 static std::string g_domain_age_label = "Domain age: not checked yet";
 static std::string g_rdap_demo_domain;  // --rdap-demo=<domain>
 static std::string g_tool_title, g_tool_body;  // sidebar tool output
@@ -247,7 +251,10 @@ static void SaveSettings() {
     << "\nfilter_version_seen=" << g_filter_version_seen
     << "\nrdap=" << (g_rdap_enabled ? "on" : "off")
     << "\nvault_failures=" << g_vault_failures
-    << "\nvault_lockout_until=" << g_vault_lockout_until << "\n";
+    << "\nvault_lockout_until=" << g_vault_lockout_until
+    << "\nfp_level=" << mewpaw::FpLevelName(g_fp.global)
+    << "\nfp_sites=" << g_fp.SerialiseSites()
+    << "\nfp_jsoff=" << g_fp.SerialiseJsOff() << "\n";
 }
 static void LoadSettings() {
   g_dl_speed_kbps = 0; g_dl_sched_start = -1; g_dl_sched_end = -1;
@@ -275,6 +282,9 @@ static void LoadSettings() {
     if (line.rfind("rdap=", 0) == 0) g_rdap_enabled = line.substr(5) != "off";
     if (line.rfind("vault_failures=", 0) == 0) g_vault_failures = atoi(line.substr(15).c_str());
     if (line.rfind("vault_lockout_until=", 0) == 0) g_vault_lockout_until = atoll(line.substr(20).c_str());
+    if (line.rfind("fp_level=", 0) == 0) mewpaw::FpParseLevel(line.substr(9), &g_fp.global);
+    if (line.rfind("fp_sites=", 0) == 0) g_fp.LoadSites(line.substr(9));
+    if (line.rfind("fp_jsoff=", 0) == 0) g_fp.LoadJsOff(line.substr(9));
     if (line.rfind("video_off=", 0) == 0) {
       std::string rest = line.substr(10); size_t pp = 0;
       while (pp < rest.size()) { auto c = rest.find(',', pp);
@@ -577,6 +587,10 @@ static void Broadcast() {
      << ",analytics:" << g_shield.analytics_count
      << ",advertising:" << g_shield.advertising_count
      << ",third:" << g_shield.thirdparty_count
+     << ",fpLevel:\"" << mewpaw::FpLevelName(g_fp.For(ActiveHost()))
+     << "\",fpGlobal:\"" << mewpaw::FpLevelName(g_fp.global)
+     << "\",fpJsOff:" << (g_fp.JsOffFor(ActiveHost()) ? "true" : "false")
+     << ",fpMsg:\"" << JsonEscape(g_fp_msg) << "\""
      << ",tracking:" << (g_shield.TrackingEnabledFor(ActiveHost()) ? "true" : "false")
      << ",muted:" << (g_muted ? "true" : "false")
      << ",dock:" << (g_dock_visible ? "true" : "false")
@@ -707,6 +721,7 @@ static void Broadcast() {
   if (!g_scroll_to.empty()) { js << "document.getElementById(\"" << g_scroll_to << "\")?.scrollIntoView({behavior:'smooth'});"; g_scroll_to.clear(); }
   if (g_agent_demo) js << "document.getElementById(\"agentBox\")?.scrollIntoView();";
   if (getenv("MEWPAW_DL_DEMO")) js << "document.getElementById(\"downloadsBox\")?.scrollIntoView();";
+  if (getenv("MEWPAW_FP_DEMO")) js << "document.getElementById(\"fingerprintBox\")?.scrollIntoView();";
   if (getenv("MEWPAW_LIB_DEMO")) js << "document.getElementById(\"libraryBox\")?.scrollIntoView();";
   for (auto& sb : g_shell_browsers)
     if (sb) sb->GetMainFrame()->ExecuteJavaScript(js.str(), sb->GetMainFrame()->GetURL(), 0);
@@ -720,6 +735,7 @@ static void ShowTab(int idx) {
   Broadcast();
 }
 void AddTab(const std::string& url);
+void AddTabJs(const std::string& url, bool js_off);
 void AddPrivateTab();
 
 struct DockAnimTask : CefTask {
@@ -2647,6 +2663,45 @@ class ShellHandler : public CefMessageRouterBrowserSide::Handler {
       g_sidebar = !g_sidebar;
       if (g_sidebar_view) g_sidebar_view->SetVisible(g_sidebar);
       if (g_window) g_window->Layout();
+    } else if (action == "fp-level" || action == "fp-global") {
+      mewpaw::FpLevel lvl;
+      if (mewpaw::FpParseLevel(arg, &lvl)) {
+        if (action == "fp-global") {
+          g_fp.global = lvl;
+          g_fp_msg = "Fingerprint level everywhere: " + arg +
+              (lvl == mewpaw::FpLevel::Maximum
+                   ? ". Maximum may break sites (UTC, letterbox, "
+                     "WebRTC off, click-to-play)."
+                   : ". Reload to apply.");
+        } else {
+          std::string host = ActiveHost();
+          if (!host.empty()) g_fp.sites[host] = lvl;
+          g_fp_msg = "Fingerprint level for " + host + ": " + arg +
+                     ". Reload to apply.";
+        }
+        SaveSettings();
+        if (b) {
+          CefRefPtr<CefProcessMessage> msg =
+              CefProcessMessage::Create("mewpaw-fp");
+          msg->GetArgumentList()->SetString(
+              0, mewpaw::FpSwitchValue(g_fp, g_fp_salt));
+          b->GetMainFrame()->SendProcessMessage(PID_RENDERER, msg);
+          b->Reload();
+        }
+      }
+    } else if (action == "fp-jsoff") {
+      std::string host = ActiveHost();
+      bool off = !g_fp.JsOffFor(host);
+      g_fp.js_off[host] = off;
+      SaveSettings();
+      g_fp_msg = off ? "JavaScript OFF for " + host +
+                           " — reopened in a new tab. Many sites "
+                           "will not work."
+                     : "JavaScript back on for " + host + ".";
+      if (b) AddTabJs(b->GetMainFrame()->GetURL().ToString(), off);
+    } else if (action == "fp-test") {
+      AddTab(FileUrl(FindAsset("fingerprint-test.html")));
+      g_scroll_to = "fingerprintBox";
     } else if (action == "toggle-tracking") {
       std::string host = ActiveHost();
       bool on = !g_shield.TrackingEnabledFor(host);
@@ -2709,6 +2764,28 @@ class ResourceHandler : public CefResourceRequestHandler {
   ReturnValue OnBeforeResourceLoad(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>,
       CefRefPtr<CefRequest> req, CefRefPtr<CefCallback>) override {
     std::string url = req->GetURL().ToString();
+    {  // Fingerprint network reduction: strip client hints, trim
+       // Accept-Language to one language in Strong/Maximum.
+      mewpaw::FpLevel lvl = g_fp.For(top_);
+      CefRequest::HeaderMap headers;
+      req->GetHeaderMap(headers);
+      bool changed = false;
+      for (auto it = headers.begin(); it != headers.end();) {
+        std::string name = mewpaw::FLow(it->first.ToString());
+        if (mewpaw::FpStripHeader(name, lvl)) {
+          it = headers.erase(it); changed = true;
+        } else if (name == "accept-language" &&
+                   lvl != mewpaw::FpLevel::Standard) {
+          std::string v = it->second.ToString();
+          size_t comma = v.find(',');
+          if (comma != std::string::npos) {
+            it->second = v.substr(0, comma); changed = true;
+          }
+          ++it;
+        } else ++it;
+      }
+      if (changed) req->SetHeaderMap(headers);
+    }
     bool blocked = g_shield.ShouldBlock(url, top_);
     if (g_net_log.size() > 300) g_net_log.erase(g_net_log.begin(), g_net_log.begin() + 100);
     const char* types[] = {"main","subframe","stylesheet","script","image",
@@ -2983,6 +3060,18 @@ class Client : public CefClient, public CefLifeSpanHandler,
   }
   void OnTitleChange(CefRefPtr<CefBrowser> b, const CefString& title) override {
     std::string t = title.ToString();
+    if (t.rfind("MEWPAW_FP_SCORE:", 0) == 0 &&
+        b->GetMainFrame()->GetURL().ToString().find(
+            "/fingerprint-test.html") != std::string::npos &&
+        b->GetMainFrame()->GetURL().ToString().rfind("file://", 0) == 0) {
+      // Only our bundled test page (file://) may report a score;
+      // web pages cannot forge it into the log/UI.
+      printf("FPTEST %s\n", t.c_str() + 16); fflush(stdout);
+      g_fp_msg = "Fingerprint test measured: " + t.substr(16) +
+                 " (score:level). Reload after changing level.";
+      Broadcast();
+      return;
+    }
     if (t.rfind(TitlePrefix("AGENT"), 0) == 0) {
       if (g_agent_tab<0||g_agent_tab>=(int)g_tabs.size()||!g_tabs[g_agent_tab].view->GetBrowser()||g_tabs[g_agent_tab].view->GetBrowser()->GetIdentifier()!=b->GetIdentifier()) return;
       g_agent_page = UrlDecode(t.substr(TitlePrefix("AGENT").size()));
@@ -3099,9 +3188,28 @@ class Client : public CefClient, public CefLifeSpanHandler,
         tab.title = title.ToString();
     Broadcast();
   }
+  void OnLoadStart(CefRefPtr<CefBrowser> b, CefRefPtr<CefFrame> f,
+                   cef_transition_type_t) override {
+    if (g_shell_ids.count(b->GetIdentifier())) return;
+    std::string host = mewpaw::HostOf(f->GetURL().ToString());
+    std::string js = mewpaw::FpInjectJs(
+        g_fp.For(host), mewpaw::FpSeed(host, g_fp_salt));
+    if (!js.empty()) f->ExecuteJavaScript(js, f->GetURL(), 0);
+  }
   void OnLoadEnd(CefRefPtr<CefBrowser> b, CefRefPtr<CefFrame> f, int) override {
     if (!f->IsMain()) return;
     if (g_shell_ids.count(b->GetIdentifier())) { Broadcast(); return; }
+    {  // Re-assert after load (guard makes it idempotent).
+      std::string host = mewpaw::HostOf(f->GetURL().ToString());
+      std::string js = mewpaw::FpInjectJs(
+          g_fp.For(host), mewpaw::FpSeed(host, g_fp_salt));
+      if (!js.empty()) {
+        f->ExecuteJavaScript(js, f->GetURL(), 0);
+        printf("FINGERPRINT level=%s host=%s\n",
+               mewpaw::FpLevelName(g_fp.For(host)).c_str(), host.c_str());
+        fflush(stdout);
+      }
+    }
     // Cosmetic filtering: hide elements matching filter-list selectors.
     {
       auto selectors = g_shield.CosmeticSelectors(
@@ -3200,6 +3308,18 @@ void AddTab(const std::string& url) {
   g_content->GetLayout()->AsBoxLayout()->SetFlexForView(tab.view, 1);
   ShowTab((int)g_tabs.size() - 1);
   SaveLibrary();
+}
+void AddTabJs(const std::string& url, bool js_off) {
+  CefBrowserSettings settings;
+  if (js_off) settings.javascript = STATE_DISABLED;
+  Tab tab; tab.url = url;
+  tab.view = CefBrowserView::CreateBrowserView(g_client, url, settings,
+                                               nullptr, nullptr, new ContentDelegate());
+  if (!tab.view) { g_toast = "Tab could not be created."; return; }
+  g_tabs.push_back(tab);
+  g_content->AddChildView(tab.view);
+  g_content->GetLayout()->AsBoxLayout()->SetFlexForView(tab.view, 1);
+  ShowTab((int)g_tabs.size() - 1);
 }
 void AddPrivateTab() {
   CefBrowserSettings settings;
@@ -3313,6 +3433,12 @@ class App : public CefApp, public CefBrowserProcessHandler,
   void OnBeforeCommandLineProcessing(
       const CefString& process_type,
       CefRefPtr<CefCommandLine> command_line) override {
+    if (process_type == "renderer") {
+      // Early fingerprint injection needs the level before page JS.
+      command_line->AppendSwitchWithValue(
+          "mewpaw-fp", mewpaw::FpSwitchValue(g_fp, g_fp_salt));
+      return;
+    }
     if (!process_type.empty()) return;  // browser process only
     // Strict site isolation: one renderer process per site, so a
     // compromised page cannot read another site's process memory.
@@ -3406,8 +3532,24 @@ class App : public CefApp, public CefBrowserProcessHandler,
   }
   void OnContextCreated(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame,
                         CefRefPtr<CefV8Context> context) override {
-    if (IsShellUrl(frame->GetURL().ToString()))
+    if (IsShellUrl(frame->GetURL().ToString())) {
       renderer_router_->OnContextCreated(browser, frame, context);
+      return;
+    }
+    // Fingerprint injection at context creation: before page JS.
+    if (!renderer_fp_init_) {
+      renderer_fp_init_ = true;
+      // Chromium strips unknown switches; the browser process
+      // passes the level via inherited environment instead.
+      if (const char* env = getenv("MEWPAW_FP"))
+        mewpaw::FpLoadSwitch(env, &renderer_fp_, &renderer_salt_);
+    }
+    std::string host = mewpaw::FpHostOf(frame->GetURL().ToString());
+    std::string js = mewpaw::FpInjectJs(
+        renderer_fp_.For(host),
+        mewpaw::FpSeed(host, renderer_salt_));
+    printf("FPRENDERER level=%s host=%s js=%zu\n", mewpaw::FpLevelName(renderer_fp_.For(host)).c_str(), host.c_str(), js.size()); fflush(stdout);
+    if (!js.empty()) frame->ExecuteJavaScript(js, frame->GetURL(), 0);
   }
   void OnContextReleased(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame,
                          CefRefPtr<CefV8Context> context) override {
@@ -3416,11 +3558,22 @@ class App : public CefApp, public CefBrowserProcessHandler,
   bool OnProcessMessageReceived(CefRefPtr<CefBrowser> browser,
       CefRefPtr<CefFrame> frame, CefProcessId source,
       CefRefPtr<CefProcessMessage> message) override {
+    if (message->GetName() == "mewpaw-fp") {
+      // Live level change from the browser process.
+      renderer_fp_init_ = true;
+      mewpaw::FpLoadSwitch(
+          message->GetArgumentList()->GetString(0).ToString(),
+          &renderer_fp_, &renderer_salt_);
+      return true;
+    }
     return renderer_router_->OnProcessMessageReceived(browser, frame, source, message);
   }
   IMPLEMENT_REFCOUNTING(App);
  private:
   CefRefPtr<CefMessageRouterRendererSide> renderer_router_;
+  mewpaw::FpStore renderer_fp_;
+  uint32_t renderer_salt_ = 0;
+  bool renderer_fp_init_ = false;
 };
 
 // Executable directory before CEF initialises (sandbox helper lookup).
@@ -3662,6 +3815,7 @@ int main(int argc, char* argv[]) {
     return 2;
   }
   LoadSettings();
+  g_fp_salt = (uint32_t)time(nullptr) ^ (uint32_t)std::random_device{}();
   {
     std::random_device rd;
     const char* hex = "0123456789abcdef";
@@ -3717,6 +3871,9 @@ int main(int argc, char* argv[]) {
       setenv("MEWPAW_DL_DEMO", "1", 1);
 #endif
     }
+    else if (a.rfind("--fp-level=", 0) == 0) {
+      mewpaw::FpParseLevel(a.substr(11), &g_fp.global);
+    }
     else if (a == "--agent-demo") g_agent_demo = true;
     else if (a.rfind("--agent-endpoint=", 0) == 0) g_agent_endpoint = a.substr(17);
     else if (a.rfind("--agent-task=", 0) == 0) g_agent_cli_task = a.substr(13);
@@ -3742,7 +3899,18 @@ int main(int argc, char* argv[]) {
 #endif
     }
   }
+  {  // Renderer early-injection level via inherited environment.
+    std::string fp_env = "MEWPAW_FP=" +
+        mewpaw::FpSwitchValue(g_fp, g_fp_salt);
+#ifdef _WIN32
+    _putenv(fp_env.c_str());
+#else
+    setenv("MEWPAW_FP",
+           mewpaw::FpSwitchValue(g_fp, g_fp_salt).c_str(), 1);
+#endif
+  }
   CefSettings settings;
+  CefString(&settings.user_agent) = mewpaw::FpReducedUa();
   settings.no_sandbox = !sandbox.enabled;
 #ifdef __APPLE__
   if (sandbox.enabled)
