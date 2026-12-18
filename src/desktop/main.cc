@@ -79,6 +79,7 @@
 #include "pawshield_core.h"
 #include "sandbox.h"
 #include "antiphishing.h"
+#include "rdap.h"
 #include "vault.h"
 #include "agent.h"
 #include "security.h"
@@ -100,6 +101,17 @@ static CefRefPtr<CefMessageRouterBrowserSide> g_router;
 static std::set<int> g_shell_ids;
 static std::set<std::string> g_phish_allowed;  // proceed-anyway hosts
 static std::string g_filter_url;               // settings filter_url=
+// Signed auto-update: default is the list published with the app
+// source; settings filter_url=off disables, a custom https URL
+// overrides. Unsigned/replayed lists are refused (ApplyFilterUpdate).
+static const char* kDefaultFilterUrl =
+    "https://raw.githubusercontent.com/ymmiah/MewPaw/main/"
+    "src/desktop/lists/pawshield-list.txt";
+static bool g_rdap_enabled = true;  // settings rdap=off disables
+static mewpaw::RdapCache g_rdap_cache;
+static std::set<std::string> g_rdap_inflight;
+static std::string g_domain_age_label = "Domain age: not checked yet";
+static std::string g_rdap_demo_domain;  // --rdap-demo=<domain>
 static std::string g_tool_title, g_tool_body;  // sidebar tool output
 struct NetEntry { std::string url, host, type; bool blocked=false; int status=0; };
 static std::vector<NetEntry> g_net_log;
@@ -232,6 +244,7 @@ static void SaveSettings() {
     << "\nagent_kill=" << (g_broker.kill_switch ? 1 : 0)
     << "\nhighest_update_seen=" << g_highest_update_seen
     << "\nfilter_version_seen=" << g_filter_version_seen
+    << "\nrdap=" << (g_rdap_enabled ? "on" : "off")
     << "\nvault_failures=" << g_vault_failures
     << "\nvault_lockout_until=" << g_vault_lockout_until << "\n";
 }
@@ -258,6 +271,7 @@ static void LoadSettings() {
     if (line.rfind("agent_kill=", 0) == 0) g_broker.kill_switch = line.substr(11) == "1";
     if (line.rfind("highest_update_seen=", 0) == 0) g_highest_update_seen = line.substr(20);
     if (line.rfind("filter_version_seen=", 0) == 0) g_filter_version_seen = line.substr(20);
+    if (line.rfind("rdap=", 0) == 0) g_rdap_enabled = line.substr(5) != "off";
     if (line.rfind("vault_failures=", 0) == 0) g_vault_failures = atoi(line.substr(15).c_str());
     if (line.rfind("vault_lockout_until=", 0) == 0) g_vault_lockout_until = atoll(line.substr(20).c_str());
     if (line.rfind("video_off=", 0) == 0) {
@@ -433,14 +447,32 @@ static void LoadBundledFilters() {
     }
     printf("FILTERS cache unsigned/hash mismatch - ignoring cache\n"); fflush(stdout);
   }
-  for (const char* name : {"lists/pawshield-starter.txt",
+  for (const char* name : {"lists/pawshield-list.txt",
+                           "pawshield-list.txt",
+                           "src/desktop/lists/pawshield-list.txt",
+                           "../src/desktop/lists/pawshield-list.txt",
+                           "lists/pawshield-starter.txt",
                            "pawshield-starter.txt",
                            "src/desktop/lists/pawshield-starter.txt",
                            "../src/desktop/lists/pawshield-starter.txt"}) {
     std::string path = FindAsset(name);
     std::string text = ReadFile(path);
     if (!text.empty()) {
-      int n = g_shield.LoadFilters(text, "bundled starter list");
+      bool is_signed_list =
+          std::string(name).find("pawshield-list") != std::string::npos;
+      std::string bv, bwhy;
+      if (is_signed_list &&
+          !mewpaw::VerifySignedFilterList(text, g_update_pubkey, &bv, &bwhy)) {
+        printf("FILTERS bundled signed list REJECTED (%s) - trying fallback\n",
+               bwhy.c_str());
+        fflush(stdout);
+        continue;
+      }
+      int n = g_shield.LoadFilters(
+          text, is_signed_list ? "bundled signed list v" + bv
+                               : "bundled starter list");
+      if (is_signed_list && g_filter_version_seen.empty())
+        g_filter_version_seen = bv;  // anti-replay floor
       printf("FILTERS bundled %s rules=%d cosmetic=%d version=%s\n",
              path.c_str(), n, (int)g_shield.filters.cosmetic.size(),
              g_shield.filters.version.c_str());
@@ -523,7 +555,7 @@ static void Broadcast() {
      << ",muted:" << (g_muted ? "true" : "false")
      << ",dock:" << (g_dock_visible ? "true" : "false")
      << ",verdict:\"" << (Score() >= 85 ? "Excellent" : Score() >= 60 ? "Good" : "At risk")
-     << "\",toast:\"" << JsonEscape(g_toast) << "\",toolTitle:\"" << JsonEscape(g_tool_title) << "\",toolBody:\"" << JsonEscape(g_tool_body) << "\",filterSource:\"" << JsonEscape(g_shield.filter_source) << "\",filterRules:" << (int)g_shield.filters.rules.size() << ",active:" << g_active
+     << "\",toast:\"" << JsonEscape(g_toast) << "\",toolTitle:\"" << JsonEscape(g_tool_title) << "\",toolBody:\"" << JsonEscape(g_tool_body) << "\",filterSource:\"" << JsonEscape(g_shield.filter_source) << "\",domainAge:\"" << JsonEscape(g_domain_age_label) << "\",filterRules:" << (int)g_shield.filters.rules.size() << ",active:" << g_active
      << ",vaultExists:" << (g_vault.exists ? "true" : "false")
      << ",vaultUnlocked:" << (g_vault.unlocked ? "true" : "false")
      << ",vaultMsg:\"" << JsonEscape(g_vault_msg)
@@ -806,19 +838,113 @@ struct FilterFetch : CefURLRequestClient {
   IMPLEMENT_REFCOUNTING(FilterFetch);
 };
 static void StartFilterUpdate() {
-  if (!g_filter_url.empty() && !HttpsOrLocal(g_filter_url)) { g_toast="Filter update refused: address must be https (or local)."; Broadcast(); return; }
-  if (g_filter_url.empty()) {
-    g_toast = "No filter update URL set (filter_url in settings). Bundled list in use: " +
+  std::string url = g_filter_url.empty() ? kDefaultFilterUrl : g_filter_url;
+  if (url == "off") {
+    g_toast = "Filter auto-update is off (filter_url=off). Bundled list in use: " +
               std::to_string(g_shield.filters.rules.size()) + " rules.";
     Broadcast(); return;
   }
+  if (!HttpsOrLocal(url)) { g_toast="Filter update refused: address must be https (or local)."; Broadcast(); return; }
   auto req = CefRequest::Create();
-  req->SetURL(g_filter_url);
+  req->SetURL(url);
   req->SetMethod("GET");
   CefURLRequest::Create(req, new FilterFetch(), IsolatedContext());
   g_toast = "Checking for filter list updates...";
 }
 
+
+// ---- Live domain age (RDAP) ----
+// Only the registrable domain leaves the machine; cached on disk.
+static void Broadcast();
+static std::string RdapCachePath() {
+  return UserDataDir() + "/rdap-cache.txt";
+}
+static void LoadRdapCache() {
+  g_rdap_cache.Parse(ReadFile(RdapCachePath()));
+}
+static void SaveRdapCache() {
+  WritePrivateFile(RdapCachePath(), g_rdap_cache.Serialize());
+}
+static int64_t NowDays() { return (int64_t)time(nullptr) / 86400; }
+struct RdapFetch : CefURLRequestClient {
+  std::string reg, data;
+  bool demo = false;
+  RdapFetch(std::string r, bool d) : reg(r), demo(d) {}
+  void OnDownloadData(CefRefPtr<CefURLRequest>, const void* d, size_t n) override {
+    if (data.size() < 512 * 1024) data.append((const char*)d, n);
+  }
+  void OnRequestComplete(CefRefPtr<CefURLRequest> req) override {
+    g_rdap_inflight.erase(reg);
+    int age = -1;
+    if (req->GetRequestStatus() == UR_SUCCESS) {
+      int64_t reg_days = mewpaw::RdapRegistrationDays(data);
+      age = mewpaw::AgeFromRegistration(reg_days, NowDays()).age_days;
+    }
+    g_rdap_cache.Put(reg, age, (int64_t)time(nullptr));
+    SaveRdapCache();
+    auto info = mewpaw::AgeFromRegistration(
+        age >= 0 ? NowDays() - age : -1, NowDays());
+    g_domain_age_label = reg + " - " + info.label;
+    printf("RDAP %s age_days=%d level=%s status=%d bytes=%d\n",
+           reg.c_str(), age, info.level.c_str(),
+           (int)req->GetRequestStatus(), (int)data.size());
+    fflush(stdout);
+    if (demo) { g_toast = g_domain_age_label; }
+    if (age >= 0 && age < 30) {
+      auto verdict = mewpaw::CheckPhishing("https://" + reg + "/", age);
+      if (!verdict.brand.empty() && !g_phish_allowed.count(reg)) {
+        PlaySoundFile("mewpaw-security-alert.wav");
+        g_toast = verdict.message;
+      }
+    }
+    Broadcast();
+  }
+  void OnUploadProgress(CefRefPtr<CefURLRequest>, int64_t, int64_t) override {}
+  void OnDownloadProgress(CefRefPtr<CefURLRequest>, int64_t, int64_t) override {}
+  bool GetAuthCredentials(bool, const CefString&, int, const CefString&,
+                          const CefString&, CefRefPtr<CefAuthCallback>) override {
+    return false;
+  }
+  IMPLEMENT_REFCOUNTING(RdapFetch);
+};
+static void StartRdapLookup(const std::string& registrable, bool demo) {
+  std::string url = mewpaw::RdapUrl(registrable);
+  // Test hook: localhost fixture server only, never a remote override.
+  if (const char* base = getenv("MEWPAW_RDAP_BASE"))
+    if (std::string(base).rfind("http://127.0.0.1", 0) == 0 && !url.empty())
+      url = std::string(base) + "/domain/" + registrable;
+  if (url.empty() || g_rdap_inflight.count(registrable)) return;
+  if (!g_rdap_enabled && !demo) {
+    g_domain_age_label = registrable +
+        " - Domain age: unknown (live lookup turned off in settings)";
+    return;
+  }
+  int cached_age;
+  if (!demo && g_rdap_cache.Get(registrable, (int64_t)time(nullptr),
+                                &cached_age)) {
+    auto info = mewpaw::AgeFromRegistration(
+        cached_age >= 0 ? NowDays() - cached_age : -1, NowDays());
+    g_domain_age_label = registrable + " - " + info.label + " (cached)";
+    return;
+  }
+  g_rdap_inflight.insert(registrable);
+  auto req = CefRequest::Create();
+  req->SetURL(url);
+  req->SetMethod("GET");
+  CefURLRequest::Create(req, new RdapFetch(registrable, demo),
+                        IsolatedContext());
+}
+static int CachedAgeOrFetch(const std::string& registrable) {
+  int age;
+  if (g_rdap_cache.Get(registrable, (int64_t)time(nullptr), &age)) {
+    auto info = mewpaw::AgeFromRegistration(
+        age >= 0 ? NowDays() - age : -1, NowDays());
+    g_domain_age_label = registrable + " - " + info.label + " (cached)";
+    return age;
+  }
+  StartRdapLookup(registrable, false);
+  return -1;
+}
 
 // ---- Vault + passkeys + signed updater ----
 static std::string VaultPath() { return UserDataDir() + "/vault.mewpawvault"; }
@@ -2651,7 +2777,9 @@ class Client : public CefClient, public CefLifeSpanHandler,
         return true;
       }
     }
-    auto verdict = mewpaw::CheckPhishing(url);
+    int live_age = CachedAgeOrFetch(
+        mewpaw::Registrable(mewpaw::HostOf(url)));
+    auto verdict = mewpaw::CheckPhishing(url, live_age);
     if (verdict.verdict == "block" &&
         !g_phish_allowed.count(verdict.host)) {
       PlaySoundFile("mewpaw-security-alert.wav");
@@ -2824,12 +2952,17 @@ class Client : public CefClient, public CefLifeSpanHandler,
           mewpaw::HostOf(f->GetURL().ToString()));
       if (!selectors.empty()) {
         std::string css;
-        for (size_t i = 0; i < selectors.size(); i++) {
-          if (i) css += ",";
-          css += selectors[i];
+        int used = 0;
+        for (auto& sel : selectors) {
+          if (sel.empty() || sel.size() > 200) continue;
+          if (sel.find_first_of("{};<>\\\n\r") != std::string::npos)
+            continue;
+          if (sel.find("url(") != std::string::npos) continue;
+          if (css.size() > 256 * 1024) break;
+          if (used++) css += ",";
+          css += sel;
         }
-        if (css.find("url(")!=std::string::npos || css.find('[')!=std::string::npos) css="";
-        else css += "{display:none !important}";
+        if (used) css += "{display:none !important}";
         std::string js =
             "(()=>{const s=document.createElement('style');"
             "s.id='mewpaw-cosmetic';s.textContent=" + JsString(css) +
@@ -2837,7 +2970,7 @@ class Client : public CefClient, public CefLifeSpanHandler,
             "document.title=document.title;})();";
         f->ExecuteJavaScript(js, f->GetURL(), 0);
         printf("COSMETIC injected %d selector(s) on %s\n",
-               (int)selectors.size(),
+               used,
                mewpaw::HostOf(f->GetURL().ToString()).c_str());
         fflush(stdout);
       }
@@ -3046,7 +3179,19 @@ class App : public CefApp, public CefBrowserProcessHandler,
       ApplyFilterUpdate(ReadFile(uf), sha ? sha : "", &why);
       g_toast = why;
     }
-    if (!g_filter_url.empty()) StartFilterUpdate();
+    {
+      // Daily signed auto-update: skip when a fresh cache exists.
+      std::string meta = ReadFile(FilterCachePath() + ".meta");
+      int64_t fetched = 0;
+      auto fp = meta.find("fetched_at=");
+      if (fp != std::string::npos)
+        fetched = atoll(meta.c_str() + fp + 11);
+      if (g_filter_url != "off" &&
+          (int64_t)time(nullptr) - fetched > 86400)
+        StartFilterUpdate();
+    }
+    LoadRdapCache();
+    if (!g_rdap_demo_domain.empty()) StartRdapLookup(g_rdap_demo_domain, true);
     g_client = new Client();
     CefWindow::CreateTopLevelWindow(new WindowDelegate());
   }
@@ -3328,6 +3473,8 @@ int main(int argc, char* argv[]) {
     else if (a == "--dock=shown") g_dock_visible = true;
     else if (a.rfind("--tool=", 0) == 0) g_selftest_tool = a.substr(7);
     else if (a.rfind("--filter-url=", 0) == 0) g_filter_url = a.substr(13);
+    else if (a.rfind("--rdap-demo=", 0) == 0)
+      g_rdap_demo_domain = mewpaw::Registrable(a.substr(12));
     else if (a.rfind("--update-url=", 0) == 0) g_update_url = a.substr(13);
     else if (a == "--vault-demo") {
       // Screenshot/demo only: in-memory entries, nothing written to disk.

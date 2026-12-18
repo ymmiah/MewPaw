@@ -16,6 +16,7 @@
 #include <cstdint>
 #include <cstring>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace mewpaw {
@@ -87,6 +88,26 @@ struct CosmeticRule {
 struct FilterList {
   std::vector<FilterRule> rules;
   std::vector<CosmeticRule> cosmetic;
+  // Indexes built at load: 100k+ rules must not be scanned per
+  // request. Domain rules keyed by registrable-ish rule domain;
+  // a request checks its host and each parent suffix only.
+  std::unordered_map<std::string, std::vector<int>> by_domain;
+  std::vector<int> generic_rules;  // pattern rules with no domain
+  std::unordered_map<std::string, std::vector<int>> cosmetic_by_domain;
+  std::vector<int> cosmetic_generic;
+  void BuildIndex() {
+    by_domain.clear(); generic_rules.clear();
+    cosmetic_by_domain.clear(); cosmetic_generic.clear();
+    for (int i = 0; i < (int)rules.size(); i++) {
+      if (rules[i].domain.empty()) generic_rules.push_back(i);
+      else by_domain[rules[i].domain].push_back(i);
+    }
+    for (int i = 0; i < (int)cosmetic.size(); i++) {
+      if (cosmetic[i].domains.empty()) cosmetic_generic.push_back(i);
+      else for (auto& d : cosmetic[i].domains)
+        cosmetic_by_domain[d].push_back(i);
+    }
+  }
   int skipped_regex = 0, skipped_other = 0;
   std::string version;  // from "! Version:" header if present
 
@@ -179,6 +200,7 @@ struct FilterList {
       }
       rules.push_back(r);
     }
+    BuildIndex();
     return (int)rules.size();
   }
   bool RuleMatches(const FilterRule& r, const std::string& url,
@@ -202,20 +224,46 @@ struct FilterList {
                             const std::string& top) const {
     std::string host = FHost(url);
     std::string hit;
-    for (auto& r : rules) {
-      if (!RuleMatches(r, url, host, top)) continue;
-      if (r.exception) return "";
+    auto consider = [&](const FilterRule& r) {
+      if (!RuleMatches(r, url, host, top)) return false;
+      if (r.exception) return true;  // exception wins outright
       if (hit.empty()) hit = r.category;
+      return false;
+    };
+    // Host + parent suffixes only (ads.example.com -> example.com).
+    std::string suffix = host;
+    while (true) {
+      auto it = by_domain.find(suffix);
+      if (it != by_domain.end())
+        for (int i : it->second) if (consider(rules[i])) return "";
+      auto dot = suffix.find('.');
+      if (dot == std::string::npos) break;
+      suffix = suffix.substr(dot + 1);
+      if (suffix.find('.') == std::string::npos) {
+        auto it2 = by_domain.find(suffix);
+        if (it2 != by_domain.end())
+          for (int i : it2->second) if (consider(rules[i])) return "";
+        break;
+      }
     }
+    for (int i : generic_rules) if (consider(rules[i])) return "";
     return hit;
   }
   std::vector<std::string> CosmeticSelectors(const std::string& host) const {
     std::vector<std::string> out, excluded;
-    for (auto& c : cosmetic) {
-      bool applies = c.domains.empty();
-      for (auto& d : c.domains) if (FHostMatch(host, d)) applies = true;
-      if (!applies) continue;
+    auto add = [&](int i) {
+      auto& c = cosmetic[i];
       (c.exception ? excluded : out).push_back(c.selector);
+    };
+    for (int i : cosmetic_generic) add(i);
+    std::string suffix = host;
+    while (true) {
+      auto it = cosmetic_by_domain.find(suffix);
+      if (it != cosmetic_by_domain.end())
+        for (int i : it->second) add(i);
+      auto dot = suffix.find('.');
+      if (dot == std::string::npos) break;
+      suffix = suffix.substr(dot + 1);
     }
     out.erase(std::remove_if(out.begin(), out.end(), [&](const std::string& s) {
                 return std::find(excluded.begin(), excluded.end(), s) !=

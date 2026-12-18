@@ -61,7 +61,7 @@ Evidence: `../cef-spike/SPIKE-REPORT.md`, `run-demo.log`, `run-off.log`,
 - CEF integrated into shell, video-site ad blocking, farbling, production
   sandbox helper, download/permission handlers triggered, extensions,
   codecs, DRM (passkey probe built; real-device ceremony unverified)
-- Live domain-age (RDAP), CT logs, phishing blocklists, ML classifier
+- CT logs, phishing blocklists, ML classifier
 - Reputation service (hash computation + quarantine verdict built in desktop; see README)
 - AutoMoto offline tunnel (mock), OSINT data (placeholder), screenshot
 - Sync, extensions, anonymous browsing, mobile/tablet apps
@@ -159,3 +159,19 @@ selftest against a local range/playlist server.
 
 - Icon pack: unified theme-aware SVG icons (Midnight/Cloud/Electric Violet variants), settings gear + downloads badge, no emoji/glyph icons in shell.
 - Download manager v2: search/filter/sort, bulk actions, mirrors, import/export, category rules, open file/folder, copy link/hash, ETA, aggregate graph, completion toast.
+
+## Real filter lists + live domain age (desktop, verified 2026-12-18)
+- Bundled curated signed list: 137,404 rules (115,627 network +
+  21,782 cosmetic) from permissively licensed sources only
+  (MPL-2.0 / CC BY 3.0 / MIT; share-alike and non-commercial lists
+  rejected - docs/FILTER-LISTS.md). Signature verified on load,
+  daily signed auto-update, unsigned/replayed refused.
+- Engine domain index: 40,000 lookups vs 60,000 rules in ~40 ms.
+- Live RDAP domain age: registrable domain only, cached, red <7d /
+  amber <30d / watch <90d, unknown labelled unknown, rdap=off opt-out.
+  Verified against the real registry record for a long-lived domain
+  (age 11,449 days) via a localhost fixture in the sandbox, where
+  external HTTPS is proxy-blocked; on a normal machine the query
+  goes direct to the registry bootstrap.
+- Tests: pawshield_core 55/55. Screenshot:
+  src/desktop/screenshot-filters-rdap.png.

@@ -1,5 +1,9 @@
 #include "../pawshield_core.h"
 #include "../antiphishing.h"
+#include "../rdap.h"
+#include <chrono>
+#include <fstream>
+#include <sstream>
 #include <cassert>
 #include <cstdio>
 int main() {
@@ -53,7 +57,12 @@ int main() {
   // Anti-phishing.
   auto v1 = mewpaw::CheckPhishing("https://rnicrosoft.com/login");
   check(v1.verdict == "block" && v1.real_site == "microsoft.com");
-  check(v1.age_days == 2);
+  check(v1.age_days == -1);  // unknown until live RDAP returns
+  check(mewpaw::CheckPhishing("https://rnicrosoft.com/login", 2)
+            .verdict == "block");
+  check(mewpaw::CheckPhishing("https://brand-new-site.example.org/", 3)
+            .verdict == "warn");  // red age alone warns, never blocks
+  check(mewpaw::CheckPhishing("https://example.com/", -1).verdict == "ok");
   check(mewpaw::CheckPhishing("https://microsoft.com/login").verdict == "ok");
   check(mewpaw::CheckPhishing("https://outlook.com/mail").verdict == "ok");
   check(mewpaw::CheckPhishing("https://facebook-login.com/").verdict == "block");
@@ -61,6 +70,84 @@ int main() {
   check(mewpaw::CheckPhishing("https://paypa1-secure.com/").verdict == "block");
   auto v2 = mewpaw::CheckPhishing("https://microsft.com/");
   check(v2.verdict == "warn" || v2.verdict == "block");
+  // RDAP: parse, thresholds, cache, privacy (registrable only).
+  const char* rdap_json =
+      "{\"events\":[{\"eventAction\":\"expiration\","
+      "\"eventDate\":\"2027-08-13T04:00:00Z\"},{\"eventAction\":"
+      "\"registration\",\"eventDate\":\"1995-08-14T04:00:00Z\"}]}";
+  int64_t reg = mewpaw::RdapRegistrationDays(rdap_json);
+  check(reg == mewpaw::DaysFromCivil(1995, 8, 14));
+  check(mewpaw::RdapRegistrationDays("{\"events\":[]}") == -1);
+  check(mewpaw::AgeFromRegistration(reg, reg + 3).level == "red");
+  check(mewpaw::AgeFromRegistration(reg, reg + 20).level == "amber");
+  check(mewpaw::AgeFromRegistration(reg, reg + 60).level == "watch");
+  check(mewpaw::AgeFromRegistration(reg, reg + 4000).level == "ok");
+  check(mewpaw::AgeFromRegistration(-1, reg).age_days == -1);
+  check(mewpaw::RdapUrl("example.com") ==
+        "https://rdap.org/domain/example.com");
+  check(mewpaw::RdapUrl("192.168.1.1").empty());
+  check(mewpaw::RdapUrl("host.local").empty());
+  check(mewpaw::RdapUrl("evil.com/path?x=1").empty());
+  mewpaw::RdapCache cache;
+  cache.Put("example.com", 4000, 1000000);
+  cache.Put("new.example.org", -1, 1000000);
+  int got = -2;
+  check(cache.Get("example.com", 1000000 + 6 * 86400, &got) && got == 4000);
+  check(!cache.Get("example.com", 1000000 + 8 * 86400, &got));
+  check(cache.Get("new.example.org", 1000000 + 3600, &got) && got == -1);
+  check(!cache.Get("new.example.org", 1000000 + 2 * 86400, &got));
+  mewpaw::RdapCache cache2;
+  cache2.Parse(cache.Serialize());
+  check(cache2.Get("example.com", 1000000, &got) && got == 4000);
+
+  // Performance: 60k+ rules, indexed lookup must stay fast.
+  {
+    std::string big;
+    big.reserve(1600000);
+    for (int i = 0; i < 60000; i++)
+      big += "||tracker" + std::to_string(i) + ".example.net^\n";
+    big += "||doubleclick.net^\n##.ad-banner\n";
+    mewpaw::PawShield bp;
+    auto t0 = std::chrono::steady_clock::now();
+    int loaded = bp.LoadFilters(big, "perf");
+    auto t1 = std::chrono::steady_clock::now();
+    int hits = 0;
+    for (int i = 0; i < 20000; i++)
+      if (bp.ShouldBlock("https://tracker" + std::to_string(i % 60000) +
+                             ".example.net/pixel.gif",
+                         "news.site"))
+        hits++;
+    for (int i = 0; i < 20000; i++)
+      if (bp.ShouldBlock("https://cdn" + std::to_string(i) +
+                             ".example.org/app.js",
+                         "news.site"))
+        hits++;
+    auto t2 = std::chrono::steady_clock::now();
+    double load_ms =
+        std::chrono::duration<double, std::milli>(t1 - t0).count();
+    double match_ms =
+        std::chrono::duration<double, std::milli>(t2 - t1).count();
+    printf("perf: %d rules load=%.0fms 40000 lookups=%.0fms hits=%d\n",
+           loaded, load_ms, match_ms, hits);
+    check(loaded >= 60000 && hits == 20000);
+    check(match_ms < 2000);  // indexed: linear scan would take minutes
+  }
+  // Bundled signed list loads and blocks real trackers (when run
+  // from the repo root; skipped in other working directories).
+  {
+    std::ifstream in("src/desktop/lists/pawshield-list.txt");
+    if (in) {
+      std::stringstream ss; ss << in.rdbuf();
+      mewpaw::PawShield bp;
+      int loaded = bp.LoadFilters(ss.str(), "bundled");
+      printf("bundled list: %d network rules, %d cosmetic\n", loaded,
+             (int)bp.filters.cosmetic.size());
+      check(loaded > 50000);
+      check(bp.ShouldBlock("https://ads.doubleclick.net/x", "news.site"));
+      check(!bp.ShouldBlock("https://fonts.googleapis.com/css", "news.site"));
+      check(!bp.ShouldBlock("https://example.com/app.js", "example.com"));
+    }
+  }
   printf("pawshield_core: %d/%d passed blocked=%d allowed=%d\n", n, n,
          p.blocked_count, p.allowed_count);
 }

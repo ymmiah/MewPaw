@@ -27,17 +27,19 @@ all shell views.
 
 Next layer (built + Linux-verified):
 
-- **Filter lists** — bundled starter list
-  (`lists/pawshield-starter.txt`, 50 network rules + cosmetic rules)
-  parsed by `filterlist.h` (domain/path rules, exceptions,
-  `$third-party`, cosmetic `##`/`#@#`; regex rules counted and
-  skipped, not faked). Cosmetic selectors are injected on page load.
-  Updates: set `filter_url=` in settings (or `--filter-url=`) and
-  MewPaw fetches the list, verifies SHA-256, caches it under the
-  user-data `filters/` folder with a `.meta` sidecar, and only then
-  swaps it in; a bad hash or tiny list is rejected and the old list
-  kept. Sidebar shows rule count + source and a check-for-updates
-  button.
+- **Filter lists** — bundled curated signed list
+  (`lists/pawshield-list.txt`, 137k rules from permissively licensed
+  sources; pipeline + licence comparison in
+  `scripts/build_filter_list.py` and `docs/FILTER-LISTS.md`) parsed
+  by `filterlist.h` with a domain index (40k lookups vs 60k rules
+  ~40 ms in tests). Signature verified against the pinned key on
+  load; starter list remains as fallback. Signed auto-update runs
+  daily (`filter_url=off` disables, custom https URL overrides);
+  unsigned/replayed lists are refused and the old list kept.
+- **Live domain age** — RDAP lookup of the registrable domain only
+  (never the page URL), cached 7d/1d, red <7d / amber <30d /
+  watch <90d, unknown labelled unknown (`rdap=off` disables).
+  Sidebar shows the age; red age + brand lookalike blocks.
 - **Anti-phishing** — navigation check (`antiphishing.h`): lookalike
   letter swaps, combosquats, typos, wrong ending, punycode, plus
   domain-age warnings. Blocked navigations land on the branded
@@ -62,10 +64,11 @@ cosmetic injection, phishing interstitial selftest, filter update
 over local HTTP (hash-verified swap + bad-hash rejection), every dock
 tool exercised via `--selftest --tool=<name>`, screenshots in all
 three themes plus `screenshot-tools.png` / `screenshot-phishing.png`.
-Core tests: `tests/pawshield_core_test.cc` 30/30.
+Core tests: `tests/pawshield_core_test.cc` 55/55 (incl. RDAP + 60k-rule perf).
 
-Honest limits: bundled starter list is small (50 rules) until a
-maintained update URL is configured; domain ages are demo data;
+Honest limits: generic cosmetic rules trimmed to the 4,000 shortest
+selectors; some TLDs publish no RDAP service, so age stays unknown
+there;
 reader/network/site-technology tools are basic versions, labelled;
 production process sandbox on by default and fail-closed
 (labelled; sandbox-on runtime still needs verification on a normal

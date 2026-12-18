@@ -1,7 +1,7 @@
 // PawShield anti-phishing checks (pure, testable). Port of the shell
-// engine in app/js/antiphishing.js. Domain age is an input: the desktop
-// build currently uses demo age data for known lookalikes, labelled as
-// such in the interstitial; live registration lookup is a later layer.
+// engine in app/js/antiphishing.js. Domain age is an input from the
+// live RDAP lookup (rdap.h): -1 means unknown and is labelled as
+// unknown - an age is never invented.
 #pragma once
 #include <algorithm>
 #include <map>
@@ -57,17 +57,7 @@ inline int EditDistance(const std::string& a, const std::string& b) {
                           d[i-1][j-1] + (a[i-1] == b[j-1] ? 0 : 1)});
   return d[a.size()][b.size()];
 }
-// Demo registration ages (days) for known lookalikes, until live lookup.
-inline int DemoAgeDays(const std::string& reg) {
-  static const std::map<std::string, int> ages = {
-      {"rnicrosoft.com", 2}, {"micros0ft-login.com", 3},
-      {"faceb00k.com", 5}, {"paypa1-secure.com", 1},
-      {"g00gle-verify.com", 4}, {"app1e-id.com", 6},
-      {"amaz0n-support.com", 12}, {"netf1ix-billing.com", 20}};
-  auto it = ages.find(reg);
-  return it == ages.end() ? -1 : it->second;
-}
-inline PhishVerdict CheckPhishing(const std::string& url, int age_days = -2) {
+inline PhishVerdict CheckPhishing(const std::string& url, int age_days = -1) {
   // Protected login brands: functional security data.
   static const std::map<std::string, std::string> brands = {
       {"microsoft", "microsoft.com"}, {"google", "google.com"},
@@ -172,9 +162,12 @@ inline PhishVerdict CheckPhishing(const std::string& url, int age_days = -2) {
     v.findings.push_back("punycode");
     if (!v.brand.empty()) severe = true;
   }
-  v.age_days = age_days == -2 ? DemoAgeDays(v.registrable) : age_days;
-  if (v.age_days >= 0 && v.age_days < 7 && !v.brand.empty()) {
-    v.findings.push_back("domain-age-red"); severe = true;
+  v.age_days = age_days;
+  // Live-age thresholds: red <7 days, amber <30 days. Age alone never
+  // blocks a legitimate new site; age + brand lookalike does.
+  if (v.age_days >= 0 && v.age_days < 7) {
+    v.findings.push_back("domain-age-red");
+    if (!v.brand.empty()) severe = true;
   } else if (v.age_days >= 0 && v.age_days < 30 && !v.brand.empty()) {
     v.findings.push_back("domain-age-amber");
   }
@@ -188,8 +181,8 @@ inline PhishVerdict CheckPhishing(const std::string& url, int age_days = -2) {
   if (v.age_days >= 0 && v.age_days < 30)
     v.message += " This domain was registered " +
                  std::to_string(v.age_days) +
-                 " day(s) ago (demo age data). Real brands use old, "
-                 "well-known domains.";
+                 " day(s) ago (live registry lookup). Real brands "
+                 "use old, well-known domains.";
   return v;
 }
 }  // namespace mewpaw

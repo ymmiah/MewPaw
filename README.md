@@ -281,8 +281,11 @@ Read this before installing — it is part of the product:
   labels itself; the only unsandboxed path is an explicit developer
   override, labelled in the PawShield panel.
 - **Android/iOS shells are not in the 0.1.0 release.** They build in CI (APK / unsigned simulator app); real-device verification is still pending. See `src/mobile/README.md`.
-- **Starter filter list is small** until a maintained signed update
-  source is configured; **domain ages are demo data**, labelled in-app.
+- **Filter list is curated from permissively licensed sources**
+  (137k rules, signed, daily signed auto-update; share-alike lists
+  were rejected for licence reasons — see `docs/FILTER-LISTS.md`).
+  **Domain age is a live registry (RDAP) lookup** of the domain name
+  only, cached; unknown is labelled unknown, never guessed.
 - **Passkey probe is built; real-device ceremony is unverified.**
   Private keys stay with your device — MewPaw never sees them.
 - **Update install step is manual by design.** Manifests are
