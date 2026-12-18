@@ -94,6 +94,7 @@
 #include "containers.h"
 #include "uninstall.h"
 #include "extensions.h"
+#include "report.h"
 
 static mewpaw::PawShield g_shield;
 static std::string g_start_url;
@@ -144,6 +145,18 @@ static bool g_update_available = false;
 static bool g_scroll_vault = false;
 static std::string g_scroll_to;  // sidebar section id to reveal
 static std::string g_update_msg;
+// Quick error report state (report.h). The preview is regenerated
+// only on open/refresh (seq bump) so Broadcast never overwrites the
+// user's edits while they type. Nothing here holds vault, history
+// or bookmark data, and the environment token is never stored.
+static std::string g_report_msg, g_report_preview, g_report_prepared;
+static std::string g_report_screenshot_path;
+static int g_report_preview_seq = 0, g_report_prepared_seq = 0;
+static bool g_report_want_screenshot = false;
+static bool ReportDirectAvailable() {
+  const char* t = getenv("MEWPAW_GITHUB_TOKEN");
+  return t && *t;
+}
 static bool g_selftest_tool_ran = false;
 static int g_dl_speed_kbps;
 static std::string g_dl_cat_rules, g_dl_export;
@@ -433,6 +446,59 @@ static void EnsureDir(const std::string& dir) {
   // mkdir -p without a shell (path cannot inject commands).
   std::string cur; for(size_t i=0;i<=dir.size();i++){ if(i==dir.size()||dir[i]=='/'){ if(!cur.empty()) mkdir(cur.c_str(),0700); if(i<dir.size())cur+='/'; } else cur+=dir[i]; }
 #endif
+}
+// ---- Quick error report: local error log ----
+// Timestamped category + code only: no addresses, hosts, file names
+// or secrets ever enter the log, and redaction runs again at write
+// time as a second line of defence. Capped ring buffer in the user
+// data directory; oldest lines fall off (rotation).
+static std::string ErrorLogPath() {
+  return UserDataDir() + "/error-log.txt";
+}
+static std::string HomeDirForReport() {
+#ifdef _WIN32
+  const char* home = getenv("USERPROFILE");
+#else
+  const char* home = getenv("HOME");
+#endif
+  return home && *home ? home : "";
+}
+static std::string ReportOsLabel() {
+#if defined(_WIN32)
+  std::string os = "Windows";
+#elif defined(__APPLE__)
+  std::string os = "macOS";
+#else
+  std::string os = "Linux";
+#endif
+#if defined(__aarch64__) || defined(_M_ARM64)
+  os += " (arm64)";
+#elif defined(__x86_64__) || defined(_M_X64)
+  os += " (x64)";
+#endif
+  return os;
+}
+static void LogError(const std::string& category,
+                     const std::string& code) {
+  char stamp[32] = "unknown-time";
+  time_t now = time(nullptr);
+  struct tm tmv {};
+#ifdef _WIN32
+  if (gmtime_s(&tmv, &now) == 0)
+#else
+  if (gmtime_r(&now, &tmv))
+#endif
+    strftime(stamp, sizeof stamp, "%Y-%m-%dT%H:%M:%SZ", &tmv);
+  mewpaw::RedactOptions opt;
+  opt.home_dir = HomeDirForReport();
+  std::string line = mewpaw::RedactReportText(
+      mewpaw::ReportLogLine(stamp, category, code), opt);
+  EnsureDir(UserDataDir());
+  std::string existing = ReadFile(ErrorLogPath());
+  if (existing.size() > 256 * 1024)
+    existing = mewpaw::TrimLogTail(existing, 64 * 1024, (size_t)-1);
+  WritePrivateFile(ErrorLogPath(),
+                   mewpaw::AppendLogLine(existing, line, 64 * 1024));
 }
 static bool ApplyFilterUpdate(const std::string& data,
                               const std::string& expected_sha,
@@ -1034,7 +1100,14 @@ static void Broadcast() {
                   ? g_containers.Find(g_tabs[i].container)->icon
                   : std::string("paw")) << "\"}";
   }
-  js << "]});";
+  js << "],report:{msg:" << JsString(g_report_msg)
+     << ",preview:" << JsString(g_report_preview)
+     << ",previewSeq:" << g_report_preview_seq
+     << ",prepared:" << JsString(g_report_prepared)
+     << ",preparedSeq:" << g_report_prepared_seq
+     << ",screenshotPath:" << JsString(g_report_screenshot_path)
+     << ",directAvailable:"
+     << (ReportDirectAvailable() ? "true" : "false") << "}});";
   if (g_scroll_vault) js << "document.getElementById(\"vaultBox\")?.scrollIntoView();";
   if (!g_scroll_to.empty()) { js << "document.getElementById(\"" << g_scroll_to << "\")?.scrollIntoView({behavior:'smooth'});"; g_scroll_to.clear(); }
   if (g_agent_demo) js << "document.getElementById(\"agentBox\")?.scrollIntoView();";
@@ -1043,6 +1116,7 @@ static void Broadcast() {
   if (getenv("MEWPAW_LIB_DEMO")) js << "document.getElementById(\"libraryBox\")?.scrollIntoView();";
   if (getenv("MEWPAW_CONT_DEMO")) js << "document.getElementById(\"containersBox\")?.scrollIntoView();";
   if (getenv("MEWPAW_EXT_DEMO")) js << "document.getElementById(\"extensionsBox\")?.scrollIntoView();";
+  if (getenv("MEWPAW_REPORT_DEMO")) js << "document.getElementById(\"reportBox\")?.scrollIntoView();";
   for (auto& sb : g_shell_browsers)
     if (sb) sb->GetMainFrame()->ExecuteJavaScript(js.str(), sb->GetMainFrame()->GetURL(), 0);
 }
@@ -1055,6 +1129,8 @@ static void ShowTab(int idx) {
   Broadcast();
 }
 void AddTab(const std::string& url);
+static void ReportAction(const std::string& action,
+                         const std::string& arg);
 void AddTabJs(const std::string& url, bool js_off);
 void AddPrivateTab();
 void AddTabInContainer(const std::string& url, const std::string& cid);
@@ -1155,6 +1231,12 @@ struct ShotObserver : CefDevToolsMessageObserver {
     EnsureDir(dir);
     std::string path = dir + "/mewpaw-" + std::to_string((long long)time(nullptr)) + ".png";
     std::ofstream f(path, std::ios::binary); f << png;
+    if (g_report_want_screenshot) {
+      g_report_screenshot_path = path;
+      g_report_msg = "Screenshot saved. It is not attached "
+          "automatically - attach this PNG yourself on the report "
+          "form: " + path;
+    }
     g_toast = "Screenshot saved: " + path;
     SetTool("Screenshot", "Saved " + std::to_string(png.size()) + " bytes to:\n" + path);
     printf("SCREENSHOT %s bytes=%d\n", path.c_str(), (int)png.size());
@@ -1231,10 +1313,13 @@ struct FilterFetch : CefURLRequestClient {
   }
   void OnRequestComplete(CefRefPtr<CefURLRequest> req) override {
     std::string why;
-    if (req->GetRequestStatus() == UR_SUCCESS && !data.empty())
-      ApplyFilterUpdate(data, "", &why);
-    else
+    if (req->GetRequestStatus() == UR_SUCCESS && !data.empty()) {
+      if (!ApplyFilterUpdate(data, "", &why))
+        LogError("filter-update", "rejected");
+    } else {
       why = "Filter update download failed - old list kept.";
+      LogError("filter-update", "download-failed");
+    }
     g_toast = why; Broadcast();
   }
   void OnUploadProgress(CefRefPtr<CefURLRequest>, int64_t, int64_t) override {}
@@ -1396,6 +1481,228 @@ static std::vector<std::string> SplitFields(const std::string& arg) {
   }
   return out;
 }
+
+// ---- Quick error report (report.h) ----
+// Consent-first: nothing leaves the machine until the user ticks
+// the consent box and presses a submit button. Default route opens
+// a prefilled issue form in a new tab for the user to review and
+// submit themselves. Direct submit exists only when a token is in
+// the environment; it is read at submit time, sent only in the
+// Authorization header to the issue API, and never stored, logged,
+// shown, or included in the report text.
+static void RefreshReportPreview() {
+  g_report_preview = mewpaw::BuildReportAutoDetails(
+      kVersion, ReportOsLabel(), ReadFile(ErrorLogPath()),
+      HomeDirForReport());
+  g_report_preview_seq++;
+}
+struct PreparedReport { std::string title, body; bool ok = false; };
+static PreparedReport PrepareReport(const std::string& description,
+                                    const std::string& auto_details,
+                                    bool include_site,
+                                    bool screenshot,
+                                    std::string* why) {
+  PreparedReport out;
+  if (screenshot && g_report_screenshot_path.empty()) {
+    *why = "Screenshot is ticked but no PNG has been saved yet. "
+           "Wait for it to be captured, or untick it, then try again.";
+    return out;
+  }
+  mewpaw::ReportInput in;
+  in.version = kVersion;
+  in.os = ReportOsLabel();
+  in.description = description.substr(0, 4000);
+  in.auto_details = auto_details.substr(0, 12000);
+  auto b = ActiveBrowser();
+  in.current_site = b ? b->GetMainFrame()->GetURL().ToString() : "";
+  in.include_site = include_site;
+  in.full_url = false;  // host only from the panel, never the path
+  in.screenshot = screenshot;
+  in.home_dir = HomeDirForReport();
+  out.body = mewpaw::BuildReportBody(in);
+  out.title = mewpaw::BuildReportTitle(in.description, kVersion,
+                                       in.home_dir);
+  // Defence in depth: the environment token must never appear in
+  // the report itself, even if it was pasted into the description.
+  if (const char* t = getenv("MEWPAW_GITHUB_TOKEN"); t && *t) {
+    out.body = mewpaw::ReplaceAll(out.body, t, "[removed]");
+    out.title = mewpaw::ReplaceAll(out.title, t, "[removed]");
+  }
+  out.ok = true;
+  return out;
+}
+struct ReportSubmitFetch : CefURLRequestClient {
+  std::string title, body, screenshot_path, data;
+  void OnDownloadData(CefRefPtr<CefURLRequest>, const void* d,
+                      size_t n) override {
+    if (data.size() < 64 * 1024) data.append((const char*)d, n);
+  }
+  void OnRequestComplete(CefRefPtr<CefURLRequest> req) override {
+    int status = req->GetResponse() ? req->GetResponse()->GetStatus() : 0;
+    if (req->GetRequestStatus() == UR_SUCCESS && status >= 200 &&
+        status < 300) {
+      std::string url;
+      auto pos = data.find("\"html_url\"");
+      if (pos != std::string::npos) {
+        auto q1 = data.find('"', data.find(':', pos) + 1);
+        auto q2 = q1 == std::string::npos ? q1 : data.find('"', q1 + 1);
+        if (q1 != std::string::npos && q2 != std::string::npos)
+          url = mewpaw::ReplaceAll(
+              data.substr(q1 + 1, q2 - q1 - 1), "\\/", "/");
+      }
+      g_report_msg = "Report sent directly. Thank you.";
+      if (url.rfind("https://github.com/ymmiah/MewPaw/issues/", 0) == 0) {
+        g_report_msg += " Opened it in a new tab: " + url;
+        AddTab(url);
+      }
+      if (!screenshot_path.empty())
+        g_report_msg += " Attach the screenshot PNG yourself on "
+                        "that page: " + screenshot_path;
+    } else {
+      // Honest fallback: say direct failed, open the prefilled form.
+      LogError("report", "direct-failed-" + std::to_string(status));
+      AddTab(mewpaw::BuildIssueUrl(title, body));
+      g_report_msg = "Direct submit failed (status " +
+          std::to_string(status) + "), so nothing was sent that way. "
+          "Opened the prefilled report form in a new tab instead: "
+          "review it, sign in there if asked, and press submit "
+          "there yourself.";
+      if (!screenshot_path.empty())
+        g_report_msg += " Attach the screenshot PNG yourself on "
+                        "the form: " + screenshot_path;
+    }
+    Broadcast();
+  }
+  void OnUploadProgress(CefRefPtr<CefURLRequest>, int64_t, int64_t) override {}
+  void OnDownloadProgress(CefRefPtr<CefURLRequest>, int64_t, int64_t) override {}
+  bool GetAuthCredentials(bool, const CefString&, int, const CefString&,
+                          const CefString&,
+                          CefRefPtr<CefAuthCallback>) override {
+    return false;
+  }
+  IMPLEMENT_REFCOUNTING(ReportSubmitFetch);
+};
+static void ReportAction(const std::string& action,
+                         const std::string& arg) {
+  auto f = SplitFields(arg);
+  auto field = [&](size_t i) { return i < f.size() ? f[i] : std::string(); };
+  if (action == "report-open" || action == "report-refresh") {
+    g_sidebar = true;
+    if (g_sidebar_view) g_sidebar_view->SetVisible(true);
+    if (g_window) g_window->Layout();
+    if (action == "report-open") {
+      g_report_want_screenshot = false;
+      g_report_screenshot_path.clear();
+      g_report_prepared.clear();
+      g_report_msg.clear();
+    } else {
+      g_report_msg = "Preview refreshed from the latest error log. "
+                     "Your description was kept.";
+    }
+    RefreshReportPreview();
+    g_scroll_to = "reportBox";
+    return;
+  }
+  if (action == "report-screenshot") {
+    g_report_want_screenshot = true;
+    g_report_screenshot_path.clear();
+    if (!ActiveBrowser()) {
+      g_report_msg = "No page is open to screenshot.";
+      return;
+    }
+    RunTool("screenshot");
+    g_report_msg = "Capturing a screenshot of the current page...";
+    return;
+  }
+  if (action == "report-screenshot-off") {
+    g_report_want_screenshot = false;
+    g_report_screenshot_path.clear();
+    g_report_msg.clear();
+    return;
+  }
+  if (action == "report-copy") {
+    std::string why;
+    auto prep = PrepareReport(field(0), field(1), field(2) == "1",
+                              field(3) == "1", &why);
+    if (!prep.ok) { g_report_msg = why; return; }
+    g_report_prepared = prep.title + "\n\n" + prep.body;
+    g_report_prepared_seq++;
+    g_report_msg = "Report ready below. Copying it - if copying is "
+                   "blocked, it is selected for Ctrl+C / Cmd+C.";
+    return;
+  }
+  if (action == "report-submit") {
+    std::string mode = field(0), description = field(1);
+    bool include_site = field(3) == "1";
+    bool screenshot = field(4) == "1";
+    if (field(5) != "1") {
+      g_report_msg = "Nothing sent: tick the consent box first so "
+                     "we know you reviewed the report.";
+      return;
+    }
+    if (description.find_first_not_of(" \t\r\n") ==
+        std::string::npos) {
+      g_report_msg = "Nothing sent: write a short description of "
+                     "the problem first.";
+      return;
+    }
+    std::string why;
+    auto prep = PrepareReport(description, field(2), include_site,
+                              screenshot, &why);
+    if (!prep.ok) { g_report_msg = why; return; }
+    std::string shot_note = screenshot
+        ? " Attach the screenshot PNG yourself on the form (a link "
+          "cannot attach files): " + g_report_screenshot_path
+        : "";
+    if (mode == "direct") {
+      const char* token = getenv("MEWPAW_GITHUB_TOKEN");
+      if (!token || !*token) {
+        AddTab(mewpaw::BuildIssueUrl(prep.title, prep.body));
+        g_report_msg = "Direct submit is not available (no token in "
+            "the environment), so nothing was sent that way. Opened "
+            "the prefilled report form in a new tab instead: review "
+            "it, sign in there if asked, and press submit there "
+            "yourself." + shot_note;
+        return;
+      }
+      std::string payload = "{\"title\":\"" + JsonEscape(prep.title) +
+                            "\",\"body\":\"" + JsonEscape(prep.body) +
+                            "\"}";
+      auto req = CefRequest::Create();
+      req->SetURL("https://api.github.com/repos/ymmiah/MewPaw/issues");
+      req->SetMethod("POST");
+      CefRequest::HeaderMap headers;
+      headers.insert({"Content-Type", "application/json"});
+      headers.insert({"Accept", "application/vnd.github+json"});
+      headers.insert({"Authorization", std::string("Bearer ") + token});
+      headers.insert({"X-GitHub-Api-Version", "2022-11-28"});
+      headers.insert({"User-Agent", std::string("MewPaw/") + kVersion});
+      req->SetHeaderMap(headers);
+      auto post = CefPostData::Create();
+      auto el = CefPostDataElement::Create();
+      el->SetToBytes(payload.size(), payload.data());
+      post->AddElement(el);
+      req->SetPostData(post);
+      auto* client = new ReportSubmitFetch();
+      client->title = prep.title;
+      client->body = prep.body;
+      client->screenshot_path =
+          screenshot ? g_report_screenshot_path : "";
+      CefURLRequest::Create(req, client, IsolatedContext());
+      g_report_msg = "Sending the report directly (token from the "
+                     "environment; it is not stored or shown)...";
+      return;
+    }
+    // Default: prefilled form in a new tab. This sends nothing by
+    // itself; the user reviews and submits there.
+    AddTab(mewpaw::BuildIssueUrl(prep.title, prep.body));
+    g_report_msg = "Opened the prefilled report form in a new tab "
+        "(github.com/ymmiah/MewPaw). Nothing is sent yet: review "
+        "it, sign in there if asked, and press submit there "
+        "yourself." + shot_note;
+    return;
+  }
+}
 static void VaultAction(const std::string& action, const std::string& arg) {
   if (g_vault.unlocked) VaultTouch();
   auto f = SplitFields(arg);
@@ -1526,11 +1833,13 @@ struct UpdateFetch : CefURLRequestClient {
 static void HandleManifest(const std::string& json) {
   mewpaw::UpdateManifest m; std::string why;
   if (!mewpaw::ParseManifest(json, &m)) {
+    LogError("update-check", "invalid-manifest");
     g_update_msg = "Update manifest is invalid - nothing offered.";
     printf("UPDATE rejected invalid-manifest\n"); fflush(stdout);
     Broadcast(); return;
   }
   if (!mewpaw::VerifyManifest(m, g_update_pubkey, &why)) {
+    LogError("update-check", "signature-rejected");
     g_update_msg = why; g_update_available = false;
     PlaySoundFile("mewpaw-security-alert.wav");
     printf("UPDATE rejected signature\n"); fflush(stdout);
@@ -1563,12 +1872,14 @@ static void HandleManifest(const std::string& json) {
 }
 inline void UpdateFetch::OnRequestComplete(CefRefPtr<CefURLRequest> req) {
   if (req->GetRequestStatus() != UR_SUCCESS || data.empty()) {
+    LogError(manifest ? "update-check" : "update-download", "failed");
     g_update_msg = "Update check/download failed - nothing changed.";
     Broadcast(); return;
   }
   if (manifest) { HandleManifest(data); return; }
   std::string sha = mewpaw::Sha256Hex(data);
   if (mewpaw::FLow(g_pending_update.sha256) != sha) {
+    LogError("update-download", "hash-mismatch");
     g_update_msg = "Downloaded update hash mismatch - rejected, not staged.";
     g_update_available = false;
     PlaySoundFile("mewpaw-security-alert.wav");
@@ -1945,7 +2256,10 @@ static void FinishDownload(DlItem& d) {
          d.name.c_str(), (int)data.size(), d.verdict.c_str(),
          d.sha256.c_str());
   fflush(stdout);
-  if (q.verdict == "danger") PlaySoundFile("mewpaw-security-alert.wav");
+  if (q.verdict == "danger") {
+    LogError("download", "verdict-danger");
+    PlaySoundFile("mewpaw-security-alert.wav");
+  }
   else PlaySoundFile("mewpaw-update-ready.wav");  // completion chime
   g_toast = "Download complete: " + d.name + " (" + q.verdict + ")";
   g_dl_msg = d.name + " downloaded - PawShield verdict: " + q.verdict +
@@ -2037,6 +2351,7 @@ static void DownloadAction(const std::string& action,
       std::string qdata = ReadFile(d->final_path);
       auto rq = mewpaw::QuarantineCheck(d->name, qdata, d->sha256);
       if (!d->sha256.empty() && rq.sha256 != d->sha256) {
+        LogError("download", "verdict-danger");
         d->verdict = "danger";
         d->findings = "File changed in quarantine (hash mismatch) - release refused.";
         g_dl_msg = d->findings;
@@ -2415,6 +2730,8 @@ static void AgentAudit(const std::string& tool, const std::string& target,
   e.task = g_agent_task; e.tool = tool; e.target = target;
   e.verdict = verdict; e.detail = detail;
   g_audit.push_back(e);
+  if (verdict == "deny" || verdict == "denied")
+    LogError("agent-denied", tool);
   std::ofstream f(UserDataDir() + "/agent-audit.jsonl", std::ios::app);
   f << mewpaw::AgentAuditLine(e) << "\n";
   printf("AGENT audit seq=%d tool=%s verdict=%s target=%.80s\n", e.seq,
@@ -3305,6 +3622,8 @@ class ShellHandler : public CefMessageRouterBrowserSide::Handler {
     } else if (action.rfind("pin-", 0) == 0 ||
                action == "backup-export") {
       UninstallAction(action, arg);
+    } else if (action.rfind("report-", 0) == 0) {
+      ReportAction(action, arg);
     } else if (action == "settings-open") {
       g_scroll_to = "settingsBox";
     } else if (action == "downloads-open") {
@@ -3494,6 +3813,7 @@ class Client : public CefClient, public CefLifeSpanHandler,
                           const CefString& url, CefRefPtr<CefSSLInfo>,
                           CefRefPtr<CefCallback> callback) override {
     if (callback) callback->Cancel();
+    LogError("certificate", "invalid");
     g_toast = "Blocked: invalid TLS certificate for " + url.ToString();
     PlaySoundFile("mewpaw-security-alert.wav");
     Broadcast();
@@ -3663,6 +3983,7 @@ class Client : public CefClient, public CefLifeSpanHandler,
           "&msg=" + UrlEncode(verdict.message) +
           "&findings=" + UrlEncode(findings) +
           "&url=" + UrlEncode(url);
+      LogError("phishing-block", "block");
       printf("PHISHING blocked %s verdict=%s findings=%s\n",
              verdict.registrable.c_str(), verdict.verdict.c_str(),
              findings.c_str());
@@ -3884,6 +4205,18 @@ class Client : public CefClient, public CefLifeSpanHandler,
       if (tab.view->GetBrowser() &&
           tab.view->GetBrowser()->GetIdentifier() == b->GetIdentifier())
         tab.title = title.ToString();
+    Broadcast();
+  }
+  void OnLoadError(CefRefPtr<CefBrowser> b, CefRefPtr<CefFrame> f,
+                   ErrorCode error_code, const CefString&,
+                   const CefString&) override {
+    if (!f || !f->IsMain() || g_shell_ids.count(b->GetIdentifier()))
+      return;
+    if ((int)error_code == -3) return;  // aborted: normal navigation
+    LogError("load-error", std::to_string((int)error_code));
+    g_toast = "Page failed to load (error " +
+              std::to_string((int)error_code) +
+              "). Settings > Report problem can send us the details.";
     Broadcast();
   }
   void OnLoadStart(CefRefPtr<CefBrowser> b, CefRefPtr<CefFrame> f,
@@ -4555,6 +4888,13 @@ class App : public CefApp, public CefBrowserProcessHandler,
       if (g_filter_url != "off" &&
           (int64_t)time(nullptr) - fetched > 86400)
         StartFilterUpdate();
+    }
+    if (getenv("MEWPAW_REPORT_DEMO")) {
+      // Screenshot/demo only: sample error-log lines (codes only,
+      // like real entries) so the preview shows its real shape.
+      LogError("load-error", "-105");
+      LogError("phishing-block", "block");
+      RefreshReportPreview();
     }
     LoadRdapCache();
     if (!g_rdap_demo_domain.empty()) StartRdapLookup(g_rdap_demo_domain, true);

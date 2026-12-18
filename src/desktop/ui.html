@@ -76,6 +76,12 @@ h3{font-size:13px;margin:16px 0 9px;color:var(--muted);text-transform:uppercase;
 .vault .row{display:flex;gap:7px}.vault .row button{flex:1}
 .vault button.act{padding:8px;border-radius:10px;border:1px solid var(--border);font-size:12px;margin:4px 0}
 .vault button.primary{background:var(--violet);color:#fff;border:0;font-weight:700}
+.vault textarea{width:100%;background:var(--input);border:1px solid var(--border);border-radius:10px;padding:8px 10px;color:var(--text);margin:4px 0;font-size:12.5px;outline:0;resize:vertical;font-family:inherit}
+#reportPreview,#reportPrepared{font-family:ui-monospace,monospace;font-size:11.5px;line-height:1.5}
+.vault label.lbl{display:block;font-size:12px;color:var(--muted);margin-top:9px;font-weight:700}
+.check{display:flex;gap:8px;align-items:flex-start;font-size:12.5px;line-height:1.5;margin:8px 0;cursor:pointer}
+.check input{width:auto;margin-top:2px;accent-color:var(--violet);flex:none}
+button:disabled{opacity:.45;cursor:not-allowed}
 .entry{display:flex;align-items:center;gap:8px;border:1px solid var(--border);border-radius:12px;padding:8px 10px;margin:6px 0;font-size:12.5px}
 .entry div{flex:1;min-width:0}.entry small{display:block;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .entry button{border:1px solid var(--violet);border-radius:999px;padding:4px 10px;font-size:11.5px}
@@ -378,6 +384,7 @@ h3{font-size:13px;margin:16px 0 9px;color:var(--muted);text-transform:uppercase;
   <div class="row"><button class="act" onclick="send('update-filters')"><svg class="ic sm" aria-hidden="true"><use href="#i-shield"/></svg> Filter list</button>
   <button class="act" onclick="send('update-check')"><svg class="ic sm" aria-hidden="true"><use href="#i-update"/></svg> Updates</button>
   <button class="act" onclick="send('passkey-check')"><svg class="ic sm" aria-hidden="true"><use href="#i-key"/></svg> Passkeys</button></div>
+  <div class="row"><button class="act primary" onclick="send('report-open')"><svg class="ic sm" aria-hidden="true"><use href="#i-alert"/></svg> Report problem</button></div>
   <h4 style="margin-top:14px"><svg class="ic" aria-hidden="true"><use href="#i-lock"/></svg> Backup &amp; uninstall</h4>
   <p id="pinStatus">Uninstall PIN: off (default)</p>
   <p>Optional security PIN: if set, uninstalling asks for it and a wrong PIN blocks the uninstaller. Stored only as a strong hash. Forgotten PIN? An OS admin can still delete files manually — the PIN stops casual uninstall, it cannot lock the owner out of their own computer.</p>
@@ -392,6 +399,26 @@ h3{font-size:13px;margin:16px 0 9px;color:var(--muted);text-transform:uppercase;
   <p>Third-party components uninstall will list and ask keep/remove for each: Chromium engine (bundled, default remove), libsodium crypto (linked in, no separate files), downloaded filter lists (default remove), system shared libraries/frameworks and Visual C++ runtime if present (shared/pre-existing, <b>default keep</b>, never removed without asking — OS shared parts are not removed at all, other apps need them). Kept bundled parts are copied to Desktop/MewPaw-kept-components.</p>
   <p>Uninstalling asks about backup first, then removes program, data, cache, containers, vault, shortcuts and handlers — nothing left behind.</p>
   <p id="pinMsg"></p>
+ </div>
+ <div class="vault" id="reportBox">
+  <h4><svg class="ic" aria-hidden="true"><use href="#i-alert"/></svg> Report a problem</h4>
+  <p>Quick report, your choice at every step. <b>Nothing is sent until you press a submit button below</b>, and you can read and edit everything first. No passwords, history, bookmarks or vault contents are ever included. Site addresses, emails, secrets, home-folder paths and IP addresses are removed from the text automatically.</p>
+  <label class="lbl" for="reportDesc">What happened?</label>
+  <textarea id="reportDesc" rows="3" placeholder="e.g. The page went blank when I pressed back" oninput="reportGate()"></textarea>
+  <label class="lbl" for="reportPreview">Collected automatically — edit or delete anything</label>
+  <textarea id="reportPreview" class="silk" rows="5" placeholder="Open Report problem to collect the version, system and recent errors."></textarea>
+  <button class="act" style="width:100%" onclick="send('report-refresh')">Refresh preview (resets the tick boxes below)</button>
+  <label class="check"><input type="checkbox" id="reportSite"> <span>Include the current site address — <b>host only</b> (<span id="reportHost">no site open</span>), never the full page address. Off by default.</span></label>
+  <label class="check"><input type="checkbox" id="reportShot" onchange="reportShotToggle()"> <span>Attach a screenshot of the current page. It is saved as a PNG on this computer; a form link cannot attach files, so you attach the PNG yourself on the form. Off by default.</span></label>
+  <p id="reportShotPath"></p>
+  <label class="check"><input type="checkbox" id="reportConsent" onchange="reportGate()"> <span>I have reviewed this report and agree to send it to the public MewPaw issue tracker at github.com/ymmiah/MewPaw.</span></label>
+  <button class="act primary" id="reportSubmitBtn" style="width:100%" disabled onclick="reportSend('form')">Open prefilled report form (review + submit there)</button>
+  <p>The form opens in a new tab, already filled in. Nothing is sent until you press submit on that page, and you may need to sign in there with your own account.</p>
+  <button class="act" id="reportDirectBtn" style="width:100%;display:none" disabled onclick="reportSend('direct')">Send directly now</button>
+  <p id="reportDirectNote" style="display:none">Direct submit available (token from environment). This sends the report immediately, without opening the form. The token is never shown, stored or included in the report. If direct sending fails, the prefilled form opens instead and we say so.</p>
+  <button class="act" style="width:100%" onclick="reportCopy()"><svg class="ic sm" aria-hidden="true"><use href="#i-copy"/></svg> Copy report</button>
+  <p id="reportMsg"></p>
+  <textarea id="reportPrepared" class="silk" rows="6" readonly style="display:none" aria-label="Prepared report text"></textarea>
  </div>
   <button class="filterBtn" id="filterBtn" onclick="send('update-filters')"></button>
  <button class="mute" id="muteBtn" onclick="send('mute')"></button>
@@ -414,10 +441,10 @@ function send(req){if(window.cefQuery)cefQuery({request:req,onSuccess:()=>{},onF
 const reducedMotion=()=>matchMedia('(prefers-reduced-motion: reduce)').matches;
 function toggleDock(){send('toggle-dock|'+(reducedMotion()?'reduced':'motion'))}
 addEventListener('keydown',e=>{if(e.ctrlKey&&e.shiftKey&&e.key.toLowerCase()==='d'){e.preventDefault();toggleDock()}});
-const tools=[['extension','Extensions'],['eyedropper','Eyedropper'],['osint','OSINT'],['network','Network'],['screenshot','Screenshot'],['magnifier','Magnifier'],['reader','Reader'],['download','Downloads'],['settings','Settings']];
+const tools=[['extension','Extensions'],['eyedropper','Eyedropper'],['osint','OSINT'],['network','Network'],['screenshot','Screenshot'],['magnifier','Magnifier'],['reader','Reader'],['download','Downloads'],['alert','Report'],['settings','Settings']];
 const icon=(n,c='ic')=>`<svg class="${c}" aria-hidden="true"><use href="#i-${n}"/></svg>`;
 document.getElementById('dockPill').innerHTML=tools.map(t=>
- `<button class="tool" onclick="send('${t[0]==='download'?'downloads-open':t[0]==='settings'?'settings-open':t[0]==='extension'?'extensions-open':'tool|'+t[0]}')">${icon(t[0])}${t[1]}</button>`).join('')
+ `<button class="tool" onclick="send('${t[0]==='download'?'downloads-open':t[0]==='settings'?'settings-open':t[0]==='extension'?'extensions-open':t[0]==='alert'?'report-open':'tool|'+t[0]}')">${icon(t[0])}${t[1]}</button>`).join('')
  +`<button class="tool" onclick="send('shield')"><img class="logo" alt="">PawShield</button>`;
 document.querySelectorAll('#dockPill img.logo').forEach(im=>{im.onerror=()=>{im.onerror=null;im.src='../../app/assets/logo.webp'};im.src='logo.webp'});
 const urlEl=document.getElementById('url');
@@ -427,6 +454,14 @@ function ask(){const t=document.getElementById('askInput').value;if(!t)return;se
 function askText(t){if(t)send('ask|'+t)}
 document.getElementById('askInput')?.addEventListener('keydown',e=>{if(e.key==='Enter')ask()});
 const enc=encodeURIComponent;const esc=t=>String(t).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function reportGate(){const ok=document.getElementById('reportConsent').checked&&document.getElementById('reportDesc').value.trim().length>0;document.getElementById('reportSubmitBtn').disabled=!ok;document.getElementById('reportDirectBtn').disabled=!ok}
+function reportFields(){return [enc(document.getElementById('reportDesc').value),enc(document.getElementById('reportPreview').value),document.getElementById('reportSite').checked?'1':'0',document.getElementById('reportShot').checked?'1':'0']}
+function reportSend(mode){send('report-submit|'+[mode].concat(reportFields(),[document.getElementById('reportConsent').checked?'1':'0']).join('|'))}
+function reportCopy(){send('report-copy|'+reportFields().join('|'))}
+function reportShotToggle(){send(document.getElementById('reportShot').checked?'report-screenshot':'report-screenshot-off')}
+function copyPreparedReport(ta){const done=()=>{document.getElementById('reportMsg').textContent='Report copied. Paste it wherever you like - nothing was sent.'};
+ const fallback=()=>{ta.focus();ta.select();let ok=false;try{ok=document.execCommand('copy')}catch(e){}if(ok)done();else document.getElementById('reportMsg').textContent='Copying was blocked, so the report below is selected - press Ctrl+C / Cmd+C to copy it. Nothing was sent.'};
+ if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(ta.value).then(done).catch(fallback);else fallback()}
 function vaultSend(a){send(a+'|'+enc(document.getElementById('vaultPw').value));document.getElementById('vaultPw').value=''}
 function vaultMain(){vaultSend(window._vaultExists?'vault-unlock':'vault-create')}
 function vaultAdd(){const g=id=>enc(document.getElementById(id).value);
@@ -657,6 +692,14 @@ window.mewpawState=s=>{
  document.getElementById('agentKill').textContent=ag.kill?'Kill switch ON — tap to re-enable':'Kill switch';
  document.getElementById('agentAudit').innerHTML=(ag.audit||[]).map(e=>
   `<div>#${e.seq} ${esc(e.tool)} → <b>${esc(e.verdict)}</b> ${esc(e.target||'')}</div>`).join('')||'<div>No agent actions yet.</div>';
+ const rp=s.report||{};
+ if(rp.previewSeq!==window._reportPreviewSeq){window._reportPreviewSeq=rp.previewSeq;if(rp.preview)document.getElementById('reportPreview').value=rp.preview;['reportSite','reportShot','reportConsent'].forEach(id=>document.getElementById(id).checked=false);reportGate()}
+ document.getElementById('reportMsg').textContent=rp.msg||'';
+ document.getElementById('reportHost').textContent=s.host||'no site open';
+ document.getElementById('reportShotPath').textContent=rp.screenshotPath?('Screenshot PNG: '+rp.screenshotPath+' - attach it yourself on the form.'):'';
+ document.getElementById('reportDirectBtn').style.display=rp.directAvailable?'block':'none';
+ document.getElementById('reportDirectNote').style.display=rp.directAvailable?'block':'none';
+ if(rp.preparedSeq&&rp.preparedSeq!==window._reportPreparedSeq){window._reportPreparedSeq=rp.preparedSeq;const ta=document.getElementById('reportPrepared');ta.style.display='block';ta.value=rp.prepared||'';copyPreparedReport(ta)}
  document.getElementById('muteBtn').innerHTML=icon(s.muted?'mute':'sound','ic sm')+(s.muted?' Sounds off — tap to unmute':' Sounds on — tap to mute');
  const dockOn=s.dock!==false, dt=document.getElementById('dockToggle');
  dt.setAttribute('aria-pressed',dockOn); dt.innerHTML=icon(dockOn?'chevron-down':'chevron-up');

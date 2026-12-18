@@ -18,7 +18,7 @@ pill, bottom Tabs / Share / PawShield / More bar.
 
 Honest Android limits: blocking is request-level (no cosmetic scriptlets
 beyond injected CSS, no farbling), WebView version depends on the
-device, extensions are not available.
+device, containers have no engine-profile cookie isolation (labelled).
 
 ### iOS engine
 
@@ -30,8 +30,8 @@ device, extensions are not available.
 
 Honest iOS limits, labelled in-app as **reduced PawShield**: no
 per-request callback (so no exact blocked counts — never faked), no
-CNAME uncloaking, no farbling, no extensions, no agent devtools on
-human tabs. Private tabs use a memory-only data store destroyed with
+CNAME uncloaking, no farbling, no installable extensions (user
+content scripts instead, labelled), no agent devtools on human tabs. Private tabs use a memory-only data store destroyed with
 the tab.
 
 ## What is in each shell
@@ -53,3 +53,14 @@ CI workflows `android-build.yml` (APK artifact) and `ios-build.yml`
 (simulator build, unsigned) build both shells. The logo binary is
 copied from the existing repo asset at build time so the same logo
 ships everywhere without a second copy in source control.
+
+
+## Parity (in main)
+
+Library (bookmarks/history/private/session), desktop-compatible
+encrypted sync file, containers + shred, fingerprint
+Standard/Strong/Maximum, backup + optional PIN + erase, and
+Report problem on both platforms; extensions host subset on
+Android, user content scripts on iOS. Full table and honest
+limits: `docs/MOBILE-PARITY.md`. Error reporting:
+`docs/ERROR-REPORT.md`.

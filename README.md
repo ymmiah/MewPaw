@@ -245,8 +245,8 @@ channel hidden from the owner. Spec: [`src/map/README.md`](src/map/README.md)
 | 🪟 Windows x64 | ✅ **0.1.0 released** — installer + portable, unsigned (labelled) |
 | 🍎 macOS arm64 / x64 | ✅ **0.1.0 released** — DMG, ad-hoc signed, not notarised (labelled) |
 | 🐧 Linux amd64 | ✅ **0.1.0 released** — package + archive |
-| 🤖 Android | 🧪 Native shell built (`src/android/`) — APK from CI, device verification pending |
-| 📱 iOS | 🧪 Native shell built (`src/ios/`) — simulator build unsigned, reduced PawShield labelled in-app, never faked |
+| 🤖 Android | 🧪 Native shell with desktop parity in main (`src/android/`) — library, encrypted sync, containers, fingerprint levels, extensions subset, report problem; APK from CI, device verification pending |
+| 📱 iOS | 🧪 Native shell with desktop parity in main (`src/ios/`) — library, encrypted sync, containers, fingerprint levels, user content scripts, report problem; simulator build unsigned, reduced PawShield labelled in-app, never faked |
 
 Same branding, same logo, same three themes, same sounds and layout on
 every operating system; platform adaptations only where the operating
@@ -263,9 +263,9 @@ system requires them.
 | Phase | Work | Gate |
 |---|---|---|
 | ✅ **0.1** | Desktop release — PawShield, vault, downloads, agent, MAP | Installers + checksums verified |
-| 🔄 **Next** | Android + iOS native shells | Same design tokens, per-platform verification |
+| 🔄 **Next** | Real-device verification (desktop sandbox, Android, iOS) | Evidence per platform |
 | ⏳ **Then** | Sandbox-on verification on real devices, passkey ceremony, live domain-age lookup | Evidence per platform |
-| ✅ **Done in main** | Bookmarks/history + encrypted sync, containers + shred, fingerprint Strong/Maximum, extensions host, advanced uninstaller | In main, not yet in a release |
+| ✅ **Done in main** | Bookmarks/history + encrypted sync, containers + shred, fingerprint Strong/Maximum, extensions host, advanced uninstaller, mobile parity, report problem | In main, not yet in a release |
 | 🛡️ **Gate** | Independent security review | Before any "maximum" claim |
 
 ---
@@ -282,7 +282,7 @@ Read this before installing — it is part of the product:
   and Mac** (pages loading sandboxed). The sandbox fails closed and
   labels itself; the only unsandboxed path is an explicit developer
   override, labelled in the PawShield panel.
-- **Android/iOS shells are not in the 0.1.0 release.** They build in CI (APK / unsigned simulator app); real-device verification is still pending. See `src/mobile/README.md`.
+- **Android/iOS shells are not in the 0.1.0 release.** They build in CI (APK / unsigned simulator app); real-device verification is still pending. Mobile parity limits (Android container isolation, iOS extensions) are labelled in `docs/MOBILE-PARITY.md`.
 - **Filter list is curated from permissively licensed sources**
   (137k rules, signed, daily signed auto-update; share-alike lists
   were rejected for licence reasons — see `docs/FILTER-LISTS.md`).
@@ -300,6 +300,9 @@ Read this before installing — it is part of the product:
   default. Background workers are declared but not run and most
   chrome.* APIs beyond storage/runtime basics are unavailable —
   see `docs/EXTENSIONS.md`.
+- **Report problem** is built into desktop, Android and iOS: redacted
+  error log, preview/edit, opt-in site/screenshot, consent first —
+  see `docs/ERROR-REPORT.md`.
 - Codecs and protected-media playback are **not claimed**. Where a
   tool is a basic version, the panel labels it.
 
