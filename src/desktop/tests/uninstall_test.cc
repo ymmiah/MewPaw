@@ -78,6 +78,13 @@ int main() {
   // Path traversal in bundle refused.
   std::map<std::string, std::string> evil;
   check(!mewpaw::UnbundleFiles("../evil\t3\nabc", &evil));
+  auto comps = mewpaw::Components();
+  check(comps.size() == 5);
+  check(!comps[0].default_keep && comps[0].removable);   // engine
+  check(!comps[1].removable);                            // libsodium linked
+  check(comps[3].default_keep && !comps[3].removable);   // shared keep
+  check(comps[4].default_keep);                          // VC runtime keep
+  check(mewpaw::ComponentsText().find("default=keep") != std::string::npos);
   printf("uninstall tests %d/%d\n", n, n);
   return 0;
 }

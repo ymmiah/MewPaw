@@ -376,6 +376,7 @@ h3{font-size:13px;margin:16px 0 9px;color:var(--muted);text-transform:uppercase;
   <div class="row"><input id="backupPass" type="password" placeholder="Backup passphrase (encrypted only)" style="flex:1;min-width:0"></div>
   <div class="row"><button class="act" onclick="send('backup-export|plain')">Export backup</button>
   <button class="act" onclick="backupEnc()">Export encrypted</button></div>
+  <p>Third-party components uninstall will list and ask keep/remove for each: Chromium engine (bundled, default remove), libsodium crypto (linked in, no separate files), downloaded filter lists (default remove), system shared libraries/frameworks and Visual C++ runtime if present (shared/pre-existing, <b>default keep</b>, never removed without asking — OS shared parts are not removed at all, other apps need them). Kept bundled parts are copied to Desktop/MewPaw-kept-components.</p>
   <p>Uninstalling asks about backup first, then removes program, data, cache, containers, vault, shortcuts and handlers — nothing left behind.</p>
   <p id="pinMsg"></p>
  </div>

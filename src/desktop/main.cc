@@ -4445,6 +4445,10 @@ int main(int argc, char* argv[]) {
     std::string a = argv[i];
     if (a.rfind("--uninstall-prepare=", 0) == 0)
       return UninstallPrepare(a.substr(20));
+    if (a == "--list-components") {
+      printf("%s", mewpaw::ComponentsText().c_str());
+      return 0;
+    }
     if (a == "--uninstall-pin-set") {  // for uninstaller scripts
       LoadSettings();
       printf("%d\n", g_uninstall_pin_hash.empty() ? 0 : 1);

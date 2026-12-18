@@ -33,6 +33,7 @@ BrandingText "MewPaw by Mewlith - Browse safe. Stay private."
 !define MUI_FINISHPAGE_RUN "$INSTDIR\mewpaw.exe"
 !insertmacro MUI_PAGE_FINISH
 UninstPage custom un.BackupPage un.BackupPageLeave
+UninstPage custom un.ComponentsPage un.ComponentsPageLeave
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "English"
 
@@ -85,6 +86,12 @@ Var UnEncryptedCtl
 Var UnPassCtl
 Var UnVaultCtl
 Var UnPinCtl
+Var KeepEngine
+Var KeepFilters
+Var KeepShared
+Var KeepEngineCtl
+Var KeepFiltersCtl
+Var KeepSharedCtl
 
 Function un.BackupPage
   nsDialogs::Create 1018
@@ -141,10 +148,51 @@ Function un.BackupPageLeave
   ${EndIf}
 FunctionEnd
 
+Function un.ComponentsPage
+  nsDialogs::Create 1018
+  Pop $0
+  ${NSD_CreateLabel} 0 0 100% 28u "Third-party components MewPaw installed - choose keep or remove for each. Kept bundled parts are copied to Desktop\MewPaw-kept-components."
+  Pop $0
+  ${NSD_CreateCheckbox} 0 32u 100% 12u "Keep Chromium engine (CEF, bundled - default remove)"
+  Pop $KeepEngineCtl
+  ${NSD_CreateLabel} 0 46u 100% 12u "libsodium crypto: linked into MewPaw, no separate files - nothing to keep/remove."
+  Pop $0
+  ${NSD_CreateCheckbox} 0 60u 100% 12u "Keep downloaded filter lists (default remove)"
+  Pop $KeepFiltersCtl
+  ${NSD_CreateCheckbox} 0 74u 100% 12u "Keep system shared libraries + Visual C++ runtime if present (shared/pre-existing - default keep)"
+  Pop $KeepSharedCtl
+  ${NSD_Check} $KeepSharedCtl
+  ${NSD_CreateLabel} 0 90u 100% 28u "Shared OS parts are never removed by MewPaw, even if unticked - other apps need them. Unticking only records your choice; we tell you plainly instead of breaking your system."
+  Pop $0
+  nsDialogs::Show
+FunctionEnd
+
+Function un.ComponentsPageLeave
+  ${NSD_GetState} $KeepEngineCtl $KeepEngine
+  ${NSD_GetState} $KeepFiltersCtl $KeepFilters
+  ${NSD_GetState} $KeepSharedCtl $KeepShared
+  ${If} $KeepShared == 0
+    MessageBox MB_OK|MB_ICONINFORMATION "Shared system components will NOT be removed - other apps need them. Everything MewPaw owns is still removed."
+  ${EndIf}
+FunctionEnd
+
 Section "Uninstall"
   ; Close MewPaw so no file is locked.
   nsExec::ExecToLog 'taskkill /IM mewpaw.exe /F'
   Sleep 500
+  ; Kept bundled components copied out before deletion.
+  ${If} $KeepEngine == 1
+    CreateDirectory "$DESKTOP\MewPaw-kept-components"
+    CopyFiles /SILENT "$INSTDIR\libcef.dll" "$DESKTOP\MewPaw-kept-components"
+    CopyFiles /SILENT "$INSTDIR\chrome_elf.dll" "$DESKTOP\MewPaw-kept-components"
+    CopyFiles /SILENT "$INSTDIR\*.pak" "$DESKTOP\MewPaw-kept-components"
+    CopyFiles /SILENT "$INSTDIR\icudtl.dat" "$DESKTOP\MewPaw-kept-components"
+    CopyFiles /SILENT "$INSTDIR\locales\*.*" "$DESKTOP\MewPaw-kept-components\locales"
+  ${EndIf}
+  ${If} $KeepFilters == 1
+    CreateDirectory "$DESKTOP\MewPaw-kept-components\filters"
+    CopyFiles /SILENT "$LOCALAPPDATA\MewPaw\filters\*.*" "$DESKTOP\MewPaw-kept-components\filters"
+  ${EndIf}
   RMDir /r "$INSTDIR"
   ; User data: settings, library, containers, vault, cache, filters.
   RMDir /r "$LOCALAPPDATA\MewPaw"

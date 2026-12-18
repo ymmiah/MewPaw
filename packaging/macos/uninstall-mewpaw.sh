@@ -43,6 +43,24 @@ if [ "$RC" != 0 ]; then
 fi
 [ "$BACKUP" = 1 ] && echo "Backup: $DEST (bookmarks.html imports into any Chromium browser)"
 
+
+# Third-party components: list each, ask keep/remove, default keep shared.
+echo "Third-party components:"
+echo " 1. Chromium engine (CEF) - bundled by MewPaw, default remove"
+echo " 2. libsodium crypto - linked into MewPaw, no separate files"
+echo " 3. Downloaded filter lists - in data folder, default remove"
+echo " 4. System shared libraries/frameworks - pre-existing/shared, default KEEP"
+ask "Keep Chromium engine? Copies to Desktop/MewPaw-kept-components [y/N] "
+KEEP_ENGINE=0; case "$REPLY" in y|Y) KEEP_ENGINE=1;; esac
+ask "Keep downloaded filter lists? [y/N] "
+KEEP_FILTERS=0; case "$REPLY" in y|Y) KEEP_FILTERS=1;; esac
+ask "Keep system shared libraries/frameworks? [Y/n] "
+case "$REPLY" in n|N) echo "Not removed: OS shared parts are needed by other apps. MewPaw never removes them.";; *) echo "Keeping shared system components (default).";; esac
+KEPT="$HOME/Desktop/MewPaw-kept-components"
+if [ "$KEEP_ENGINE" = 1 ] || [ "$KEEP_FILTERS" = 1 ]; then mkdir -p "$KEPT"; fi
+[ "$KEEP_ENGINE" = 1 ] && cp -R "$APP/Contents/Frameworks" "$KEPT/" 2>/dev/null || true
+[ "$KEEP_FILTERS" = 1 ] && cp -R "$DATA/filters" "$KEPT/" 2>/dev/null || true
+
 LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
 [ -x "$LSREGISTER" ] && [ -d "$APP" ] && "$LSREGISTER" -u "$APP" 2>/dev/null || true
 rm -rf "$APP" "$DATA" \

@@ -34,6 +34,21 @@ not pretend otherwise. Forgotten PIN = manual deletion by an
 admin, or remove the `uninstall_pin=` line from
 `mewpaw-settings.txt` in the data folder below.
 
+## Third-party components (asked, per component)
+
+Progress: inventory 10% → CLI/UI 20% → macOS/Linux prompts 40% →
+Windows page 60% → tests/docs 80% → build/push/CI 100%.
+
+| Component | Kind | Default | If kept |
+|---|---|---|---|
+| Chromium engine (CEF) | bundled by MewPaw | remove | copied to `Desktop/MewPaw-kept-components` |
+| libsodium crypto | statically linked | — | no separate files exist |
+| Downloaded filter lists | bundled data | remove | copied to kept-components |
+| System shared libraries / OS frameworks | shared, pre-existing | **keep** | never removed by MewPaw, even if you choose remove — other apps need them, stated plainly |
+| Visual C++ runtime (Windows, if present) | shared, pre-existing | **keep** | never removed |
+
+`mewpaw --list-components` prints the same inventory.
+
 ## What is removed (verified zero left)
 
 - **Windows** (`Uninstall.exe`, NSIS): program folder, user data

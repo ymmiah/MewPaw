@@ -267,4 +267,50 @@ inline bool BackupOpen(const std::string& blob,
       out);
 }
 
+
+// Third-party components MewPaw installed. Uninstaller lists each,
+// asks keep/remove per component. Bundled MewPaw-only parts default
+// to remove; shared/pre-existing system parts default to KEEP and
+// are never removed without asking - and OS shared libraries are
+// not removed even then (other apps need them; stated plainly).
+struct Component {
+  const char* id;
+  const char* name;
+  const char* kind;  // bundled | linked | shared
+  bool default_keep;
+  bool removable;    // false = listed for honesty, nothing to delete
+  const char* note;
+};
+inline const std::vector<Component>& Components() {
+  static const std::vector<Component> k = {
+    {"engine", "Chromium engine (CEF)", "bundled", false, true,
+     "Installed by MewPaw in its program folder. Keep = copied to "
+     "Desktop/MewPaw-kept-components before removal."},
+    {"crypto", "libsodium crypto library", "linked", false, false,
+     "Statically linked into MewPaw - no separate files exist, so "
+     "nothing to keep or remove."},
+    {"filters", "Downloaded filter lists", "bundled", false, true,
+     "In MewPaw data folder. Keep = copied to "
+     "Desktop/MewPaw-kept-components."},
+    {"runtime", "System shared libraries / OS frameworks", "shared",
+     true, false,
+     "Pre-existing and shared with other apps. Default keep. "
+     "MewPaw never removes these - other programs need them."},
+    {"vc-runtime", "Microsoft Visual C++ runtime (Windows, if present)",
+     "shared", true, false,
+     "Pre-existing/shared if present. Default keep; never removed "
+     "by MewPaw's uninstaller."},
+  };
+  return k;
+}
+inline std::string ComponentsText() {
+  std::string o;
+  for (auto& c : Components())
+    o += std::string(c.id) + "\t" + c.name + "\t" + c.kind +
+         "\tdefault=" + (c.default_keep ? "keep" : "remove") +
+         "\tremovable=" + (c.removable ? "1" : "0") + "\t" + c.note +
+         "\n";
+  return o;
+}
+
 }  // namespace mewpaw
