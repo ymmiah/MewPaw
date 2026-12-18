@@ -124,6 +124,7 @@ place.
 | 🖐️ **Fingerprint reduction** | Bucketed hardware signals, trimmed identity signals, built-in fingerprint test showing what sites see |
 | 🤖 **AutoMoto built in** | Typed tools only, separate sandbox profile, approval before submit/pay/send/delete/upload, audit replay |
 | 🗣️ **MAP agent language** | Agents talk in a typed, encrypted protocol the owner can always audit |
+| 🔖 **Library + sync** | Bookmarks with folders, history, omnibox suggestions, session restore, private tabs never recorded; end-to-end encrypted sync, no account, vault excluded |
 | 🔐 **Vault** | Encrypted vault, auto-lock, unlock rate-limit, origin-bound autofill, encrypted backup |
 | 🧰 **Built-in tools** | Eyedropper, site-technology inspector, network log, screenshot, magnifier, reader — hideable dock |
 | 🔄 **Signed updates** | Signature + hash verified before offer, Update/Later/Skip, never silent install |

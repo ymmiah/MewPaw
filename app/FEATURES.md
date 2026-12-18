@@ -175,3 +175,18 @@ selftest against a local range/playlist server.
   goes direct to the registry bootstrap.
 - Tests: pawshield_core 55/55. Screenshot:
   src/desktop/screenshot-filters-rdap.png.
+
+
+## Library + sync (verified 2026-12-18)
+- Bookmarks: folders, search, move/delete, Netscape HTML import/export
+  (http/https only on import), star toggle in the address bar.
+- History: search, clear last hour/today/all with sync tombstones;
+  private tabs (memory-only context) and agent tabs never recorded.
+- Omnibox suggestions from bookmarks first, then history, deduped.
+- Session restore: human non-private web tabs only.
+- Sync: local-first, end-to-end encrypted blob (Argon2id +
+  XChaCha20-Poly1305), MAP pairing transport, conflict merge
+  (last-writer-wins + tombstones), no account/server required.
+  Vault is excluded from sync payloads (separate encrypted backup).
+  Limits: live multi-device transport UI and QR rendering pending;
+  sealed-file export/import + paired-device demo work today.

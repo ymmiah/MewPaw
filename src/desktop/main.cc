@@ -84,6 +84,7 @@
 #include "agent.h"
 #include "security.h"
 #include "../map/session.h"
+#include "sync.h"
 
 static mewpaw::PawShield g_shield;
 static std::string g_start_url;
@@ -489,9 +490,34 @@ struct Tab {
   CefRefPtr<CefBrowserView> view;
   std::string url, title;
   bool agent = false;  // sandbox profile, separate from human tabs
+  bool is_private = false;  // memory-only: never history/session/sync
 };
 static std::vector<Tab> g_tabs;
 static int g_active = 0;
+static mewpaw::Library g_library;
+static std::string g_lib_msg, g_sync_msg;
+static std::vector<mewpaw::Suggestion> g_suggestions;
+static std::string LibraryPath() { return UserDataDir() + "/library.txt"; }
+static void SaveLibrary() {
+  // Session = human, non-private web tabs only.
+  std::vector<std::string> urls; int active = 0;
+  for (size_t i = 0; i < g_tabs.size(); i++) {
+    if (g_tabs[i].agent || g_tabs[i].is_private) continue;
+    if ((int)i == g_active) active = (int)urls.size();
+    urls.push_back(g_tabs[i].url);
+  }
+  if (!urls.empty()) g_library.SaveSession(urls, active);
+  WritePrivateFile(LibraryPath(), g_library.Serialize());
+}
+static void LoadLibrary() {
+  std::string text = ReadFile(LibraryPath());
+  if (!text.empty()) g_library.Parse(text);
+  printf("LIBRARY bookmarks=%d history=%d session=%d\n",
+         (int)g_library.SearchBookmarks("").size(),
+         (int)g_library.SearchHistory("").size(),
+         (int)g_library.session_tabs.size());
+  fflush(stdout);
+}
 static CefRefPtr<CefPanel> g_content;
 static CefRefPtr<CefBrowserView> g_sidebar_view;
 static CefRefPtr<CefBrowserView> g_dock_view;
@@ -635,17 +661,53 @@ static void Broadcast() {
        << "\",verdict:\"" << JsonEscape(e.verdict)
        << "\",detail:\"" << JsonEscape(e.detail) << "\"}";
   }
-  js << "]},tabs:[";
+  js << "]},libMsg:\"" << JsonEscape(g_lib_msg)
+     << "\",syncMsg:\"" << JsonEscape(g_sync_msg)
+     << "\",bookmarked:" << (g_library.IsBookmarked(url) ? "true" : "false")
+     << ",isPrivate:" << ((g_active >= 0 && g_active < (int)g_tabs.size() &&
+        g_tabs[g_active].is_private) ? "true" : "false")
+     << ",bookmarks:[";
+  {
+    auto marks = g_library.SearchBookmarks("");
+    for (size_t i = 0; i < marks.size() && i < 100; i++) {
+      if (i) js << ",";
+      js << "{id:\"" << JsonEscape(marks[i]->id) << "\",url:\""
+         << JsonEscape(marks[i]->url) << "\",title:\""
+         << JsonEscape(marks[i]->title) << "\",folder:\""
+         << JsonEscape(marks[i]->folder) << "\"}";
+    }
+  }
+  js << "],history:[";
+  {
+    auto hist = g_library.SearchHistory("");
+    for (size_t i = 0; i < hist.size() && i < 100; i++) {
+      if (i) js << ",";
+      js << "{url:\"" << JsonEscape(hist[i]->url) << "\",title:\""
+         << JsonEscape(hist[i]->title) << "\",visited:" << hist[i]->visited
+         << ",count:" << hist[i]->count << "}";
+    }
+  }
+  js << "],suggestions:[";
+  for (size_t i = 0; i < g_suggestions.size(); i++) {
+    if (i) js << ",";
+    js << "{url:\"" << JsonEscape(g_suggestions[i].url) << "\",title:\""
+       << JsonEscape(g_suggestions[i].title) << "\",kind:\""
+       << g_suggestions[i].kind << "\"}";
+  }
+  js << "],tabs:[";
   for (size_t i = 0; i < g_tabs.size(); i++) {
     if (i) js << ",";
     js << "{title:\"" << JsonEscape(g_tabs[i].title) << "\",host:\""
-       << JsonEscape(mewpaw::HostOf(g_tabs[i].url)) << "\"}";
+       << JsonEscape(mewpaw::HostOf(g_tabs[i].url))
+       << "\",isPrivate:" << (g_tabs[i].is_private ? "true" : "false")
+       << ",agent:" << (g_tabs[i].agent ? "true" : "false") << "}";
   }
   js << "]});";
   if (g_scroll_vault) js << "document.getElementById(\"vaultBox\")?.scrollIntoView();";
   if (!g_scroll_to.empty()) { js << "document.getElementById(\"" << g_scroll_to << "\")?.scrollIntoView({behavior:'smooth'});"; g_scroll_to.clear(); }
   if (g_agent_demo) js << "document.getElementById(\"agentBox\")?.scrollIntoView();";
   if (getenv("MEWPAW_DL_DEMO")) js << "document.getElementById(\"downloadsBox\")?.scrollIntoView();";
+  if (getenv("MEWPAW_LIB_DEMO")) js << "document.getElementById(\"libraryBox\")?.scrollIntoView();";
   for (auto& sb : g_shell_browsers)
     if (sb) sb->GetMainFrame()->ExecuteJavaScript(js.str(), sb->GetMainFrame()->GetURL(), 0);
 }
@@ -658,6 +720,7 @@ static void ShowTab(int idx) {
   Broadcast();
 }
 void AddTab(const std::string& url);
+void AddPrivateTab();
 
 struct DockAnimTask : CefTask {
   int target, step;
@@ -2453,6 +2516,93 @@ static void AgentAction(const std::string& action, const std::string& arg) {
   Broadcast();
 }
 
+
+static void LibraryAction(const std::string& action,
+                          const std::string& arg) {
+  auto f = SplitFields(arg);
+  int64_t now = (int64_t)time(nullptr);
+  auto b = ActiveBrowser();
+  std::string url = b ? b->GetMainFrame()->GetURL().ToString() : "";
+  std::string title = (g_active >= 0 && g_active < (int)g_tabs.size())
+                          ? g_tabs[g_active].title : "";
+  if (action == "lib-bookmark-toggle") {
+    if (g_library.IsBookmarked(url)) {
+      for (auto& bm : g_library.bookmarks)
+        if (!bm.deleted && bm.url == url)
+          g_library.RemoveBookmark(bm.id, now);
+      g_lib_msg = "Bookmark removed.";
+    } else if (g_library.AddBookmark(
+                   url, title, f.empty() ? "Bookmarks" : f[0], now)) {
+      g_lib_msg = "Bookmarked in " + (f.empty() ? "Bookmarks" : f[0]) + ".";
+      PlaySoundFile("mewpaw-update-ready.wav");
+    } else g_lib_msg = "Only web pages can be bookmarked.";
+  } else if (action == "lib-bookmark-delete" && !f.empty()) {
+    g_library.RemoveBookmark(f[0], now); g_lib_msg = "Bookmark deleted.";
+  } else if (action == "lib-bookmark-move" && f.size() >= 2) {
+    g_library.MoveBookmark(f[0], f[1], now);
+    g_lib_msg = "Moved to " + f[1] + ".";
+  } else if (action == "lib-bookmarks-export") {
+    EnsureDir(UserDataDir() + "/exports");
+    WritePrivateFile(UserDataDir() + "/exports/bookmarks.html",
+                     g_library.ExportBookmarksHtml());
+    g_lib_msg = "Exported to exports/bookmarks.html in your MewPaw data.";
+  } else if (action == "lib-bookmarks-import") {
+    std::string html = ReadFile(UserDataDir() + "/exports/bookmarks.html");
+    int n = html.empty() ? 0 : g_library.ImportBookmarksHtml(html, now);
+    g_lib_msg = html.empty()
+        ? "Put a bookmarks.html in exports/ in your MewPaw data first."
+        : "Imported " + std::to_string(n) + " new bookmarks.";
+  } else if (action == "lib-history-clear") {
+    int64_t since = arg == "hour" ? now - 3600
+                    : arg == "day" ? now - 86400 : 0;
+    int n = g_library.ClearHistory(since, now);
+    g_lib_msg = "Cleared " + std::to_string(n) +
+                " history entries (sync tombstones kept).";
+  } else if (action == "lib-suggest") {
+    g_suggestions = g_library.Suggest(UrlDecode(arg));
+    Broadcast(); return;  // no save on keystrokes
+  } else if (action == "sync-export" && !f.empty()) {
+    std::string blob, why;
+    if (mewpaw::SyncSeal(g_library, f[0], &blob, &why)) {
+      EnsureDir(UserDataDir() + "/exports");
+      WritePrivateFile(UserDataDir() + "/exports/mewpaw-sync.txt", blob);
+      g_sync_msg = "Encrypted sync file written to exports/ "
+                   "(bookmarks/history/session only - vault excluded).";
+      PlaySoundFile("mewpaw-update-ready.wav");
+    } else g_sync_msg = why;
+  } else if (action == "sync-import" && !f.empty()) {
+    std::string blob = ReadFile(UserDataDir() + "/exports/mewpaw-sync.txt");
+    mewpaw::Library other; std::string why;
+    if (blob.empty()) g_sync_msg = "No exports/mewpaw-sync.txt found.";
+    else if (!mewpaw::SyncOpen(blob, f[0], &other, &why)) g_sync_msg = why;
+    else {
+      int changed = g_library.MergeFrom(other);
+      g_sync_msg = "Sync merged: " + std::to_string(changed) +
+                   " records updated. Vault was not in the payload.";
+    }
+  } else if (action == "sync-demo") {
+    // Local-network demo without a server: two libraries exchange a
+    // sealed blob exactly as they would inside a MAP session.
+    mewpaw::Library peer; peer.device_id = "paired-device";
+    peer.AddBookmark("https://paired.example/", "From paired device",
+                     "Synced", now);
+    std::string blob, why;
+    if (mewpaw::SyncSeal(peer, "demo-passphrase", &blob, &why)) {
+      mewpaw::Library opened;
+      if (mewpaw::SyncOpen(blob, "demo-passphrase", &opened, &why)) {
+        int changed = g_library.MergeFrom(opened);
+        g_sync_msg = "Paired-device demo merged " +
+                     std::to_string(changed) +
+                     " records over an encrypted blob (MAP transport "
+                     "in real pairing; no account, no server).";
+        printf("SYNC demo merged=%d\n", changed); fflush(stdout);
+      } else g_sync_msg = why;
+    } else g_sync_msg = why;
+  }
+  SaveLibrary();
+  Broadcast();
+}
+
 class ShellHandler : public CefMessageRouterBrowserSide::Handler {
  public:
   bool OnQuery(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame,
@@ -2472,6 +2622,11 @@ class ShellHandler : public CefMessageRouterBrowserSide::Handler {
     else if (action == "forward" && b && b->CanGoForward()) b->GoForward();
     else if (action == "reload" && b) b->Reload();
     else if (action == "newtab") AddTab(FileUrl(FindAsset("start.html")));
+    else if (action == "newprivate") AddPrivateTab();
+    else if (action.rfind("lib-", 0) == 0 ||
+             action.rfind("sync-", 0) == 0)
+      LibraryAction(action, arg);
+    else if (action == "library-open") g_scroll_to = "libraryBox";
     else if (action == "tab") ShowTab(atoi(arg.c_str()));
     else if (action == "closetab") {
       int i = atoi(arg.c_str());
@@ -2481,6 +2636,7 @@ class ShellHandler : public CefMessageRouterBrowserSide::Handler {
         else if (i < g_agent_tab) g_agent_tab--;
         g_tabs.erase(g_tabs.begin() + i);
         ShowTab(g_active >= (int)g_tabs.size() ? (int)g_tabs.size() - 1 : g_active);
+        SaveLibrary();
       }
     } else if (action == "ready") {
       g_reduced_motion = arg == "reduced";
@@ -2977,6 +3133,16 @@ class Client : public CefClient, public CefLifeSpanHandler,
     }
     if (g_video_popup && !g_video_off_hosts.count(mewpaw::HostOf(f->GetURL().ToString())))
       f->ExecuteJavaScript(VideoDetectJs(), f->GetURL(), 0);
+    for (auto& tab : g_tabs)
+      if (tab.view->GetBrowser() &&
+          tab.view->GetBrowser()->GetIdentifier() == b->GetIdentifier()) {
+        tab.url = f->GetURL().ToString();
+        if (!tab.agent) {
+          g_library.RecordHistory(tab.url, tab.title,
+                                  (int64_t)time(nullptr), tab.is_private);
+          SaveLibrary();
+        }
+      }
     Broadcast();
     if (g_agent_demo && !g_agent_demo_started) StartAgentDemo();
     else if (!g_agent_cli_task.empty() && !g_agent_demo_started) {
@@ -3033,6 +3199,23 @@ void AddTab(const std::string& url) {
   g_content->AddChildView(tab.view);
   g_content->GetLayout()->AsBoxLayout()->SetFlexForView(tab.view, 1);
   ShowTab((int)g_tabs.size() - 1);
+  SaveLibrary();
+}
+void AddPrivateTab() {
+  CefBrowserSettings settings;
+  Tab tab; tab.url = FileUrl(FindAsset("start.html"));
+  tab.title = "Private tab";
+  tab.is_private = true;
+  tab.view = CefBrowserView::CreateBrowserView(
+      g_client, tab.url, settings, nullptr, IsolatedContext(),
+      new ContentDelegate());
+  if (!tab.view) { g_toast = "Private tab could not be created."; return; }
+  g_tabs.push_back(tab);
+  g_content->AddChildView(tab.view);
+  g_content->GetLayout()->AsBoxLayout()->SetFlexForView(tab.view, 1);
+  ShowTab((int)g_tabs.size() - 1);
+  g_toast = "Private tab: no history, no session restore, no sync.";
+  Broadcast();
 }
 static void AddAgentTabView(const std::string& url,
                             CefRefPtr<CefRequestContext> ctx) {
@@ -3102,7 +3285,16 @@ class WindowDelegate : public CefWindowDelegate {
     g_dock_view->SetVisible(g_dock_visible);
     window->AddChildView(g_dock_view);
 
-    AddTab(g_start_url.empty() ? FileUrl(FindAsset("start.html")) : g_start_url);
+    if (!g_start_url.empty()) {
+      AddTab(g_start_url);
+    } else if (!g_library.session_tabs.empty() && !g_selftest) {
+      for (auto& u : g_library.session_tabs) AddTab(u);
+      ShowTab(g_library.session_active);
+      g_toast = "Session restored: " +
+                std::to_string(g_library.session_tabs.size()) + " tabs.";
+    } else {
+      AddTab(FileUrl(FindAsset("start.html")));
+    }
     window->CenterWindow(CefSize(1440, 900));
     window->Show();
     PlaySoundFile("mewpaw-launch.wav");
@@ -3140,8 +3332,20 @@ class App : public CefApp, public CefBrowserProcessHandler,
     if (const char* mf = getenv("MEWPAW_UPDATE_MANIFEST_FILE")) {
       HandleManifest(ReadFile(mf));
     }
+    LoadLibrary();
     LoadBundledFilters();
     LoadDownloads();
+    if (getenv("MEWPAW_LIB_DEMO")) {
+      int64_t now = (int64_t)time(nullptr);
+      g_library.AddBookmark("https://example.com/", "Example", "Work", now);
+      g_library.AddBookmark("https://news.example.org/", "Morning news",
+                            "Reading", now);
+      g_library.RecordHistory("https://example.com/", "Example", now, false);
+      g_library.RecordHistory("https://docs.example.net/guide",
+                              "Guide", now - 600, false);
+      g_lib_msg = "Demo library rows for layout.";
+      g_sync_msg = "Sync is end-to-end encrypted, no account. Vault excluded.";
+    }
     CefPostDelayedTask(TID_UI, new DlTickTask(), 1000);
     if (const char* du = getenv("MEWPAW_DL_URL")) AddDownload(du);
     if (const char* vu = getenv("MEWPAW_VIDEO_URL")) VideoFound(vu, false);
