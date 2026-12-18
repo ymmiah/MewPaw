@@ -1,0 +1,1 @@
+{"action":{"default_popup":"popup.html","default_title":"Paw Note"},"description":"Sample MV3 extension: toolbar popup, options page and isolated storage.","manifest_version":3,"name":"Paw Note (sample)","options_page":"options.html","permissions":["storage"],"version":"1.0.0"}

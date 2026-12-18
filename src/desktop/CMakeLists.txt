@@ -172,6 +172,11 @@ add_custom_command(TARGET mewpaw POST_BUILD
     ${CMAKE_CURRENT_SOURCE_DIR}/leak-test.html
     $<TARGET_FILE_DIR:mewpaw>)
 add_custom_command(TARGET mewpaw POST_BUILD
+  COMMAND ${CMAKE_COMMAND} -E copy_directory
+    ${CMAKE_CURRENT_SOURCE_DIR}/sample-extensions
+    $<TARGET_FILE_DIR:mewpaw>/sample-extensions
+  COMMENT "Copying sample extensions beside the executable")
+add_custom_command(TARGET mewpaw POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E make_directory
     $<TARGET_FILE_DIR:mewpaw>/lists
   COMMAND ${CMAKE_COMMAND} -E copy_if_different

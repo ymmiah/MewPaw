@@ -93,6 +93,7 @@
 #include "privacy.h"
 #include "containers.h"
 #include "uninstall.h"
+#include "extensions.h"
 
 static mewpaw::PawShield g_shield;
 static std::string g_start_url;
@@ -604,6 +605,174 @@ static void LoadLibrary() {
          (int)g_library.session_tabs.size());
   fflush(stdout);
 }
+
+// ---- Extensions (own host; engine has no extension API) ----
+static mewpaw::ExtStore g_ext;
+static std::string g_ext_msg;
+struct ExtPending {
+  bool active = false;
+  mewpaw::ExtManifest manifest;
+  std::map<std::string, std::string> files;  // extracted/copied
+  std::string origin;
+};
+static ExtPending g_ext_pending;
+static std::string ExtDir() { return UserDataDir() + "/extensions"; }
+static std::string ExtStatePath() {
+  return UserDataDir() + "/extensions.txt";
+}
+static void SaveExtensions() {
+  WritePrivateFile(ExtStatePath(), g_ext.Serialize());
+}
+static void LoadExtensions() {
+  EnsureDir(ExtDir());
+  std::error_code ec;
+  for (auto& de : std::filesystem::directory_iterator(ExtDir(), ec)) {
+    if (!de.is_directory(ec)) continue;
+    std::string source = de.path().filename().string();
+    if (!mewpaw::ExtSafeRelPath(source)) continue;
+    std::string text = ReadFile(de.path().string() + "/manifest.json");
+    auto m = mewpaw::ExtParseManifest(text);
+    if (!m.ok) continue;
+    mewpaw::ExtRecord r;
+    r.source = source;
+    r.id = mewpaw::ExtIdFor(m.name, source);
+    r.name = m.name; r.version = m.version;
+    r.description = m.description;
+    r.manifest_version = m.manifest_version;
+    r.update_url = m.update_url;
+    r.manifest = m;
+    g_ext.exts.push_back(r);
+  }
+  g_ext.ParseState(ReadFile(ExtStatePath()));
+  printf("EXTENSIONS installed=%d\n", (int)g_ext.exts.size());
+  fflush(stdout);
+}
+static std::string ExtBaseUrl(const mewpaw::ExtRecord& e) {
+  return FileUrl(ExtDir() + "/" + e.source) + "/";
+}
+// Stage an install: parse + permission prompt first, nothing is
+// installed until the user confirms in the sidebar.
+static void ExtStageInstall(const std::string& path) {
+  g_ext_pending = ExtPending();
+  std::error_code ec;
+  std::map<std::string, std::string> files;
+  if (std::filesystem::is_directory(path, ec)) {
+    for (auto& de : std::filesystem::recursive_directory_iterator(
+             path, ec)) {
+      if (!de.is_regular_file(ec)) continue;
+      std::string rel = std::filesystem::relative(de.path(), path, ec)
+                            .generic_string();
+      if (!mewpaw::ExtSafeRelPath(rel)) continue;
+      if (files.size() >= 500) break;
+      std::string data = ReadFile(de.path().string());
+      if (data.size() > 16 * 1024 * 1024) continue;
+      files[rel] = data;
+    }
+  } else {
+    std::string data = ReadFile(path);
+    std::string why;
+    if (data.empty() || !mewpaw::ExtUnzip(data, &files, &why)) {
+      g_ext_msg = "Install failed: " +
+          (why.empty() ? std::string("file not found or empty") : why);
+      return;
+    }
+  }
+  auto it = files.find("manifest.json");
+  if (it == files.end()) {
+    g_ext_msg = "Install failed: no manifest.json found.";
+    return;
+  }
+  auto m = mewpaw::ExtParseManifest(it->second);
+  if (!m.ok) { g_ext_msg = "Install failed: " + m.error; return; }
+  g_ext_pending.active = true;
+  g_ext_pending.manifest = m;
+  g_ext_pending.files = files;
+  g_ext_pending.origin = path;
+  g_ext_msg = "Review permissions, then confirm install.";
+  g_scroll_to = "extensionsBox";
+  PlaySoundFile("mewpaw-update-ready.wav");
+}
+static void ExtConfirmInstall() {
+  if (!g_ext_pending.active) return;
+  auto& m = g_ext_pending.manifest;
+  std::string source = mewpaw::ContainerSlug(m.name);
+  if (source.empty()) source = "extension";
+  std::string id = mewpaw::ExtIdFor(m.name, source);
+  // Reinstall/upgrade replaces files, keeps storage + toggles.
+  EnsureDir(ExtDir() + "/" + source);
+  for (auto& kv : g_ext_pending.files) {
+    std::string dest = ExtDir() + "/" + source + "/" + kv.first;
+    std::error_code ec;
+    std::filesystem::create_directories(
+        std::filesystem::path(dest).parent_path(), ec);
+    WritePrivateFile(dest, kv.second);
+  }
+  auto* existing = g_ext.Find(id);
+  if (existing) {
+    existing->version = m.version;
+    existing->description = m.description;
+    existing->manifest = m;
+    existing->update_url = m.update_url;
+    existing->latest_seen.clear();
+    g_ext_msg = m.name + " updated to v" + m.version + ".";
+  } else {
+    mewpaw::ExtRecord r;
+    r.id = id; r.source = source; r.name = m.name;
+    r.version = m.version; r.description = m.description;
+    r.manifest_version = m.manifest_version;
+    r.update_url = m.update_url; r.manifest = m;
+    g_ext.exts.push_back(r);
+    g_ext_msg = m.name + " v" + m.version +
+        " installed. Private tabs: off (opt in per extension).";
+  }
+  g_ext_pending = ExtPending();
+  SaveExtensions();
+  printf("EXTENSIONS installed total=%d\n", (int)g_ext.exts.size());
+  fflush(stdout);
+}
+struct ExtUpdateFetch : CefURLRequestClient {
+  std::string id, data;
+  explicit ExtUpdateFetch(std::string i) : id(std::move(i)) {}
+  void OnDownloadData(CefRefPtr<CefURLRequest>, const void* d,
+                      size_t n) override {
+    data.append((const char*)d, n);
+    if (data.size() > 1024 * 1024) data.resize(1024 * 1024);
+  }
+  void OnRequestComplete(CefRefPtr<CefURLRequest> req) override;
+  void OnUploadProgress(CefRefPtr<CefURLRequest>, int64_t,
+                        int64_t) override {}
+  void OnDownloadProgress(CefRefPtr<CefURLRequest>, int64_t,
+                          int64_t) override {}
+  bool GetAuthCredentials(bool, const CefString&, int,
+                          const CefString&, const CefString&,
+                          CefRefPtr<CefAuthCallback>) override {
+    return false;
+  }
+  IMPLEMENT_REFCOUNTING(ExtUpdateFetch);
+};
+static void Broadcast();
+void ExtUpdateFetch::OnRequestComplete(CefRefPtr<CefURLRequest> req) {
+  auto* e = g_ext.Find(id);
+  if (!e) return;
+  std::string latest = req->GetRequestStatus() == UR_SUCCESS
+                           ? mewpaw::ExtUpdateVersion(data) : "";
+  if (latest.empty()) {
+    g_ext_msg = e->name + ": update check failed or no version found.";
+  } else {
+    e->latest_seen = latest;
+    g_ext_msg = mewpaw::ExtVersionCompare(latest, e->version) > 0
+        ? e->name + ": update available v" + latest +
+              " (installed v" + e->version +
+              "). Install the new .crx/.zip to upgrade - "
+              "nothing auto-installs."
+        : e->name + " is up to date (v" + e->version + ").";
+    SaveExtensions();
+  }
+  Broadcast();
+}
+static void ExtAction(const std::string& action,
+                      const std::string& arg);
+
 static CefRefPtr<CefPanel> g_content;
 static CefRefPtr<CefBrowserView> g_sidebar_view;
 static CefRefPtr<CefBrowserView> g_dock_view;
@@ -801,6 +970,53 @@ static void Broadcast() {
        << JsonEscape(g_suggestions[i].title) << "\",kind:\""
        << g_suggestions[i].kind << "\"}";
   }
+
+  js << "],extMsg:\"" << JsonEscape(g_ext_msg)
+     << "\",extPending:";
+  if (g_ext_pending.active) {
+    auto& m = g_ext_pending.manifest;
+    js << "{name:\"" << JsonEscape(m.name) << "\",version:\""
+       << JsonEscape(m.version) << "\",mv:" << m.manifest_version
+       << ",description:\"" << JsonEscape(m.description)
+       << "\",background:\"" << JsonEscape(m.background)
+       << "\",permissions:[";
+    bool fp = true;
+    for (auto& perm : m.permissions) {
+      if (!fp) js << ",";
+      fp = false;
+      js << "{raw:\"" << JsonEscape(perm) << "\",plain:\""
+         << JsonEscape(mewpaw::ExtPermissionPlain(perm))
+         << "\",danger:"
+         << (mewpaw::ExtPermissionDangerous(perm) ? "true" : "false")
+         << "}";
+    }
+    js << "]}";
+  } else js << "null";
+  js << ",extensions:[";
+  for (size_t i = 0; i < g_ext.exts.size(); i++) {
+    auto& e = g_ext.exts[i];
+    if (i) js << ",";
+    js << "{id:\"" << JsonEscape(e.id) << "\",name:\""
+       << JsonEscape(e.name) << "\",version:\""
+       << JsonEscape(e.version) << "\",mv:" << e.manifest_version
+       << ",description:\"" << JsonEscape(e.description)
+       << "\",enabled:" << (e.enabled ? "true" : "false")
+       << ",privateAllowed:"
+       << (e.private_allowed ? "true" : "false")
+       << ",siteOff:"
+       << (e.site_off.count(ActiveHost()) ? "true" : "false")
+       << ",hasPopup:"
+       << (!e.manifest.popup.empty() ? "true" : "false")
+       << ",hasOptions:"
+       << (!e.manifest.options_page.empty() ? "true" : "false")
+       << ",background:\"" << JsonEscape(e.manifest.background)
+       << "\",latestSeen:\"" << JsonEscape(e.latest_seen)
+       << "\",updateAvailable:"
+       << (!e.latest_seen.empty() &&
+                   mewpaw::ExtVersionCompare(e.latest_seen, e.version) > 0
+               ? "true" : "false")
+       << "}";
+  }
   js << "],tabs:[";
   for (size_t i = 0; i < g_tabs.size(); i++) {
     if (i) js << ",";
@@ -826,6 +1042,7 @@ static void Broadcast() {
   if (getenv("MEWPAW_FP_DEMO")) js << "document.getElementById(\"fingerprintBox\")?.scrollIntoView();";
   if (getenv("MEWPAW_LIB_DEMO")) js << "document.getElementById(\"libraryBox\")?.scrollIntoView();";
   if (getenv("MEWPAW_CONT_DEMO")) js << "document.getElementById(\"containersBox\")?.scrollIntoView();";
+  if (getenv("MEWPAW_EXT_DEMO")) js << "document.getElementById(\"extensionsBox\")?.scrollIntoView();";
   for (auto& sb : g_shell_browsers)
     if (sb) sb->GetMainFrame()->ExecuteJavaScript(js.str(), sb->GetMainFrame()->GetURL(), 0);
 }
@@ -2861,6 +3078,95 @@ static void LibraryAction(const std::string& action,
   Broadcast();
 }
 
+
+static void ExtAction(const std::string& action,
+                      const std::string& arg) {
+  if (action == "extensions-open") {
+    g_scroll_to = "extensionsBox";
+    g_sidebar = true;
+    if (g_sidebar_view) g_sidebar_view->SetVisible(true);
+    if (g_window) g_window->Layout();
+    return;
+  }
+  if (action == "ext-install") {
+    ExtStageInstall(UrlDecode(arg));
+    return;
+  }
+  if (action == "ext-install-samples") {
+    // Bundled samples beside the executable (or in the source tree).
+    std::string base = FindAsset("sample-extensions/paw-note/manifest.json");
+    std::string dir = base.substr(0, base.size() - 13);  // strip manifest
+    ExtStageInstall(dir);
+    return;
+  }
+  if (action == "ext-confirm") { ExtConfirmInstall(); return; }
+  if (action == "ext-cancel") {
+    g_ext_pending = ExtPending();
+    g_ext_msg = "Install cancelled. Nothing was installed.";
+    return;
+  }
+  auto* e = g_ext.Find(arg);
+  if (!e) { g_ext_msg = "Extension not found."; return; }
+  if (action == "ext-toggle") {
+    e->enabled = !e->enabled;
+    g_ext_msg = e->name + (e->enabled ? " enabled." : " disabled.");
+  } else if (action == "ext-private") {
+    e->private_allowed = !e->private_allowed;
+    g_ext_msg = e->name + (e->private_allowed
+        ? " may now run in private tabs."
+        : " will not run in private tabs.");
+  } else if (action == "ext-site") {
+    std::string host = ActiveHost();
+    if (host.empty()) { g_ext_msg = "Open a website first."; return; }
+    if (e->site_off.count(host)) {
+      e->site_off.erase(host);
+      g_ext_msg = e->name + " on for " + host + ". Reload to apply.";
+    } else {
+      e->site_off.insert(host);
+      g_ext_msg = e->name + " off for " + host + ". Reload to apply.";
+    }
+  } else if (action == "ext-remove") {
+    std::string name = e->name, source = e->source;
+    g_ext.Remove(arg);
+    std::error_code ec;
+    std::filesystem::remove_all(ExtDir() + "/" + source, ec);
+    g_ext_msg = name + " removed, including its storage.";
+  } else if (action == "ext-popup") {
+    if (e->manifest.popup.empty()) {
+      g_ext_msg = e->name + " has no toolbar popup.";
+      return;
+    }
+    AddTab(ExtBaseUrl(*e) + e->manifest.popup);
+    g_ext_msg = e->name + " popup opened.";
+    return;
+  } else if (action == "ext-options") {
+    if (e->manifest.options_page.empty()) {
+      g_ext_msg = e->name + " has no options page.";
+      return;
+    }
+    AddTab(ExtBaseUrl(*e) + e->manifest.options_page);
+    return;
+  } else if (action == "ext-update") {
+    if (e->update_url.empty()) {
+      g_ext_msg = e->name +
+          " declares no update address, so no update check is possible.";
+      return;
+    }
+    if (!HttpsOrLocal(e->update_url)) {
+      g_ext_msg = "Update check refused: update address is not https.";
+      return;
+    }
+    auto req = CefRequest::Create();
+    req->SetURL(e->update_url);
+    req->SetMethod("GET");
+    CefURLRequest::Create(req, new ExtUpdateFetch(e->id),
+                          IsolatedContext());
+    g_ext_msg = "Checking " + e->name + " for updates...";
+    return;
+  }
+  SaveExtensions();
+}
+
 class ShellHandler : public CefMessageRouterBrowserSide::Handler {
  public:
   bool OnQuery(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame,
@@ -2897,6 +3203,9 @@ class ShellHandler : public CefMessageRouterBrowserSide::Handler {
              action.rfind("shred-", 0) == 0 ||
              action == "containers-open")
       ContainerAction(action, arg);
+    else if (action.rfind("ext-", 0) == 0 ||
+             action == "extensions-open")
+      ExtAction(action, arg);
     else if (action.rfind("lib-", 0) == 0 ||
              action.rfind("sync-", 0) == 0)
       LibraryAction(action, arg);
@@ -3523,6 +3832,44 @@ class Client : public CefClient, public CefLifeSpanHandler,
       }
       return;
     }
+    if (t.rfind(TitlePrefix("EXT"), 0) == 0) {
+      // Extension storage write from shim. Only for an installed,
+      // enabled extension; vault/agent data is never reachable.
+      if (g_shell_ids.count(b->GetIdentifier()) ||
+          IsAgentBrowserId(b->GetIdentifier())) return;
+      std::string j = UrlDecode(t.substr(TitlePrefix("EXT").size()));
+      mewpaw::ExtJson v;
+      if (mewpaw::ExtParseJson(j, &v)) {
+        auto* e = g_ext.Find(v.Str("ext"));
+        std::string op = v.Str("op"), key = v.Str("k");
+        const mewpaw::ExtJson* val = v.Get("v");
+        if (e && e->enabled && !key.empty() && key.size() < 200) {
+          if (op == "remove") e->storage.erase(key);
+          else if (op == "set" && val) {
+            // Re-serialise the value minimally.
+            std::string raw;
+            if (val->type == mewpaw::ExtJson::StrT)
+              raw = "\"" + mewpaw::ExtJsonEscape(val->s) + "\"";
+            else if (val->type == mewpaw::ExtJson::Num) {
+              char buf[40];
+              snprintf(buf, 40, "%g", val->num);
+              raw = buf;
+            } else if (val->type == mewpaw::ExtJson::Bool)
+              raw = val->b ? "true" : "false";
+            else if (val->type == mewpaw::ExtJson::Null) raw = "null";
+            else raw = "\"\"";
+            if (raw.size() < 65536 && e->storage.size() < 1000) {
+              e->storage[key] = raw;
+              SaveExtensions();
+              printf("EXTENSIONS storage %s %s\n", e->name.c_str(),
+                     key.c_str());
+              fflush(stdout);
+            }
+          }
+        }
+      }
+      return;
+    }
     if (t.rfind(TitlePrefix("COLOR"), 0) == 0) {
       if (g_shell_ids.count(b->GetIdentifier())) return;
       std::string colour = t.substr(TitlePrefix("COLOR").size());
@@ -3559,6 +3906,62 @@ class Client : public CefClient, public CefLifeSpanHandler,
         printf("FINGERPRINT level=%s host=%s\n",
                mewpaw::FpLevelName(g_fp.For(host)).c_str(), host.c_str());
         fflush(stdout);
+      }
+    }
+
+    // Extensions: content scripts + extension-page shim. Never in
+    // the agent sandbox; private only when the extension opted in.
+    {
+      std::string url = f->GetURL().ToString();
+      std::string host = mewpaw::HostOf(url);
+      bool is_agent = IsAgentBrowserId(b->GetIdentifier());
+      bool is_private = false;
+      for (auto& tab : g_tabs)
+        if (tab.view->GetBrowser() &&
+            tab.view->GetBrowser()->GetIdentifier() ==
+                b->GetIdentifier())
+          is_private = tab.is_private;
+      for (auto& e : g_ext.exts) {
+        // Extension popup/options page: shim only.
+        if (url.rfind(ExtBaseUrl(e), 0) == 0 && e.enabled &&
+            !is_agent) {
+          f->ExecuteJavaScript(
+              mewpaw::ExtShimJs(e, TitlePrefix("EXT"), ExtBaseUrl(e)),
+              f->GetURL(), 0);
+          continue;
+        }
+        if (!e.RunsOn(host, is_private, is_agent)) continue;
+        for (auto& cs : e.manifest.content_scripts) {
+          bool match = false;
+          for (auto& pat : cs.matches)
+            if (mewpaw::ExtMatchPattern(pat, url)) match = true;
+          if (!match) continue;
+          std::string js = mewpaw::ExtShimJs(
+              e, TitlePrefix("EXT"), ExtBaseUrl(e));
+          for (auto& cssf : cs.css) {
+            if (!mewpaw::ExtSafeRelPath(cssf)) continue;
+            std::string css = ReadFile(ExtDir() + "/" + e.source +
+                                       "/" + cssf);
+            if (css.empty() || css.size() > 512 * 1024) continue;
+            js += "(()=>{const s=document.createElement('style');"
+                  "s.textContent=" + JsString(css) +
+                  ";(document.head||document.documentElement)"
+                  ".appendChild(s)})();";
+          }
+          for (auto& jsf : cs.js) {
+            if (!mewpaw::ExtSafeRelPath(jsf)) continue;
+            std::string code = ReadFile(ExtDir() + "/" + e.source +
+                                        "/" + jsf);
+            if (code.empty() || code.size() > 2 * 1024 * 1024) continue;
+            js += "\\n;(()=>{try{\\n" + code +
+                  "\\n}catch(err){console.warn('MewPaw extension " +
+                  JsonEscape(e.name) + "',err)}})();";
+          }
+          f->ExecuteJavaScript(js, f->GetURL(), 0);
+          printf("EXTENSIONS content %s on %s\\n", e.name.c_str(),
+                 host.c_str());
+          fflush(stdout);
+        }
       }
     }
     // Cosmetic filtering: hide elements matching filter-list selectors.
@@ -4084,6 +4487,7 @@ class App : public CefApp, public CefBrowserProcessHandler,
     }
     LoadContainers();
     LoadLibrary();
+    LoadExtensions();
     LoadBundledFilters();
     LoadDownloads();
     if (getenv("MEWPAW_CONT_DEMO")) {
@@ -4529,6 +4933,13 @@ int main(int argc, char* argv[]) {
     else if (a == "--agent-demo") g_agent_demo = true;
     else if (a.rfind("--shred-demo=", 0) == 0)
       g_shred_demo_url = a.substr(13);
+    else if (a == "--extensions-demo") {
+#ifdef _WIN32
+      _putenv_s("MEWPAW_EXT_DEMO", "1");
+#else
+      setenv("MEWPAW_EXT_DEMO", "1", 1);
+#endif
+    }
     else if (a == "--containers-demo") {
 #ifdef _WIN32
       _putenv_s("MEWPAW_CONT_DEMO", "1");

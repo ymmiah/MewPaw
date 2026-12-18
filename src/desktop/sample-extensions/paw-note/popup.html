@@ -1,0 +1,11 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Paw Note</title>
+<style>body{font-family:system-ui;background:#0D1117;color:#F3F4F6;padding:18px;max-width:420px}h1{color:#a78bfa;font-size:20px}textarea{width:100%;height:110px;background:#161b26;color:#F3F4F6;border:1px solid #8B5CF6;border-radius:12px;padding:10px}button{background:#8B5CF6;color:#fff;border:0;border-radius:999px;padding:8px 18px;font-weight:700;margin-top:10px}</style></head>
+<body><h1>Paw Note</h1><p>Stored in this extension's isolated storage only.</p>
+<textarea id="note" placeholder="Type a note…"></textarea><br>
+<button id="save">Save note</button> <span id="msg"></span>
+<script>
+chrome.storage.local.get('note').then(r=>{document.getElementById('note').value=r.note||''});
+document.getElementById('save').onclick=()=>{
+  chrome.storage.local.set({note:document.getElementById('note').value});
+  document.getElementById('msg').textContent='Saved.';};
+</script></body></html>

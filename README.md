@@ -265,7 +265,7 @@ system requires them.
 | ✅ **0.1** | Desktop release — PawShield, vault, downloads, agent, MAP | Installers + checksums verified |
 | 🔄 **Next** | Android + iOS native shells | Same design tokens, per-platform verification |
 | ⏳ **Then** | Sandbox-on verification on real devices, passkey ceremony, live domain-age lookup | Evidence per platform |
-| ⏳ **Later** | Sync decision, extensions decision | Owner decision, not assumed |
+| ✅ **Done in main** | Bookmarks/history + encrypted sync, containers + shred, fingerprint Strong/Maximum, extensions host, advanced uninstaller | In main, not yet in a release |
 | 🛡️ **Gate** | Independent security review | Before any "maximum" claim |
 
 ---
@@ -294,8 +294,14 @@ Read this before installing — it is part of the product:
   signature-verified; MewPaw never installs silently.
 - Publisher signature on downloads is **not verified yet** — the
   quarantine verdict says so.
-- Codecs, protected-media playback, extensions and sync are **not
-  claimed**. Where a tool is a basic version, the panel labels it.
+- **Extensions**: own host (the engine has no extension API) —
+  unpacked MV3/MV2, .crx/.zip with plain-English permission prompt,
+  content scripts, popup/options, isolated storage, private off by
+  default. Background workers are declared but not run and most
+  chrome.* APIs beyond storage/runtime basics are unavailable —
+  see `docs/EXTENSIONS.md`.
+- Codecs and protected-media playback are **not claimed**. Where a
+  tool is a basic version, the panel labels it.
 
 Feature-by-feature evidence: [`app/FEATURES.md`](app/FEATURES.md).
 Every advertised feature must be verified working on that platform
