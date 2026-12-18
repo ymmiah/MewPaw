@@ -18,7 +18,7 @@ tested before it is wired into the engine. The shell prototype in
 | `vault/` | Master-password vault, encrypted backup/import/export | ⏳ Planned |
 | `map/` | Agent language MAP v1 + live session/pairing: typed intents, compact JSON + CBOR, plain-English audit/transcript, encrypted serious payloads with owner audit recipient, Noise IK/XX forward secrecy, rekey, QR/short-code pairing, persistent registry, live revoke/rotate | ✅ Built + tested (74/74 + 78/78) |
 | `agent/` | Permission broker for agent browsing in a separate sandbox profile | ⏳ Planned |
-| `platform/` | Per-platform shells: desktop (engine component), Android, iOS (system web engine, best-possible PawShield, limits labelled) | ⏳ Planned |
+| `android/` + `ios/` + `mobile/` | Native mobile shells, same design; iOS reduced PawShield labelled | 🧪 Built, CI artifacts, device verification pending |
 | `tests/` | Node test suites for everything in `src/` | ✅ Running |
 
 ## Rules

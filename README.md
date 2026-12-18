@@ -243,8 +243,8 @@ channel hidden from the owner. Spec: [`src/map/README.md`](src/map/README.md)
 | 🪟 Windows x64 | ✅ **0.1.0 released** — installer + portable, unsigned (labelled) |
 | 🍎 macOS arm64 / x64 | ✅ **0.1.0 released** — DMG, ad-hoc signed, not notarised (labelled) |
 | 🐧 Linux amd64 | ✅ **0.1.0 released** — package + archive |
-| 🤖 Android | ⏳ Next — native shell, same design, gaps labelled in-app |
-| 📱 iOS | ⏳ Next — best-possible PawShield within platform limits, reduced areas labelled in-app, never faked |
+| 🤖 Android | 🧪 Native shell built (`src/android/`) — APK from CI, device verification pending |
+| 📱 iOS | 🧪 Native shell built (`src/ios/`) — simulator build unsigned, reduced PawShield labelled in-app, never faked |
 
 Same branding, same logo, same three themes, same sounds and layout on
 every operating system; platform adaptations only where the operating
@@ -280,7 +280,7 @@ Read this before installing — it is part of the product:
   and Mac** (pages loading sandboxed). The sandbox fails closed and
   labels itself; the only unsandboxed path is an explicit developer
   override, labelled in the PawShield panel.
-- **Android/iOS native apps are not in 0.1.0.**
+- **Android/iOS shells are not in the 0.1.0 release.** They build in CI (APK / unsigned simulator app); real-device verification is still pending. See `src/mobile/README.md`.
 - **Starter filter list is small** until a maintained signed update
   source is configured; **domain ages are demo data**, labelled in-app.
 - **Passkey probe is built; real-device ceremony is unverified.**

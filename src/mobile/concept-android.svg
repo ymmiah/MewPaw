@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="360" height="740" viewBox="0 0 360 740">
+<rect width="360" height="740" rx="36" fill="#0D1117"/>
+<rect x="8" y="8" width="344" height="724" rx="30" fill="#0D1117" stroke="#26314A"/>
+<circle cx="48" cy="52" r="17" fill="#8B5CF6"/><text x="48" y="58" font-size="16" text-anchor="middle">🐾</text>
+<text x="74" y="59" fill="#F3F4F6" font-family="sans-serif" font-size="19" font-weight="800">MewPaw.</text>
+<rect x="196" y="36" width="140" height="34" rx="17" fill="#8B5CF6"/>
+<text x="266" y="58" fill="#fff" font-family="sans-serif" font-size="13" font-weight="700" text-anchor="middle">🛡 PawShield</text>
+<rect x="20" y="84" width="320" height="42" rx="21" fill="#121826" stroke="#26314A"/>
+<text x="38" y="110" fill="#9AA7BD" font-family="sans-serif" font-size="14">🔒 example.org</text>
+<rect x="20" y="136" width="320" height="42" rx="21" fill="#121826" stroke="#8B5CF6"/>
+<text x="38" y="162" fill="#A78BFA" font-family="sans-serif" font-size="14">✦ Ask AutoMoto</text>
+<rect x="20" y="192" width="320" height="420" rx="18" fill="#121826"/>
+<text x="180" y="380" fill="#F3F4F6" font-family="sans-serif" font-size="20" font-weight="700" text-anchor="middle">Android shell</text>
+<text x="180" y="410" fill="#9AA7BD" font-family="sans-serif" font-size="13" text-anchor="middle">Chromium WebView · PawShield blocking</text>
+<rect x="330" y="220" width="6" height="150" rx="3" fill="#A78BFA"/>
+<rect x="8" y="640" width="344" height="92" fill="#121826"/>
+<g fill="#A78BFA" font-family="sans-serif" font-size="12" text-anchor="middle">
+<text x="55" y="680" font-size="20">▦</text><text x="55" y="704">Tabs</text>
+<text x="140" y="680" font-size="20">⇪</text><text x="140" y="704">Share</text>
+<text x="225" y="680" font-size="20">🛡</text><text x="225" y="704">PawShield</text>
+<text x="310" y="680" font-size="20">•••</text><text x="310" y="704">More</text></g>
+<text x="180" y="728" fill="#F59E0B" font-family="sans-serif" font-size="11" text-anchor="middle">CONCEPT RENDER — not a device screenshot</text>
+</svg>

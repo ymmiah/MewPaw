@@ -1,0 +1,28 @@
+name: MewPaw
+options:
+  bundleIdPrefix: com.mewlith
+  deploymentTarget:
+    iOS: "16.0"
+targets:
+  MewPaw:
+    type: application
+    platform: iOS
+    sources: [MewPaw]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.mewlith.mewpaw
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        SWIFT_VERSION: "5.9"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        INFOPLIST_FILE: MewPaw/Info.plist
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+  MewPawTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [MewPawTests]
+    dependencies: [{ target: MewPaw }]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.mewlith.mewpaw.tests
+        SWIFT_VERSION: "5.9"
