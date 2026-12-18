@@ -90,6 +90,7 @@
 #include "../map/session.h"
 #include "sync.h"
 #include "fingerprint.h"
+#include "privacy.h"
 #include "containers.h"
 
 static mewpaw::PawShield g_shield;
@@ -175,6 +176,13 @@ static int64_t g_vault_lockout_until = 0;
 static std::string g_highest_update_seen;  // anti-replay, persisted
 static std::string g_filter_version_seen;  // signed filter anti-replay
 static CefRefPtr<CefRequestContext> g_isolated_ctx;
+static void BlockThirdPartyCookies(CefRefPtr<CefRequestContext> ctx) {
+  if (!ctx) return;
+  auto v = CefValue::Create();
+  v->SetBool(true);
+  CefString err;
+  ctx->SetPreference("profile.block_third_party_cookies", v, err);
+}
 // Isolated in-memory context for downloads/fetches: no human cookies.
 static CefRefPtr<CefRequestContext> IsolatedContext() {
   if (!g_isolated_ctx) {
@@ -182,6 +190,7 @@ static CefRefPtr<CefRequestContext> IsolatedContext() {
     CefString(&rcs.accept_language_list) = "en";
     rcs.persist_session_cookies = false;
     g_isolated_ctx = CefRequestContext::CreateContext(rcs, nullptr);
+    BlockThirdPartyCookies(g_isolated_ctx);
   }
   return g_isolated_ctx;
 }
@@ -549,6 +558,7 @@ static CefRefPtr<CefRequestContext> ContainerContext(
   CefString(&rcs.cache_path) = dir;
   rcs.persist_session_cookies = true;
   auto ctx = CefRequestContext::CreateContext(rcs, nullptr);
+  BlockThirdPartyCookies(ctx);
   if (ctx) g_cont_ctx[cid] = ctx;
   return ctx;
 }
@@ -2197,6 +2207,7 @@ static void EnsureAgentTab(const std::string& url) {
   CefString(&rcs.accept_language_list) = "en";
   rcs.persist_session_cookies = false;
   auto ctx = CefRequestContext::CreateContext(rcs, nullptr);
+  BlockThirdPartyCookies(ctx);
   AddAgentTabView(url, ctx);
   AgentAudit("sandbox", url, "allow",
              "Agent sandbox profile opened (separate from human tabs).");
@@ -2884,6 +2895,13 @@ class ResourceHandler : public CefResourceRequestHandler {
       // Global Privacy Control + DNT on every request, all levels.
       headers.insert(std::make_pair(CefString("Sec-GPC"), CefString("1")));
       headers.insert(std::make_pair(CefString("DNT"), CefString("1")));
+      for (auto& h : headers) {
+        if (mewpaw::FLow(h.first.ToString()) == "referer") {
+          std::string trimmed =
+              mewpaw::TrimReferrer(h.second.ToString(), url);
+          if (trimmed != h.second.ToString()) h.second = trimmed;
+        }
+      }
       changed = true;
       if (changed) req->SetHeaderMap(headers);
     }
@@ -3138,6 +3156,13 @@ class Client : public CefClient, public CefLifeSpanHandler,
         return true;
       }
       return false;
+    }
+    {  // Tracking-parameter stripping + HTTPS-first (main frame).
+      std::string cleaned = mewpaw::CleanNavigationUrl(url);
+      if (cleaned != url) {
+        browser->GetMainFrame()->LoadURL(cleaned);
+        return true;
+      }
     }
     // Agent navigation + redirects: allowlist enforced on every hop,
     // not just the model's first navigate call.

@@ -76,3 +76,25 @@ Measured in MewPaw Strong against the local replica:
   public IPv4/IPv6 remain visible to sites (no VPN by design),
   DNS now encrypted-automatic, WebRTC srflx stripped in Strong
   and disabled in Maximum.
+
+## PrivacyTests browser-comparison categories (added 18 Dec 2026)
+Categories: state partitioning, navigation, HTTPS, misc,
+device + settings fingerprinting, tracking query parameters,
+tracker content blocking, tracking cookies, cross-session
+first/third-party tracking, DNS privacy.
+Gaps found against those categories and fixed in this pass:
+- Tracking query parameters were not stripped. Now utm_*,
+  fbclid, gclid and 40+ known parameters are removed on
+  navigation (live-verified: server received only `?id=3`).
+- No HTTPS-first. Public http navigations now upgrade to
+  https; localhost/private addresses unchanged.
+- Referrer was full cross-site. Now trimmed to origin
+  cross-site, unchanged same-site.
+- Third-party cookies now blocked via engine preference in
+  every container/agent/isolated context.
+Already covered: GPC (misc), encrypted DNS, tracker content
+blocking (137k signed rules), state partitioning per container
+plus engine cache/storage partitioning, fingerprint levels.
+Not claimed: bounce-tracking purge, favicon/HSTS/Alt-Svc
+partitioning beyond engine defaults, cross-session first-party
+tag expiry — engine-default behaviour, unverified here.

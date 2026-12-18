@@ -2,6 +2,7 @@
 #include <cstdio>
 #include <string>
 #include "../fingerprint.h"
+#include "../privacy.h"
 using namespace mewpaw;
 static int fails=0,total=0;
 #define CHECK(c) do{total++;if(!(c)){fails++;printf("FAIL %d %s\n",__LINE__,#c);}}while(0)
@@ -59,6 +60,15 @@ int main(){
   prot.timezone="UTC"; prot.gpu="Generic GPU";
   CHECK(FpScore(prot)>FpScore(exposed)+30);
   CHECK(FpScore(prot)>=90);
+  // Navigation privacy (privacytests categories).
+  CHECK(StripTrackingParams("https://a.com/x?utm_source=n&id=3&fbclid=z#top")=="https://a.com/x?id=3#top");
+  CHECK(StripTrackingParams("https://a.com/x?gclid=1")=="https://a.com/x");
+  CHECK(StripTrackingParams("https://a.com/x?id=3")=="https://a.com/x?id=3");
+  CHECK(HttpsUpgrade("http://example.com/a")=="https://example.com/a");
+  CHECK(HttpsUpgrade("http://127.0.0.1:8931/")=="http://127.0.0.1:8931/");
+  CHECK(HttpsUpgrade("http://192.168.1.5/")=="http://192.168.1.5/");
+  CHECK(TrimReferrer("https://news.site/story/1","https://shop.other/")=="https://news.site/");
+  CHECK(TrimReferrer("https://news.site/story/1","https://www.news.site/x")=="https://news.site/story/1");
   printf("fingerprint %d/%d\n",total-fails,total);
   return fails?1:0;
 }
