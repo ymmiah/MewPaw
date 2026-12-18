@@ -124,6 +124,7 @@ place.
 | 🖐️ **Fingerprint reduction** | Per-site Strong/Maximum: canvas/WebGL/audio noise or block, generic GPU, bucketed hardware, letterbox/UTC/WebRTC-off Maximum, measured test page (66→72→77); injected protection is detectable, true farbling needs an engine fork |
 | 🤖 **AutoMoto built in** | Typed tools only, separate sandbox profile, approval before submit/pay/send/delete/upload, audit replay |
 | 🗣️ **MAP agent language** | Agents talk in a typed, encrypted protocol the owner can always audit |
+| 🗂️ **Containers + Shred** | Named identities (Personal/Work/Banking/Shopping + your own) with separate cookies/storage/cache/sign-ins, site assignment, right-click open-in-container; one-tap shred per site/container and New Identity wipe, confirmation first |
 | 🔖 **Library + sync** | Bookmarks with folders, history, omnibox suggestions, session restore, private tabs never recorded; end-to-end encrypted sync, no account, vault excluded |
 | 🔐 **Vault** | Encrypted vault, auto-lock, unlock rate-limit, origin-bound autofill, encrypted backup |
 | 🧰 **Built-in tools** | Eyedropper, site-technology inspector, network log, screenshot, magnifier, reader — hideable dock |

@@ -288,6 +288,24 @@ class Library {
     return n;
   }
 
+  // Shred one site: tombstone its history (host + subdomains) so a
+  // sync peer cannot resurrect it. Other sites untouched.
+  int ClearHistoryForHost(const std::string& site, int64_t now) {
+    std::string s = LibLow(site);
+    int n = 0;
+    for (auto& h : history) {
+      if (h.deleted) continue;
+      std::string host = LibHost(h.url);
+      if (host == s ||
+          (host.size() > s.size() &&
+           host.compare(host.size() - s.size(), s.size(), s) == 0 &&
+           host[host.size() - s.size() - 1] == '.')) {
+        h.deleted = true; h.updated = now; n++;
+      }
+    }
+    return n;
+  }
+
   // ---- Omnibox suggestions: bookmarks first, then history ----
   std::vector<Suggestion> Suggest(const std::string& query,
                                   size_t limit = 8) const {

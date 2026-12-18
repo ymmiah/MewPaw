@@ -190,3 +190,21 @@ selftest against a local range/playlist server.
   Vault is excluded from sync payloads (separate encrypted backup).
   Limits: live multi-device transport UI and QR rendering pending;
   sealed-file export/import + paired-device demo work today.
+
+## Containers + Shred (verified 2026-12-18)
+- Named containers (Personal/Work/Banking/Shopping + custom, max
+  12), each its own request context + on-disk profile: cookies,
+  storage, cache, HSTS and sign-ins never cross. Colour/icon per
+  container, recoloured per theme; tab dot + icon + accent.
+- Site assignment (subdomains inherit) opens assigned sites in
+  their container; right-click link opens in any container;
+  private tabs stay separate and memory-only.
+- Shred with confirmation: one site (cookies/storage/cache/
+  history), one container (profile directory deleted incl. HSTS),
+  New Identity (all containers + private + history + session;
+  bookmarks/vault kept).
+- Proof: --shred-demo sets cookie+storage in Banking, Work sees
+  neither, shred deletes both (cookie count 1 -> 0). Tests 38/38.
+  Limits: mobile shells have no containers yet; single-site HSTS
+  only goes with container shred; history is shared across
+  containers (docs/CONTAINERS.md).

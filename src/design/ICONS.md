@@ -1,6 +1,6 @@
 # MewPaw icon pack
 
-One pack, every operating system: 62 icons in `icons.svg`, inlined into the desktop shell (`ui.html`) so no extra file can go missing.
+One pack, every operating system: 67 icons in `icons.svg`, inlined into the desktop shell (`ui.html`) so no extra file can go missing.
 24x24 grid, 1.9 stroke, round caps/joins, `currentColor` only — icons inherit the theme, never a fixed colour:
 
 | Theme | Icon colour | On |

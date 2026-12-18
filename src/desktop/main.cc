@@ -20,6 +20,8 @@
 #include <map>
 #include <random>
 #include <thread>
+#include <filesystem>
+#include <functional>
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -49,6 +51,8 @@
 #include "include/cef_registration.h"
 #include "include/cef_request.h"
 #include "include/cef_request_context.h"
+#include "include/cef_cookie.h"
+#include "include/cef_context_menu_handler.h"
 #include "include/cef_browser.h"
 #include "include/cef_client.h"
 #include "include/cef_path_util.h"
@@ -86,6 +90,7 @@
 #include "../map/session.h"
 #include "sync.h"
 #include "fingerprint.h"
+#include "containers.h"
 
 static mewpaw::PawShield g_shield;
 static std::string g_start_url;
@@ -501,6 +506,7 @@ struct Tab {
   std::string url, title;
   bool agent = false;  // sandbox profile, separate from human tabs
   bool is_private = false;  // memory-only: never history/session/sync
+  std::string container = "personal";  // isolated identity profile
 };
 static std::vector<Tab> g_tabs;
 static int g_active = 0;
@@ -508,6 +514,42 @@ static mewpaw::Library g_library;
 static std::string g_lib_msg, g_sync_msg;
 static std::vector<mewpaw::Suggestion> g_suggestions;
 static std::string LibraryPath() { return UserDataDir() + "/library.txt"; }
+static mewpaw::ContainerStore g_containers;
+static std::map<std::string, CefRefPtr<CefRequestContext>> g_cont_ctx;
+static std::string g_cont_msg, g_shred_pending;
+static std::string g_shred_demo_url;  // --shred-demo=<url> proof
+static int g_shred_demo_stage = 0;
+static std::string ContainersPath() {
+  return UserDataDir() + "/containers.txt";
+}
+static void SaveContainers() {
+  WritePrivateFile(ContainersPath(), g_containers.Serialize());
+}
+static void LoadContainers() {
+  std::string text = ReadFile(ContainersPath());
+  if (!text.empty()) g_containers.Parse(text);
+  printf("CONTAINERS count=%d assigned=%d\n",
+         (int)g_containers.defs.size(), (int)g_containers.sites.size());
+  fflush(stdout);
+}
+// One request context per container, profile on disk under the root
+// cache path: cookies/storage/cache/HSTS never cross containers.
+static CefRefPtr<CefRequestContext> ContainerContext(
+    const std::string& id) {
+  std::string cid = g_containers.Find(id) ? id : "personal";
+  auto it = g_cont_ctx.find(cid);
+  if (it != g_cont_ctx.end()) return it->second;
+  std::string dir = UserDataDir() + "/containers/" + cid;
+  // CEF creates the profile leaf itself; a pre-created empty dir
+  // makes it refuse ("Cannot create profile at path").
+  EnsureDir(UserDataDir() + "/containers");
+  CefRequestContextSettings rcs;
+  CefString(&rcs.cache_path) = dir;
+  rcs.persist_session_cookies = true;
+  auto ctx = CefRequestContext::CreateContext(rcs, nullptr);
+  if (ctx) g_cont_ctx[cid] = ctx;
+  return ctx;
+}
 static void SaveLibrary() {
   // Session = human, non-private web tabs only.
   std::vector<std::string> urls; int active = 0;
@@ -680,7 +722,24 @@ static void Broadcast() {
      << "\",bookmarked:" << (g_library.IsBookmarked(url) ? "true" : "false")
      << ",isPrivate:" << ((g_active >= 0 && g_active < (int)g_tabs.size() &&
         g_tabs[g_active].is_private) ? "true" : "false")
-     << ",bookmarks:[";
+     << ",contMsg:\"" << JsonEscape(g_cont_msg)
+     << "\",shredPending:\"" << JsonEscape(g_shred_pending)
+     << "\",activeContainer:\"" << JsonEscape(
+          (g_active >= 0 && g_active < (int)g_tabs.size())
+              ? g_tabs[g_active].container : std::string("personal"))
+     << "\",containers:[";
+  for (size_t i = 0; i < g_containers.defs.size(); i++) {
+    auto& d = g_containers.defs[i];
+    if (i) js << ",";
+    int tabs = 0;
+    for (auto& t : g_tabs)
+      if (!t.agent && !t.is_private && t.container == d.id) tabs++;
+    js << "{id:\"" << JsonEscape(d.id) << "\",name:\""
+       << JsonEscape(d.name) << "\",color:\"" << JsonEscape(d.color)
+       << "\",icon:\"" << JsonEscape(d.icon) << "\",tabs:" << tabs
+       << "}";
+  }
+  js << "],bookmarks:[";
   {
     auto marks = g_library.SearchBookmarks("");
     for (size_t i = 0; i < marks.size() && i < 100; i++) {
@@ -714,7 +773,16 @@ static void Broadcast() {
     js << "{title:\"" << JsonEscape(g_tabs[i].title) << "\",host:\""
        << JsonEscape(mewpaw::HostOf(g_tabs[i].url))
        << "\",isPrivate:" << (g_tabs[i].is_private ? "true" : "false")
-       << ",agent:" << (g_tabs[i].agent ? "true" : "false") << "}";
+       << ",agent:" << (g_tabs[i].agent ? "true" : "false")
+       << ",container:\"" << JsonEscape(g_tabs[i].container)
+       << "\",contColor:\"" << JsonEscape(
+              g_containers.Find(g_tabs[i].container)
+                  ? g_containers.Find(g_tabs[i].container)->color
+                  : std::string("violet"))
+       << "\",contIcon:\"" << JsonEscape(
+              g_containers.Find(g_tabs[i].container)
+                  ? g_containers.Find(g_tabs[i].container)->icon
+                  : std::string("paw")) << "\"}";
   }
   js << "]});";
   if (g_scroll_vault) js << "document.getElementById(\"vaultBox\")?.scrollIntoView();";
@@ -723,6 +791,7 @@ static void Broadcast() {
   if (getenv("MEWPAW_DL_DEMO")) js << "document.getElementById(\"downloadsBox\")?.scrollIntoView();";
   if (getenv("MEWPAW_FP_DEMO")) js << "document.getElementById(\"fingerprintBox\")?.scrollIntoView();";
   if (getenv("MEWPAW_LIB_DEMO")) js << "document.getElementById(\"libraryBox\")?.scrollIntoView();";
+  if (getenv("MEWPAW_CONT_DEMO")) js << "document.getElementById(\"containersBox\")?.scrollIntoView();";
   for (auto& sb : g_shell_browsers)
     if (sb) sb->GetMainFrame()->ExecuteJavaScript(js.str(), sb->GetMainFrame()->GetURL(), 0);
 }
@@ -737,7 +806,16 @@ static void ShowTab(int idx) {
 void AddTab(const std::string& url);
 void AddTabJs(const std::string& url, bool js_off);
 void AddPrivateTab();
+void AddTabInContainer(const std::string& url, const std::string& cid);
+static void ContainerAction(const std::string& action,
+                            const std::string& arg);
 
+struct FuncTask : CefTask {
+  std::function<void()> fn;
+  explicit FuncTask(std::function<void()> f) : fn(std::move(f)) {}
+  void Execute() override { fn(); }
+  IMPLEMENT_REFCOUNTING(FuncTask);
+};
 struct DockAnimTask : CefTask {
   int target, step;
   DockAnimTask(int t, int st) : target(t), step(st) {}
@@ -2632,13 +2710,29 @@ class ShellHandler : public CefMessageRouterBrowserSide::Handler {
     auto p = req.find('|');
     if (p != std::string::npos) { action = req.substr(0, p); arg = req.substr(p + 1); }
     auto b = ActiveBrowser();
-    if (action == "navigate" && b)
-      b->GetMainFrame()->LoadURL(mewpaw::NormalizeUrl(arg));
+    if (action == "navigate" && b) {
+      std::string url = mewpaw::NormalizeUrl(arg);
+      std::string cid = g_containers.ForHost(mewpaw::ContHost(url));
+      bool human = g_active >= 0 && g_active < (int)g_tabs.size() &&
+                   !g_tabs[g_active].agent &&
+                   !g_tabs[g_active].is_private;
+      if (human && cid != g_tabs[g_active].container &&
+          (url.rfind("https://", 0) == 0 ||
+           url.rfind("http://", 0) == 0)) {
+        AddTabInContainer(url, cid);
+        g_cont_msg = mewpaw::ContHost(url) + " opened in its " +
+                     cid + " container.";
+      } else b->GetMainFrame()->LoadURL(url);
+    }
     else if (action == "back" && b && b->CanGoBack()) b->GoBack();
     else if (action == "forward" && b && b->CanGoForward()) b->GoForward();
     else if (action == "reload" && b) b->Reload();
     else if (action == "newtab") AddTab(FileUrl(FindAsset("start.html")));
     else if (action == "newprivate") AddPrivateTab();
+    else if (action.rfind("cont-", 0) == 0 ||
+             action.rfind("shred-", 0) == 0 ||
+             action == "containers-open")
+      ContainerAction(action, arg);
     else if (action.rfind("lib-", 0) == 0 ||
              action.rfind("sync-", 0) == 0)
       LibraryAction(action, arg);
@@ -2832,9 +2926,57 @@ class ResourceHandler : public CefResourceRequestHandler {
 class Client : public CefClient, public CefLifeSpanHandler,
                public CefLoadHandler, public CefDisplayHandler,
                public CefKeyboardHandler, public CefRequestHandler,
-               public CefDownloadHandler, public CefPermissionHandler {
+               public CefDownloadHandler, public CefPermissionHandler,
+               public CefContextMenuHandler {
  public:
   CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler() override { return this; }
+  CefRefPtr<CefContextMenuHandler> GetContextMenuHandler() override {
+    return this;
+  }
+  // Right-click a link: open it in any container identity, or
+  // shred the current site. Shell/agent pages get no extra items.
+  void OnBeforeContextMenu(CefRefPtr<CefBrowser> browser,
+                           CefRefPtr<CefFrame>,
+                           CefRefPtr<CefContextMenuParams> params,
+                           CefRefPtr<CefMenuModel> model) override {
+    if (g_shell_ids.count(browser->GetIdentifier()) ||
+        IsAgentBrowserId(browser->GetIdentifier()))
+      return;
+    std::string link = params->GetLinkUrl().ToString();
+    if (!link.empty() &&
+        (link.rfind("https://", 0) == 0 ||
+         link.rfind("http://", 0) == 0)) {
+      model->AddSeparator();
+      for (size_t i = 0; i < g_containers.defs.size(); i++)
+        model->AddItem(26500 + (int)i, "Open link in " +
+                       g_containers.defs[i].name + " container");
+    }
+    model->AddSeparator();
+    model->AddItem(26550, "Shred this site...");
+  }
+  bool OnContextMenuCommand(CefRefPtr<CefBrowser> browser,
+                            CefRefPtr<CefFrame>,
+                            CefRefPtr<CefContextMenuParams> params,
+                            int command_id, EventFlags) override {
+    if (command_id >= 26500 &&
+        command_id < 26500 + (int)g_containers.defs.size()) {
+      std::string link = params->GetLinkUrl().ToString();
+      if (!link.empty())
+        AddTabInContainer(link,
+                          g_containers.defs[command_id - 26500].id);
+      return true;
+    }
+    if (command_id == 26550) {
+      ContainerAction("shred-site", "");
+      g_sidebar = true;
+      if (g_sidebar_view) g_sidebar_view->SetVisible(true);
+      if (g_window) g_window->Layout();
+      g_scroll_to = "containersBox";
+      Broadcast();
+      return true;
+    }
+    return false;
+  }
   CefRefPtr<CefLoadHandler> GetLoadHandler() override { return this; }
   CefRefPtr<CefDisplayHandler> GetDisplayHandler() override { return this; }
   CefRefPtr<CefRequestHandler> GetRequestHandler() override { return this; }
@@ -3172,6 +3314,30 @@ class Client : public CefClient, public CefLifeSpanHandler,
       Broadcast();
       return;
     }
+    if (t.rfind(TitlePrefix("SHRED"), 0) == 0) {
+      if (g_shell_ids.count(b->GetIdentifier())) return;
+      std::string r = t.substr(TitlePrefix("SHRED").size());
+      printf("SHRED-DEMO %s\n", r.c_str()); fflush(stdout);
+      if (r.rfind("set:", 0) == 0) {
+        g_shred_demo_stage = 2;
+        AddTabInContainer(g_shred_demo_url, "work");
+      } else if (r.rfind("work:", 0) == 0) {
+        g_shred_demo_stage = 3;
+        for (size_t i = 0; i < g_tabs.size(); i++)
+          if (g_tabs[i].container == "banking") ShowTab((int)i);
+        ContainerAction("shred-site", "");
+        ContainerAction("shred-confirm", "");
+      } else if (r.rfind("after:", 0) == 0) {
+        bool gone = r.find("mewpaw_shred") == std::string::npos;
+        printf("SHRED-DEMO proof cookies+storage %s\n",
+               gone ? "GONE" : "STILL PRESENT");
+        fflush(stdout);
+        CefPostDelayedTask(TID_UI, new FuncTask([]() {
+          if (g_window) g_window->Close(); else CefQuitMessageLoop();
+        }), 1200);
+      }
+      return;
+    }
     if (t.rfind(TitlePrefix("COLOR"), 0) == 0) {
       if (g_shell_ids.count(b->GetIdentifier())) return;
       std::string colour = t.substr(TitlePrefix("COLOR").size());
@@ -3257,6 +3423,36 @@ class Client : public CefClient, public CefLifeSpanHandler,
       g_agent_demo_started = true;
       StartAgentTask(g_agent_cli_task, "example.com", g_agent_endpoint);
     }
+    std::string demo_cont;
+    for (auto& t : g_tabs)
+      if (t.view->GetBrowser() &&
+          t.view->GetBrowser()->GetIdentifier() == b->GetIdentifier())
+        demo_cont = t.container;
+    if (!g_shred_demo_url.empty() &&
+        f->GetURL().ToString() == g_shred_demo_url &&
+        ((g_shred_demo_stage == 1 && demo_cont == "banking") ||
+         (g_shred_demo_stage == 2 && demo_cont == "work") ||
+         (g_shred_demo_stage == 3 && demo_cont == "banking"))) {
+      std::string pre = JsString(TitlePrefix("SHRED"));
+      if (g_shred_demo_stage == 1) {
+        g_shred_demo_stage = -1;
+        f->ExecuteJavaScript(
+            "document.cookie='mewpaw_shred=1; path=/';"
+            "try{localStorage.setItem('mewpaw_shred','1')}catch(e){}"
+            "document.title=" + pre +
+            "+'set:cookie=['+document.cookie+'] storage=['+"
+            "(localStorage.getItem('mewpaw_shred')||'')+']';",
+            f->GetURL(), 0);
+      } else if (g_shred_demo_stage == 2 || g_shred_demo_stage == 3) {
+        std::string stage = g_shred_demo_stage == 2 ? "work" : "after";
+        g_shred_demo_stage = -1;
+        f->ExecuteJavaScript(
+            "document.title=" + pre + "+'" + stage +
+            ":cookie=['+document.cookie+'] storage=['+"
+            "(localStorage.getItem('mewpaw_shred')||'')+']';",
+            f->GetURL(), 0);
+      }
+    }
     if (g_selftest && !g_selftest_tool.empty()) {
       std::string tool = g_selftest_tool;
       g_selftest_tool.clear(); g_selftest_tool_ran = true;
@@ -3298,23 +3494,36 @@ class SizedDelegate : public CefBrowserViewDelegate {
   int* height_;
 };
 
-void AddTab(const std::string& url) {
+void AddTabInContainer(const std::string& url, const std::string& cid) {
   CefBrowserSettings settings;
   Tab tab; tab.url = url;
-  tab.view = CefBrowserView::CreateBrowserView(g_client, url, settings,
-                                               nullptr, nullptr, new ContentDelegate());
+  tab.container = g_containers.Find(cid) ? cid : "personal";
+  tab.view = CefBrowserView::CreateBrowserView(
+      g_client, url, settings, nullptr,
+      ContainerContext(tab.container), new ContentDelegate());
+  if (!tab.view) { g_toast = "Tab could not be created."; return; }
   g_tabs.push_back(tab);
   g_content->AddChildView(tab.view);
   g_content->GetLayout()->AsBoxLayout()->SetFlexForView(tab.view, 1);
   ShowTab((int)g_tabs.size() - 1);
   SaveLibrary();
 }
+void AddTab(const std::string& url) {
+  // Assigned sites always open in their container identity.
+  std::string cid = "personal";
+  if (url.rfind("https://", 0) == 0 || url.rfind("http://", 0) == 0)
+    cid = g_containers.ForHost(mewpaw::ContHost(url));
+  AddTabInContainer(url, cid);
+}
 void AddTabJs(const std::string& url, bool js_off) {
   CefBrowserSettings settings;
   if (js_off) settings.javascript = STATE_DISABLED;
   Tab tab; tab.url = url;
-  tab.view = CefBrowserView::CreateBrowserView(g_client, url, settings,
-                                               nullptr, nullptr, new ContentDelegate());
+  tab.container = (g_active >= 0 && g_active < (int)g_tabs.size())
+                      ? g_tabs[g_active].container : "personal";
+  tab.view = CefBrowserView::CreateBrowserView(
+      g_client, url, settings, nullptr,
+      ContainerContext(tab.container), new ContentDelegate());
   if (!tab.view) { g_toast = "Tab could not be created."; return; }
   g_tabs.push_back(tab);
   g_content->AddChildView(tab.view);
@@ -3326,6 +3535,7 @@ void AddPrivateTab() {
   Tab tab; tab.url = FileUrl(FindAsset("start.html"));
   tab.title = "Private tab";
   tab.is_private = true;
+  tab.container = "private";
   tab.view = CefBrowserView::CreateBrowserView(
       g_client, tab.url, settings, nullptr, IsolatedContext(),
       new ContentDelegate());
@@ -3354,6 +3564,224 @@ static void AddAgentTabView(const std::string& url,
   g_content->AddChildView(tab.view);
   g_content->GetLayout()->AsBoxLayout()->SetFlexForView(tab.view, 1);
   ShowTab(g_agent_tab);
+}
+
+
+// ---- Containers + shred ----
+struct CookieCounter : CefCookieVisitor {
+  std::string site; int count = 0; std::string label;
+  bool Visit(const CefCookie& c, int, int, bool&) override {
+    std::string d = CefString(&c.domain).ToString();
+    if (!d.empty() && d[0] == '.') d = d.substr(1);
+    if (site.empty() || mewpaw::HostInSite(mewpaw::ContLow(d), site) ||
+        mewpaw::HostInSite(site, mewpaw::ContLow(d)))
+      count++;
+    return true;
+  }
+  IMPLEMENT_REFCOUNTING(CookieCounter);
+};
+static void CountCookies(CefRefPtr<CefRequestContext> ctx,
+                         const std::string& site,
+                         const std::string& label) {
+  if (!ctx) return;
+  CefRefPtr<CookieCounter> v = new CookieCounter();
+  v->site = site; v->label = label;
+  ctx->GetCookieManager(nullptr)->VisitAllCookies(v);
+  CefPostDelayedTask(TID_UI, new FuncTask([v]() {
+    printf("SHRED cookies %s site=%s count=%d\n", v->label.c_str(),
+           v->site.c_str(), v->count);
+    fflush(stdout);
+  }), 600);
+}
+struct DeleteCookiesDone : CefDeleteCookiesCallback {
+  void OnComplete(int num_deleted) override {
+    printf("SHRED cookies deleted=%d\n", num_deleted); fflush(stdout);
+  }
+  IMPLEMENT_REFCOUNTING(DeleteCookiesDone);
+};
+struct CacheClearDone : CefCompletionCallback {
+  void OnComplete() override {
+    printf("SHRED http cache cleared\n"); fflush(stdout);
+  }
+  IMPLEMENT_REFCOUNTING(CacheClearDone);
+};
+static CefRefPtr<CefRequestContext> TabContext(const Tab& t) {
+  if (t.is_private || t.agent) return IsolatedContext();
+  return ContainerContext(t.container);
+}
+// Wipe one site in the active tab's identity: cookies (host +
+// parents), page storage/IndexedDB/cache-storage/service workers,
+// HTTP cache, and history. HSTS for a single site has no engine
+// API; shredding the whole container removes its profile (incl.
+// HSTS) - the UI says so plainly.
+static void ShredSiteNow() {
+  std::string host = ActiveHost();
+  auto b = ActiveBrowser();
+  if (host.empty() || !b) { g_cont_msg = "No site to shred."; return; }
+  Tab& tab = g_tabs[g_active];
+  auto ctx = TabContext(tab);
+  CountCookies(ctx, host, "before");
+  auto cm = ctx->GetCookieManager(nullptr);
+  for (auto& d : mewpaw::ParentDomains(host)) {
+    cm->DeleteCookies("https://" + d + "/", "", new DeleteCookiesDone());
+    cm->DeleteCookies("http://" + d + "/", "", new DeleteCookiesDone());
+  }
+  ctx->ClearHttpCache(new CacheClearDone());
+  b->GetMainFrame()->ExecuteJavaScript(
+      "(()=>{try{localStorage.clear()}catch(e){}"
+      "try{sessionStorage.clear()}catch(e){}"
+      "try{indexedDB.databases&&indexedDB.databases().then(ds=>"
+      "ds.forEach(d=>indexedDB.deleteDatabase(d.name)))}catch(e){}"
+      "try{caches&&caches.keys().then(ks=>ks.forEach(k=>caches.delete(k)))}"
+      "catch(e){}"
+      "try{navigator.serviceWorker&&navigator.serviceWorker."
+      "getRegistrations().then(rs=>rs.forEach(r=>r.unregister()))}"
+      "catch(e){}})();",
+      b->GetMainFrame()->GetURL(), 0);
+  int hist = g_library.ClearHistoryForHost(host, (int64_t)time(nullptr));
+  SaveLibrary();
+  CountCookies(ctx, host, "after");
+  g_cont_msg = "Shredded " + host + " in " +
+      (tab.is_private ? std::string("private tab") : tab.container) +
+      ": cookies, storage, cache and " + std::to_string(hist) +
+      " history entr" + (hist == 1 ? "y" : "ies") +
+      " wiped. You are signed out of this site here.";
+  printf("SHRED site host=%s container=%s history=%d\n", host.c_str(),
+         tab.container.c_str(), hist);
+  fflush(stdout);
+  PlaySoundFile("mewpaw-security-alert.wav");
+  CefPostDelayedTask(TID_UI, new FuncTask([b]() { b->Reload(); }), 700);
+}
+static void CloseTabsWhere(const std::function<bool(const Tab&)>& pred) {
+  for (int i = (int)g_tabs.size() - 1; i >= 0; i--) {
+    if (!pred(g_tabs[i])) continue;
+    if (g_content) g_content->RemoveChildView(g_tabs[i].view);
+    if (i == g_agent_tab) g_agent_tab = -1;
+    else if (i < g_agent_tab) g_agent_tab--;
+    g_tabs.erase(g_tabs.begin() + i);
+  }
+  if (g_active >= (int)g_tabs.size())
+    g_active = std::max(0, (int)g_tabs.size() - 1);
+}
+static void DeleteProfileDir(const std::string& cid) {
+  std::string dir = UserDataDir() + "/containers/" + cid;
+  CefPostDelayedTask(TID_UI, new FuncTask([dir, cid]() {
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
+    printf("SHRED profile %s removed=%d\n", cid.c_str(),
+           ec ? 0 : 1);
+    fflush(stdout);
+  }), 800);
+}
+// Shred a whole container: close its tabs, drop the context, delete
+// its profile directory (cookies/storage/cache/HSTS all gone).
+static void ShredContainerNow(const std::string& cid) {
+  if (!g_containers.Find(cid)) return;
+  CloseTabsWhere([&](const Tab& t) {
+    return !t.agent && !t.is_private && t.container == cid;
+  });
+  g_cont_ctx.erase(cid);
+  DeleteProfileDir(cid);
+  int hist = 0;
+  for (auto& kv : g_containers.sites)
+    if (kv.second == cid)
+      hist += g_library.ClearHistoryForHost(kv.first,
+                                            (int64_t)time(nullptr));
+  SaveLibrary();
+  if (g_tabs.empty())
+    AddTabInContainer(FileUrl(FindAsset("start.html")), "personal");
+  else
+    ShowTab(g_active);
+  g_cont_msg = "Container " + cid +
+      " shredded: profile deleted (cookies, storage, cache, HSTS), " +
+      std::to_string(hist) + " assigned-site history entries wiped.";
+  printf("SHRED container id=%s history=%d\n", cid.c_str(), hist);
+  fflush(stdout);
+  PlaySoundFile("mewpaw-security-alert.wav");
+}
+// New Identity: wipe every container + private + history + session,
+// fresh start tab. Bookmarks and vault are kept (labelled in UI).
+static void NewIdentityNow() {
+  std::vector<std::string> ids;
+  for (auto& d : g_containers.defs) ids.push_back(d.id);
+  CloseTabsWhere([](const Tab& t) { return !t.agent; });
+  g_cont_ctx.clear();
+  g_isolated_ctx = nullptr;
+  for (auto& id : ids) DeleteProfileDir(id);
+  int hist = g_library.ClearHistory(0, (int64_t)time(nullptr));
+  g_library.session_tabs.clear();
+  SaveLibrary();
+  AddTabInContainer(FileUrl(FindAsset("start.html")), "personal");
+  g_cont_msg = "New identity: all containers, private data, cache, "
+      "HSTS and " + std::to_string(hist) +
+      " history entries wiped. Bookmarks and vault kept.";
+  printf("SHRED identity history=%d\n", hist);
+  fflush(stdout);
+  PlaySoundFile("mewpaw-security-alert.wav");
+}
+static void ContainerAction(const std::string& action,
+                            const std::string& arg) {
+  auto f = SplitFields(arg);
+  std::string host = ActiveHost();
+  if (action == "cont-newtab" && !f.empty()) {
+    AddTabInContainer(FileUrl(FindAsset("start.html")), f[0]);
+    g_cont_msg = "New " + f[0] + " tab: separate cookies and storage.";
+  } else if (action == "cont-open" && !f.empty()) {
+    auto b = ActiveBrowser();
+    std::string url = b ? b->GetMainFrame()->GetURL().ToString() : "";
+    if (!url.empty()) {
+      AddTabInContainer(url, f[0]);
+      g_cont_msg = "Opened in " + f[0] +
+          " - signed-in state does not carry across containers.";
+    }
+  } else if (action == "cont-assign" && !f.empty()) {
+    if (g_containers.Assign(host, f[0])) {
+      SaveContainers();
+      g_cont_msg = host + " will always open in " + f[0] + ".";
+      printf("CONTAINER assign host=%s id=%s\n", host.c_str(),
+             f[0].c_str());
+      fflush(stdout);
+    } else g_cont_msg = "Open a website first, then assign it.";
+  } else if (action == "cont-unassign") {
+    g_containers.Unassign(host); SaveContainers();
+    g_cont_msg = host + " no longer assigned to a container.";
+  } else if (action == "cont-add" && f.size() >= 3) {
+    std::string id = g_containers.Add(f[0], f[1], f[2]);
+    if (!id.empty()) {
+      SaveContainers();
+      g_cont_msg = "Container " + f[0] + " created.";
+    } else g_cont_msg = "Could not create that container (name taken, "
+                        "bad colour/icon, or 12-container limit).";
+  } else if (action == "shred-site") {
+    g_shred_pending = "site";
+    g_cont_msg = "Shred " + host +
+        "? Cookies, storage, cache and history for this site in " +
+        "this identity are wiped and you are signed out here.";
+  } else if (action == "shred-container" && !f.empty()) {
+    g_shred_pending = "container:" + f[0];
+    g_cont_msg = "Shred the whole " + f[0] +
+        " container? Its tabs close and its profile (cookies, "
+        "storage, cache, HSTS) is deleted.";
+  } else if (action == "shred-identity") {
+    g_shred_pending = "identity";
+    g_cont_msg = "New identity? Every container, private data, "
+        "cache, HSTS and all history are wiped. Bookmarks and "
+        "vault are kept.";
+  } else if (action == "shred-cancel") {
+    g_shred_pending.clear();
+    g_cont_msg = "Shred cancelled - nothing wiped.";
+  } else if (action == "shred-confirm") {
+    std::string pending = g_shred_pending;
+    g_shred_pending.clear();
+    if (pending == "site") ShredSiteNow();
+    else if (pending.rfind("container:", 0) == 0)
+      ShredContainerNow(pending.substr(10));
+    else if (pending == "identity") NewIdentityNow();
+    else g_cont_msg = "Nothing to shred.";
+  } else if (action == "containers-open") {
+    g_scroll_to = "containersBox";
+  }
+  Broadcast();
 }
 
 class WindowDelegate : public CefWindowDelegate {
@@ -3415,6 +3843,10 @@ class WindowDelegate : public CefWindowDelegate {
     } else {
       AddTab(FileUrl(FindAsset("start.html")));
     }
+    if (getenv("MEWPAW_CONT_DEMO")) {
+      AddTabInContainer(FileUrl(FindAsset("start.html")), "work");
+      AddTabInContainer(FileUrl(FindAsset("start.html")), "banking");
+    }
     window->CenterWindow(CefSize(1440, 900));
     window->Show();
     PlaySoundFile("mewpaw-launch.wav");
@@ -3458,9 +3890,17 @@ class App : public CefApp, public CefBrowserProcessHandler,
     if (const char* mf = getenv("MEWPAW_UPDATE_MANIFEST_FILE")) {
       HandleManifest(ReadFile(mf));
     }
+    LoadContainers();
     LoadLibrary();
     LoadBundledFilters();
     LoadDownloads();
+    if (getenv("MEWPAW_CONT_DEMO")) {
+      g_containers.Assign("bank.example.com", "banking");
+      g_containers.Assign("mail.work.example.com", "work");
+      g_cont_msg = "Demo: bank.example.com always opens in Banking, "
+                   "work mail in Work. Each container has separate "
+                   "cookies, storage and cache.";
+    }
     if (getenv("MEWPAW_LIB_DEMO")) {
       int64_t now = (int64_t)time(nullptr);
       g_library.AddBookmark("https://example.com/", "Example", "Work", now);
@@ -3524,6 +3964,12 @@ class App : public CefApp, public CefBrowserProcessHandler,
     if (!g_rdap_demo_domain.empty()) StartRdapLookup(g_rdap_demo_domain, true);
     g_client = new Client();
     CefWindow::CreateTopLevelWindow(new WindowDelegate());
+    if (!g_shred_demo_url.empty()) {
+      CefPostDelayedTask(TID_UI, new FuncTask([]() {
+        g_shred_demo_stage = 1;
+        AddTabInContainer(g_shred_demo_url, "banking");
+      }), 2000);
+    }
   }
   // Renderer side: only shell pages get cefQuery.
   void OnWebKitInitialized() override {
@@ -3875,6 +4321,15 @@ int main(int argc, char* argv[]) {
       mewpaw::FpParseLevel(a.substr(11), &g_fp.global);
     }
     else if (a == "--agent-demo") g_agent_demo = true;
+    else if (a.rfind("--shred-demo=", 0) == 0)
+      g_shred_demo_url = a.substr(13);
+    else if (a == "--containers-demo") {
+#ifdef _WIN32
+      _putenv_s("MEWPAW_CONT_DEMO", "1");
+#else
+      setenv("MEWPAW_CONT_DEMO", "1", 1);
+#endif
+    }
     else if (a.rfind("--agent-endpoint=", 0) == 0) g_agent_endpoint = a.substr(17);
     else if (a.rfind("--agent-task=", 0) == 0) g_agent_cli_task = a.substr(13);
     else if (a == "--update-demo") {
