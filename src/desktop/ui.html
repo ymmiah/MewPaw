@@ -365,6 +365,19 @@ h3{font-size:13px;margin:16px 0 9px;color:var(--muted);text-transform:uppercase;
   <div class="row"><button class="act" onclick="send('update-filters')"><svg class="ic sm" aria-hidden="true"><use href="#i-shield"/></svg> Filter list</button>
   <button class="act" onclick="send('update-check')"><svg class="ic sm" aria-hidden="true"><use href="#i-update"/></svg> Updates</button>
   <button class="act" onclick="send('passkey-check')"><svg class="ic sm" aria-hidden="true"><use href="#i-key"/></svg> Passkeys</button></div>
+  <h4 style="margin-top:14px"><svg class="ic" aria-hidden="true"><use href="#i-lock"/></svg> Backup &amp; uninstall</h4>
+  <p id="pinStatus">Uninstall PIN: off (default)</p>
+  <p>Optional security PIN: if set, uninstalling asks for it and a wrong PIN blocks the uninstaller. Stored only as a strong hash. Forgotten PIN? An OS admin can still delete files manually — the PIN stops casual uninstall, it cannot lock the owner out of their own computer.</p>
+  <div class="row"><input id="pinCurrent" type="password" inputmode="numeric" placeholder="Current PIN (if set)" style="flex:1;min-width:0">
+  <input id="pinNew" type="password" inputmode="numeric" placeholder="New PIN 4-16 digits" style="flex:1;min-width:0"></div>
+  <div class="row"><button class="act" onclick="pinSet()">Set / change PIN</button>
+  <button class="act" onclick="pinRemove()">Remove PIN</button></div>
+  <p>Backup imports into any Chromium browser: bookmarks.html + passwords.csv (standard format, plain text — import then delete; only exported while vault is unlocked) + history/bookmarks/settings JSON. Or one encrypted backup file.</p>
+  <div class="row"><input id="backupPass" type="password" placeholder="Backup passphrase (encrypted only)" style="flex:1;min-width:0"></div>
+  <div class="row"><button class="act" onclick="send('backup-export|plain')">Export backup</button>
+  <button class="act" onclick="backupEnc()">Export encrypted</button></div>
+  <p>Uninstalling asks about backup first, then removes program, data, cache, containers, vault, shortcuts and handlers — nothing left behind.</p>
+  <p id="pinMsg"></p>
  </div>
   <button class="filterBtn" id="filterBtn" onclick="send('update-filters')"></button>
  <button class="mute" id="muteBtn" onclick="send('mute')"></button>
@@ -514,6 +527,9 @@ function renderContainers(s){
  if(s.shredPending)document.getElementById('shredText').textContent=s.contMsg||'';
 }
 function libBookmark(){send('lib-bookmark-toggle|'+enc(document.getElementById('libFolder').value||'Bookmarks'))}
+function pinSet(){send('pin-set|'+enc(document.getElementById('pinCurrent').value)+'|'+enc(document.getElementById('pinNew').value));document.getElementById('pinCurrent').value='';document.getElementById('pinNew').value=''}
+function pinRemove(){send('pin-remove|'+enc(document.getElementById('pinCurrent').value));document.getElementById('pinCurrent').value=''}
+function backupEnc(){send('backup-export|encrypted|'+enc(document.getElementById('backupPass').value));document.getElementById('backupPass').value=''}
 function syncSend(a){send(a+'|'+enc(document.getElementById('syncPass').value));document.getElementById('syncPass').value=''}
 function renderLibrary(s){
  const q=(document.getElementById('libSearch')?.value||'').toLowerCase();
@@ -531,6 +547,8 @@ function renderLibrary(s){
   :'<p>No history yet.</p>';
  document.getElementById('libMsg').textContent=s.libMsg||'';
  document.getElementById('syncMsg').textContent=s.syncMsg||'';
+ const ps=document.getElementById('pinStatus');if(ps)ps.textContent='Uninstall PIN: '+(s.pinSet?'ON — uninstall will ask for it':'off (default)');
+ const pm=document.getElementById('pinMsg');if(pm)pm.textContent=s.pinMsg||'';
  const star=document.getElementById('starBtn');
  if(star){star.style.color=s.bookmarked?'var(--violet)':'';star.title=s.isPrivate?'Private tab — bookmarking is your choice, history is never kept':'Bookmark this page'}
  const sug=document.getElementById('suggest');

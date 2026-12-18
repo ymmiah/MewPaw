@@ -4,6 +4,8 @@
 ; admin rights needed. Unsigned unless CI signing secrets ran.
 Unicode True
 !include "MUI2.nsh"
+!include "nsDialogs.nsh"
+!include "LogicLib.nsh"
 
 !define APPNAME "MewPaw"
 !define VERSION "0.1.0"
@@ -30,7 +32,7 @@ BrandingText "MewPaw by Mewlith - Browse safe. Stay private."
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_RUN "$INSTDIR\mewpaw.exe"
 !insertmacro MUI_PAGE_FINISH
-!insertmacro MUI_UNPAGE_CONFIRM
+UninstPage custom un.BackupPage un.BackupPageLeave
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "English"
 
@@ -61,15 +63,126 @@ Section "MewPaw" SecMain
   CreateShortcut "$SMPROGRAMS\MewPaw\MewPaw.lnk" "$INSTDIR\mewpaw.exe" "" "$INSTDIR\mewpaw.exe"
   CreateShortcut "$SMPROGRAMS\MewPaw\Uninstall MewPaw.lnk" "$INSTDIR\Uninstall.exe"
   CreateShortcut "$DESKTOP\MewPaw.lnk" "$INSTDIR\mewpaw.exe" "" "$INSTDIR\mewpaw.exe"
+  ; Default-browser registration (cleaned fully on uninstall).
+  WriteRegStr HKCU "Software\Classes\MewPawHTML" "" "MewPaw Document"
+  WriteRegStr HKCU "Software\Classes\MewPawHTML\DefaultIcon" "" "$INSTDIR\mewpaw.exe,0"
+  WriteRegStr HKCU "Software\Classes\MewPawHTML\shell\open\command" "" '"$INSTDIR\mewpaw.exe" "%1"'
+  WriteRegStr HKCU "Software\Mewlith\MewPaw\Capabilities" "ApplicationName" "MewPaw"
+  WriteRegStr HKCU "Software\Mewlith\MewPaw\Capabilities" "ApplicationDescription" "Privacy-first browser by Mewlith"
+  WriteRegStr HKCU "Software\Mewlith\MewPaw\Capabilities\URLAssociations" "http" "MewPawHTML"
+  WriteRegStr HKCU "Software\Mewlith\MewPaw\Capabilities\URLAssociations" "https" "MewPawHTML"
+  WriteRegStr HKCU "Software\RegisteredApplications" "MewPaw" "Software\\Mewlith\\MewPaw\\Capabilities"
+  WriteRegStr HKCU "Software\Clients\StartMenuInternet\MewPaw\shell\open\command" "" '"$INSTDIR\mewpaw.exe"'
 SectionEnd
 
+Var UnBackup
+Var UnEncrypted
+Var UnPass
+Var UnVaultPw
+Var UnPin
+Var UnBackupCtl
+Var UnEncryptedCtl
+Var UnPassCtl
+Var UnVaultCtl
+Var UnPinCtl
+
+Function un.BackupPage
+  nsDialogs::Create 1018
+  Pop $0
+  ${NSD_CreateLabel} 0 0 100% 36u "Before MewPaw is removed: back up first? The backup imports into any Chromium browser (bookmarks.html + passwords.csv + history/settings). Everything else - program, data, cache, containers, vault, shortcuts, registry - is removed, nothing left behind."
+  Pop $0
+  ${NSD_CreateCheckbox} 0 40u 100% 12u "Back up to Desktop\MewPaw-backup first"
+  Pop $UnBackupCtl
+  ${NSD_Check} $UnBackupCtl
+  ${NSD_CreateCheckbox} 0 54u 100% 12u "Encrypt backup (single .mewpawbackup file)"
+  Pop $UnEncryptedCtl
+  ${NSD_CreateLabel} 0 70u 40% 12u "Backup passphrase:"
+  Pop $0
+  ${NSD_CreatePassword} 42% 68u 58% 12u ""
+  Pop $UnPassCtl
+  ${NSD_CreateLabel} 0 84u 40% 12u "Vault password (for passwords.csv):"
+  Pop $0
+  ${NSD_CreatePassword} 42% 82u 58% 12u ""
+  Pop $UnVaultCtl
+  ${NSD_CreateLabel} 0 100u 40% 12u "Uninstall PIN (if you set one):"
+  Pop $0
+  ${NSD_CreatePassword} 42% 98u 58% 12u ""
+  Pop $UnPinCtl
+  ${NSD_CreateLabel} 0 116u 100% 24u "passwords.csv is plain text - import it, then delete it. Leave vault password blank to skip CSV (encrypted vault copy is still backed up)."
+  Pop $0
+  nsDialogs::Show
+FunctionEnd
+
+Function un.BackupPageLeave
+  ${NSD_GetState} $UnBackupCtl $UnBackup
+  ${NSD_GetState} $UnEncryptedCtl $UnEncrypted
+  ${NSD_GetText} $UnPassCtl $UnPass
+  ${NSD_GetText} $UnVaultCtl $UnVaultPw
+  ${NSD_GetText} $UnPinCtl $UnPin
+  ; Helper verifies PIN (Argon2id hash) + writes backup. Secrets go
+  ; in a temp config the helper deletes after reading - never on
+  ; the command line.
+  GetTempFileName $0
+  FileOpen $1 $0 w
+  FileWrite $1 "backup=$UnBackup$\nencrypted=$UnEncrypted$\n"
+  FileWrite $1 "dest=$DESKTOP\MewPaw-backup$\n"
+  FileWrite $1 "pin=$UnPin$\npassphrase=$UnPass$\n"
+  FileWrite $1 "vault_password=$UnVaultPw$\n"
+  FileClose $1
+  ExecWait '"$INSTDIR\mewpaw.exe" --uninstall-prepare="$0"' $2
+  Delete $0
+  ${If} $2 == 3
+    MessageBox MB_OK|MB_ICONSTOP "Wrong uninstall PIN. Uninstall blocked - nothing was removed."
+    Abort
+  ${ElseIf} $2 != 0
+    MessageBox MB_YESNO|MB_ICONEXCLAMATION "Backup failed. Uninstall anyway and lose bookmarks, history and vault?" IDYES done
+    Abort
+    done:
+  ${EndIf}
+FunctionEnd
+
 Section "Uninstall"
+  ; Close MewPaw so no file is locked.
+  nsExec::ExecToLog 'taskkill /IM mewpaw.exe /F'
+  Sleep 500
   RMDir /r "$INSTDIR"
+  ; User data: settings, library, containers, vault, cache, filters.
+  RMDir /r "$LOCALAPPDATA\MewPaw"
+  RMDir /r "$APPDATA\MewPaw"
   Delete "$SMPROGRAMS\MewPaw\MewPaw.lnk"
   Delete "$SMPROGRAMS\MewPaw\Uninstall MewPaw.lnk"
   RMDir "$SMPROGRAMS\MewPaw"
   Delete "$DESKTOP\MewPaw.lnk"
+  Delete "$QUICKLAUNCH\MewPaw.lnk"
+  ; Registry: uninstall entry, app keys, default-browser handler.
   DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\MewPaw"
   DeleteRegKey HKCU "Software\Mewlith\MewPaw"
-  ; User data (vault, settings) is deliberately NOT deleted.
+  DeleteRegKey HKCU "Software\Classes\MewPawHTML"
+  DeleteRegValue HKCU "Software\RegisteredApplications" "MewPaw"
+  DeleteRegKey HKCU "Software\Clients\StartMenuInternet\MewPaw"
+  DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "MewPaw"
+  DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\App Paths\mewpaw.exe"
+  ; If MewPaw was default browser, clear only our UserChoice so
+  ; Windows asks for a new default instead of pointing at nothing.
+  ReadRegStr $0 HKCU "Software\Microsoft\Windows\Shell\Associations\UrlAssociations\http\UserChoice" "ProgId"
+  ${If} $0 == "MewPawHTML"
+    DeleteRegKey HKCU "Software\Microsoft\Windows\Shell\Associations\UrlAssociations\http\UserChoice"
+  ${EndIf}
+  ReadRegStr $0 HKCU "Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\UserChoice" "ProgId"
+  ${If} $0 == "MewPawHTML"
+    DeleteRegKey HKCU "Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\UserChoice"
+  ${EndIf}
+  ; Verify zero left.
+  StrCpy $3 ""
+  IfFileExists "$INSTDIR\*.*" 0 +2
+    StrCpy $3 "$3 $INSTDIR"
+  IfFileExists "$LOCALAPPDATA\MewPaw\*.*" 0 +2
+    StrCpy $3 "$3 $LOCALAPPDATA\MewPaw"
+  IfFileExists "$APPDATA\MewPaw\*.*" 0 +2
+    StrCpy $3 "$3 $APPDATA\MewPaw"
+  ${If} $3 != ""
+    MessageBox MB_OK|MB_ICONEXCLAMATION "Some MewPaw files could not be removed (in use?):$3$\nRestart and delete them, or run uninstall again."
+  ${Else}
+    DetailPrint "Verified: no MewPaw program, data, cache, containers or vault left."
+  ${EndIf}
 SectionEnd

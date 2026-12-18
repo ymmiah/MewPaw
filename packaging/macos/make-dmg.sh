@@ -9,6 +9,7 @@ mkdir -p "$OUT" dmg-root
 cp -R "$STAGE/MewPaw.app" dmg-root/
 ln -s /Applications dmg-root/Applications
 [ -f "$STAGE/README.txt" ] && cp "$STAGE/README.txt" dmg-root/
+cp "$(dirname "$0")/uninstall-mewpaw.sh" dmg-root/ 2>/dev/null || true
 hdiutil create -volname "MewPaw $VERSION" -srcfolder dmg-root \
   -ov -format UDZO "$OUT/MewPaw-$VERSION-macOS-$ARCH.dmg"
 rm -rf dmg-root

@@ -15,6 +15,7 @@ strip "$STAGE/mewpaw" "$STAGE/libcef.so" 2>/dev/null || true
 rm -rf tar-root; mkdir -p "tar-root/mewpaw-$VERSION"
 cp -R "$STAGE"/. "tar-root/mewpaw-$VERSION/"
 cp "$HERE/mewpaw.desktop" "tar-root/mewpaw-$VERSION/"
+cp "$HERE/uninstall-mewpaw.sh" "tar-root/mewpaw-$VERSION/"
 tar -czf "$OUT/MewPaw-$VERSION-Linux-$ARCH.tar.gz" -C tar-root "mewpaw-$VERSION"
 rm -rf tar-root
 
@@ -24,6 +25,7 @@ rm -rf deb-root
 mkdir -p deb-root/DEBIAN deb-root/opt/mewpaw \
   deb-root/usr/share/applications deb-root/usr/share/icons/hicolor/512x512/apps
 cp -R "$STAGE"/. deb-root/opt/mewpaw/
+cp "$HERE/uninstall-mewpaw.sh" deb-root/opt/mewpaw/
 cp "$HERE/mewpaw.desktop" deb-root/usr/share/applications/
 cp "$HERE/mewpaw.png" deb-root/usr/share/icons/hicolor/512x512/apps/mewpaw.png
 SIZE_KB="$(du -sk deb-root/opt | cut -f1)"

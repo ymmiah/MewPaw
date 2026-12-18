@@ -92,6 +92,7 @@
 #include "fingerprint.h"
 #include "privacy.h"
 #include "containers.h"
+#include "uninstall.h"
 
 static mewpaw::PawShield g_shield;
 static std::string g_start_url;
@@ -173,6 +174,8 @@ static std::string TitlePrefix(const char* kind) {
 static int64_t g_vault_unlocked_at = 0, g_vault_last_activity = 0;
 static int g_vault_failures = 0;
 static int64_t g_vault_lockout_until = 0;
+static std::string g_uninstall_pin_hash;  // Argon2id, empty=off (default)
+static std::string g_pin_msg;
 static std::string g_highest_update_seen;  // anti-replay, persisted
 static std::string g_filter_version_seen;  // signed filter anti-replay
 static CefRefPtr<CefRequestContext> g_isolated_ctx;
@@ -239,12 +242,33 @@ static void PlaySoundFile(const std::string& name) {
   int rc = system(cmd.c_str()); (void)rc;
 #endif
 }
-static std::string SettingsPath() {
-  CefString d; CefGetPath(PK_USER_DATA, d);
-  std::string dir = d.ToString();
-  return (dir.empty() ? ExeDir() : dir) + "/mewpaw-settings.txt";
+// Explicit per-user data dir (uninstallers remove exactly this):
+// Win %LOCALAPPDATA%\MewPaw, mac ~/Library/Application Support/MewPaw,
+// Linux $XDG_DATA_HOME/mewpaw or ~/.local/share/mewpaw.
+static std::string UserDataDirEarly() {
+  const char* env = getenv("MEWPAW_USER_DATA");
+  if (env && *env) return env;
+#ifdef _WIN32
+  const char* base = getenv("LOCALAPPDATA");
+  if (base && *base) return std::string(base) + "\\MewPaw";
+#elif defined(__APPLE__)
+  const char* home = getenv("HOME");
+  if (home && *home)
+    return std::string(home) + "/Library/Application Support/MewPaw";
+#else
+  const char* xdg = getenv("XDG_DATA_HOME");
+  if (xdg && *xdg) return std::string(xdg) + "/mewpaw";
+  const char* home = getenv("HOME");
+  if (home && *home) return std::string(home) + "/.local/share/mewpaw";
+#endif
+  return ExeDir() + "/mewpaw-data";
 }
+static std::string SettingsPath() {
+  return UserDataDirEarly() + "/mewpaw-settings.txt";
+}
+static void EnsureDir(const std::string& dir);
 static void SaveSettings() {
+  EnsureDir(UserDataDirEarly());
   for (auto* v : {&g_filter_url,&g_update_url,&g_agent_endpoint,&g_skipped_version,&g_theme})
     for (auto& c : *v) if (c=='\n'||c=='\r') c='_';
   std::ofstream f(SettingsPath());
@@ -269,7 +293,8 @@ static void SaveSettings() {
     << "\nvault_lockout_until=" << g_vault_lockout_until
     << "\nfp_level=" << mewpaw::FpLevelName(g_fp.global)
     << "\nfp_sites=" << g_fp.SerialiseSites()
-    << "\nfp_jsoff=" << g_fp.SerialiseJsOff() << "\n";
+    << "\nfp_jsoff=" << g_fp.SerialiseJsOff()
+    << "\nuninstall_pin=" << g_uninstall_pin_hash << "\n";
 }
 static void LoadSettings() {
   g_dl_speed_kbps = 0; g_dl_sched_start = -1; g_dl_sched_end = -1;
@@ -300,6 +325,7 @@ static void LoadSettings() {
     if (line.rfind("fp_level=", 0) == 0) mewpaw::FpParseLevel(line.substr(9), &g_fp.global);
     if (line.rfind("fp_sites=", 0) == 0) g_fp.LoadSites(line.substr(9));
     if (line.rfind("fp_jsoff=", 0) == 0) g_fp.LoadJsOff(line.substr(9));
+    if (line.rfind("uninstall_pin=", 0) == 0) g_uninstall_pin_hash = line.substr(14);
     if (line.rfind("video_off=", 0) == 0) {
       std::string rest = line.substr(10); size_t pp = 0;
       while (pp < rest.size()) { auto c = rest.find(',', pp);
@@ -363,11 +389,7 @@ static bool WritePrivateFile(const std::string& path, const std::string& data,
 #endif
   return f.good();
 }
-static std::string UserDataDir() {
-  CefString d; CefGetPath(PK_USER_DATA, d);
-  std::string dir = d.ToString();
-  return dir.empty() ? ExeDir() : dir;
-}
+static std::string UserDataDir() { return UserDataDirEarly(); }
 static std::string UrlEncode(const std::string& s) {
   std::string o; const char* hex = "0123456789ABCDEF";
   for (unsigned char c : s) {
@@ -2625,6 +2647,134 @@ static void AgentAction(const std::string& action, const std::string& arg) {
 }
 
 
+
+// ---- Advanced uninstaller: PIN + Chromium-importable backup ----
+static std::string SettingsJson() {
+  return "{\"theme\":\"" + g_theme + "\",\"muted\":" +
+         (g_muted ? "true" : "false") + ",\"dock\":" +
+         (g_dock_visible ? "true" : "false") +
+         ",\"fingerprintLevel\":\"" +
+         mewpaw::FpLevelName(g_fp.global) +
+         "\",\"uninstallPinSet\":" +
+         (g_uninstall_pin_hash.empty() ? "false" : "true") + "}\n";
+}
+static bool ExportBackupTo(const std::string& dest, bool encrypted,
+                           const std::string& passphrase,
+                           const std::vector<mewpaw::VaultEntry>& entries,
+                           bool include_passwords, std::string* why) {
+  mewpaw::BackupOptions opt;
+  opt.include_passwords = include_passwords;
+  opt.settings_json = SettingsJson();
+  opt.vault_blob = ReadFile(UserDataDir() + "/vault.mewpawvault");
+  auto files = mewpaw::BuildBackup(g_library, entries, opt);
+  if (encrypted) {
+    std::string blob;
+    if (!mewpaw::BackupSeal(files, passphrase, &blob, why)) return false;
+    std::string path = dest;
+    if (path.size() < 14 ||
+        path.compare(path.size() - 14, 14, ".mewpawbackup") != 0)
+      path += ".mewpawbackup";
+    size_t slash = path.find_last_of("/\\");
+    if (slash != std::string::npos) EnsureDir(path.substr(0, slash));
+    if (!WritePrivateFile(path, blob)) { *why = "Could not write backup."; return false; }
+    return true;
+  }
+  EnsureDir(dest);
+  for (auto& kv : files)
+    if (!WritePrivateFile(dest + "/" + kv.first, kv.second)) {
+      *why = "Could not write " + kv.first; return false;
+    }
+  return true;
+}
+static void UninstallAction(const std::string& action,
+                            const std::string& arg) {
+  auto f = SplitFields(arg);
+  std::string why;
+  if (action == "pin-set" && f.size() >= 2) {
+    // f[0]=current PIN (empty if off), f[1]=new PIN
+    if (!mewpaw::PinVerify(g_uninstall_pin_hash, f[0])) {
+      g_pin_msg = "Current PIN is wrong - nothing changed.";
+      PlaySoundFile("mewpaw-security-alert.wav");
+    } else if (mewpaw::PinHash(f[1], &g_uninstall_pin_hash, &why)) {
+      SaveSettings();
+      g_pin_msg = "Uninstall PIN on. Uninstalling will ask for it. "
+                  "Forgotten PIN: an OS admin can still delete files "
+                  "manually - the PIN stops casual uninstall only.";
+      PlaySoundFile("mewpaw-update-ready.wav");
+    } else g_pin_msg = why;
+  } else if (action == "pin-remove" && !f.empty()) {
+    if (!mewpaw::PinVerify(g_uninstall_pin_hash, f[0])) {
+      g_pin_msg = "Current PIN is wrong - PIN stays on.";
+      PlaySoundFile("mewpaw-security-alert.wav");
+    } else {
+      g_uninstall_pin_hash.clear(); SaveSettings();
+      g_pin_msg = "Uninstall PIN off (the default).";
+    }
+  } else if (action == "backup-export") {
+    // f[0]=plain|encrypted f[1]=passphrase (encrypted only)
+    bool enc = !f.empty() && f[0] == "encrypted";
+    std::string dest = UserDataDir() + "/exports/MewPaw-backup";
+    bool pw = g_vault.unlocked;
+    if (ExportBackupTo(dest, enc, f.size() > 1 ? f[1] : "",
+                       g_vault.entries, pw, &why)) {
+      g_pin_msg = enc
+          ? "Encrypted backup written to exports/MewPaw-backup.mewpawbackup."
+          : "Backup written to exports/MewPaw-backup/ - bookmarks.html "
+            "imports into any Chromium browser" +
+            std::string(pw ? "; passwords.csv is PLAIN TEXT, import "
+                             "then delete it." :
+                             "; vault locked, so no passwords.csv "
+                             "(encrypted vault copy included).");
+      PlaySoundFile("mewpaw-update-ready.wav");
+    } else g_pin_msg = why;
+  }
+  Broadcast();
+}
+// Uninstaller helper: config file (key=value, deleted after read -
+// it may hold PIN/passphrases) -> verify PIN, optional backup.
+// Exit 0 ok, 3 wrong PIN, 4 backup failed. No CEF, no window.
+static int UninstallPrepare(const std::string& cfg_path) {
+  std::map<std::string, std::string> cfg;
+  {
+    std::ifstream in(cfg_path);
+    std::string line;
+    while (std::getline(in, line)) {
+      auto eq = line.find('=');
+      if (eq != std::string::npos)
+        cfg[line.substr(0, eq)] = line.substr(eq + 1);
+    }
+  }
+  remove(cfg_path.c_str());
+  LoadSettings();
+  if (!mewpaw::PinVerify(g_uninstall_pin_hash, cfg["pin"])) {
+    fprintf(stderr, "MEWPAW_UNINSTALL wrong-pin\n");
+    return 3;
+  }
+  if (cfg["backup"] != "1") return 0;
+  std::string lib = ReadFile(UserDataDir() + "/library.txt");
+  if (!lib.empty()) g_library.Parse(lib);
+  std::vector<mewpaw::VaultEntry> entries;
+  bool include_pw = false;
+  std::string vault_blob = ReadFile(UserDataDir() + "/vault.mewpawvault");
+  if (!cfg["vault_password"].empty() && !vault_blob.empty()) {
+    mewpaw::Vault v; std::string why;
+    if (v.Unlock(cfg["vault_password"], vault_blob, &why)) {
+      entries = v.entries; include_pw = true; v.Lock();
+    }
+  }
+  std::string dest = cfg["dest"];
+  if (dest.empty()) dest = UserDataDir() + "/../MewPaw-backup";
+  std::string why;
+  if (!ExportBackupTo(dest, cfg["encrypted"] == "1", cfg["passphrase"],
+                      entries, include_pw, &why)) {
+    fprintf(stderr, "MEWPAW_UNINSTALL backup-failed %s\n", why.c_str());
+    return 4;
+  }
+  printf("MEWPAW_UNINSTALL backup-ok passwords_csv=%d\n",
+         include_pw ? 1 : 0);
+  return 0;
+}
+
 static void LibraryAction(const std::string& action,
                           const std::string& arg) {
   auto f = SplitFields(arg);
@@ -2843,6 +2993,9 @@ class ShellHandler : public CefMessageRouterBrowserSide::Handler {
       g_skipped_version = g_pending_update.version;
       g_update_available = false; SaveSettings();
       g_update_msg = "Version " + g_skipped_version + " will not be offered again.";
+    } else if (action.rfind("pin-", 0) == 0 ||
+               action == "backup-export") {
+      UninstallAction(action, arg);
     } else if (action == "settings-open") {
       g_scroll_to = "settingsBox";
     } else if (action == "downloads-open") {
@@ -4288,6 +4441,16 @@ int main(int argc, char* argv[]) {
                       "failed) - refusing to start unsandboxed.";
   }
 #endif
+  for (int i = 1; i < argc; i++) {
+    std::string a = argv[i];
+    if (a.rfind("--uninstall-prepare=", 0) == 0)
+      return UninstallPrepare(a.substr(20));
+    if (a == "--uninstall-pin-set") {  // for uninstaller scripts
+      LoadSettings();
+      printf("%d\n", g_uninstall_pin_hash.empty() ? 0 : 1);
+      return 0;
+    }
+  }
   int exit_code = CefExecuteProcess(main_args, app, sandbox_info);
   if (exit_code >= 0) return exit_code;
   printf("SANDBOX mode=%s enabled=%d\n", sandbox.mode.c_str(),
@@ -4404,6 +4567,8 @@ int main(int argc, char* argv[]) {
 #endif
   }
   CefSettings settings;
+  EnsureDir(UserDataDirEarly());
+  CefString(&settings.root_cache_path) = UserDataDirEarly();
   CefString(&settings.user_agent) = mewpaw::FpReducedUa();
   // One language only: live leak test showed per-request header
   // trimming is overwritten by the engine, this is the real knob.
