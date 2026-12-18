@@ -83,7 +83,7 @@ jobs:
           cp cef-spike/cef/Resources/*.pak cef-spike/cef/Resources/icudtl.dat stage/
           cp -R cef-spike/cef/Resources/locales stage/
           cp src/desktop/ui.html src/desktop/start.html \
-             src/desktop/interstitial.html src/desktop/agent-demo.html src/desktop/fingerprint-test.html \
+             src/desktop/interstitial.html src/desktop/agent-demo.html src/desktop/fingerprint-test.html src/desktop/leak-test.html \
              src/desktop/demo.html src/desktop/logo.webp \
              src/desktop/logo.png stage/
           cp app/assets/mewpaw-launch.wav app/assets/mewpaw-launch-long.wav \

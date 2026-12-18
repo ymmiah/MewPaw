@@ -129,7 +129,7 @@ jobs:
           Copy-Item cef-spike/demo.html stage/
           # Required shell pages: fail loudly if missing.
           foreach ($p in @("src/desktop/ui.html", "src/desktop/start.html",
-                           "src/desktop/interstitial.html", "src/desktop/agent-demo.html", "src/desktop/fingerprint-test.html",
+                           "src/desktop/interstitial.html", "src/desktop/agent-demo.html", "src/desktop/fingerprint-test.html", "src/desktop/leak-test.html",
                            "src/desktop/demo.html")) {
             if (-not (Test-Path $p)) { throw "Required file missing: $p" }
             Copy-Item $p stage/
