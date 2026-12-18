@@ -1,0 +1,76 @@
+<!doctype html><meta charset=utf-8><title>leak</title><body><h1>MewPaw leak test</h1><p>Replicates browser-leak checks locally. Change PawShield fingerprint level and reload to compare.</p><pre id=out>running...</pre><script>
+const R={}; const t=(k,f)=>{try{R[k]=f()}catch(e){R[k]='ERR:'+e.name}};
+const hash=s=>{let h=5381;for(let i=0;i<s.length;i++)h=((h<<5)+h+s.charCodeAt(i))>>>0;return h.toString(16)};
+t('ua',()=>navigator.userAgent);t('platform',()=>navigator.platform);t('vendor',()=>navigator.vendor);
+t('product',()=>navigator.product);t('appVersion',()=>navigator.appVersion);
+t('languages',()=>navigator.languages);t('language',()=>navigator.language);
+t('cores',()=>navigator.hardwareConcurrency);t('deviceMemory',()=>navigator.deviceMemory);
+t('maxTouchPoints',()=>navigator.maxTouchPoints);t('webdriver',()=>navigator.webdriver);
+t('plugins',()=>[...navigator.plugins].map(p=>p.name));t('mimeTypes',()=>[...navigator.mimeTypes].map(m=>m.type));
+t('pdfViewerEnabled',()=>navigator.pdfViewerEnabled);t('doNotTrack',()=>navigator.doNotTrack);
+t('gpc',()=>navigator.globalPrivacyControl);t('cookieEnabled',()=>navigator.cookieEnabled);
+t('screen',()=>[screen.width,screen.height,screen.availWidth,screen.availHeight,screen.colorDepth,screen.pixelDepth]);
+t('window',()=>[innerWidth,innerHeight,outerWidth,outerHeight,devicePixelRatio,screenX,screenY]);
+t('visualViewport',()=>[visualViewport.width,visualViewport.height,visualViewport.scale]);
+t('orientation',()=>screen.orientation&&screen.orientation.type);
+t('timezone',()=>Intl.DateTimeFormat().resolvedOptions().timeZone);
+t('tzOffset',()=>new Date().getTimezoneOffset());t('dateString',()=>new Date().toString());
+t('intl',()=>{const o=Intl.DateTimeFormat().resolvedOptions();return [o.locale,o.calendar,o.numberingSystem,o.hourCycle]});
+t('canvas',()=>{const c=document.createElement('canvas');c.width=280;c.height=60;const x=c.getContext('2d');
+ x.textBaseline='top';x.font='14px Arial';x.fillStyle='#f60';x.fillRect(125,1,62,20);
+ x.fillStyle='#069';x.fillText('MewPaw leak \u{1f600} fi',2,15);x.fillStyle='rgba(102,204,0,.7)';x.fillText('MewPaw leak',4,17);
+ return hash(c.toDataURL())});
+t('canvas2',()=>{const c=document.createElement('canvas');c.width=280;c.height=60;const x=c.getContext('2d');
+ x.font='14px Arial';x.fillText('MewPaw leak \u{1f600} fi',2,15);return hash(c.toDataURL())});
+t('webgl',()=>{const c=document.createElement('canvas');const g=c.getContext('webgl');if(!g)return null;
+ const d=g.getExtension('WEBGL_debug_renderer_info');
+ return {vendor:d?g.getParameter(d.UNMASKED_VENDOR_WEBGL):g.getParameter(g.VENDOR),
+ renderer:d?g.getParameter(d.UNMASKED_RENDERER_WEBGL):g.getParameter(g.RENDERER),
+ version:g.getParameter(g.VERSION),shading:g.getParameter(g.SHADING_LANGUAGE_VERSION),
+ maxTex:g.getParameter(g.MAX_TEXTURE_SIZE),maxViewport:g.getParameter(g.MAX_VIEWPORT_DIMS),
+ maxAttribs:g.getParameter(g.MAX_VERTEX_ATTRIBS),extensions:(g.getSupportedExtensions()||[]).length,
+ prec:g.getShaderPrecisionFormat(g.FRAGMENT_SHADER,g.HIGH_FLOAT).precision}});
+t('webgpu',()=>'gpu' in navigator);
+t('audioCtx',()=>{const a=new (window.AudioContext||window.webkitAudioContext)();
+ return [a.sampleRate,a.baseLatency,a.outputLatency,a.state]});
+t('fontsCheck',()=>{const F=['Arial','Verdana','Georgia','Comic Sans MS','Impact','Tahoma','Trebuchet MS','Calibri','Cambria','Consolas','Menlo','Monaco','Helvetica Neue','Segoe UI','Roboto','Ubuntu','Cantarell','Noto Sans','DejaVu Sans','Liberation Sans','FreeSans','MS Gothic','SimSun','PMingLiU','Malgun Gothic','Apple SD Gothic Neo'];
+ return F.filter(f=>document.fonts.check('12px "'+f+'"'))});
+t('fontsMeasure',()=>{const c=document.createElement('canvas');const x=c.getContext('2d');
+ const F=['Arial','Comic Sans MS','Impact','Calibri','Consolas','Menlo','Ubuntu','Cantarell','DejaVu Sans','Liberation Sans','FreeSans','SimSun','Malgun Gothic'];
+ const base={};for(const g of['monospace','sans-serif','serif']){x.font='72px '+g;base[g]=x.measureText('mmmmmmmmmmlli').width}
+ return F.filter(f=>['monospace','sans-serif','serif'].some(g=>{x.font='72px "'+f+'",'+g;
+   return Math.abs(x.measureText('mmmmmmmmmmlli').width-base[g])>0.01}))});
+t('voices',()=>speechSynthesis.getVoices().map(v=>v.name+'|'+v.lang));
+t('connection',()=>{const c=navigator.connection;return c?[c.effectiveType,c.downlink,c.rtt,c.saveData]:null});
+t('perfMemory',()=>performance.memory?[performance.memory.jsHeapSizeLimit,performance.memory.totalJSHeapSize]:null);
+t('battery',()=>'getBattery' in navigator);t('gamepads',()=>'getGamepads' in navigator&&navigator.getGamepads().length);
+t('sensors',()=>['DeviceOrientationEvent','DeviceMotionEvent','Accelerometer','Gyroscope'].filter(k=>k in window));
+t('deviceApis',()=>['bluetooth','usb','serial','hid','credentials','wakeLock','share','vibrate','keyboard','storage','mediaDevices','geolocation','clipboard'].filter(k=>k in navigator));
+t('chromeKeys',()=>window.chrome?Object.keys(window.chrome):null);
+t('mediaQueries',()=>{const Q=['(color-gamut: srgb)','(color-gamut: p3)','(color-gamut: rec2020)','(pointer: fine)','(pointer: coarse)','(hover: hover)','(hover: none)','(prefers-color-scheme: dark)','(forced-colors: active)','(dynamic-range: high)','(prefers-reduced-motion: reduce)','(any-pointer: coarse)'];
+ return Q.filter(q=>matchMedia(q).matches)});
+t('clientRects',()=>{const d=document.createElement('div');d.textContent='MewPaw \u{1f600} test';
+ d.style.cssText='font:16px Arial;position:absolute';document.body.appendChild(d);
+ const r=d.getBoundingClientRect();return [r.width,r.height]});
+t('math',()=>[Math.tan(-1e300),Math.sin(1),Math.acosh(1e300)]);
+t('historyLen',()=>history.length);
+(async()=>{
+ try{R.uaDataHigh=await navigator.userAgentData.getHighEntropyValues(['architecture','bitness','model','platform','platformVersion','uaFullVersion','fullVersionList','formFactors'])}catch(e){R.uaDataHigh='ERR:'+e.name}
+ try{R.mediaDevices=(await navigator.mediaDevices.enumerateDevices()).map(d=>d.kind+'|'+d.label)}catch(e){R.mediaDevices='ERR:'+e.name}
+ try{R.storageEstimate=await navigator.storage.estimate()}catch(e){R.storageEstimate='ERR:'+e.name}
+ try{R.permissions={};for(const n of['geolocation','notifications','camera','microphone','clipboard-read','persistent-storage']){
+   try{R.permissions[n]=(await navigator.permissions.query({name:n})).state}catch(e){R.permissions[n]='ERR'}}}catch(e){}
+ try{R.keyboardLayout=navigator.keyboard?[...(await navigator.keyboard.getLayoutMap()).entries()].slice(0,5):null}catch(e){R.keyboardLayout='ERR:'+e.name}
+ try{const ctx=new OfflineAudioContext(1,44100,44100);const o=ctx.createOscillator();o.type='triangle';o.frequency.value=10000;
+  const comp=ctx.createDynamicsCompressor();o.connect(comp);comp.connect(ctx.destination);o.start(0);
+  const buf=await ctx.startRendering();const d=buf.getChannelData(0);let s=0;for(let i=4500;i<5000;i++)s+=Math.abs(d[i]);
+  R.offlineAudio=s}catch(e){R.offlineAudio='ERR:'+e.name}
+ R.webrtc=await new Promise(res=>{const out=[];let pc;
+  try{pc=new RTCPeerConnection({iceServers:[{urls:'stun:stun.l.google.com:19302'}]})}catch(e){return res('ERR:'+e.name)}
+  pc.createDataChannel('x');pc.onicecandidate=e=>{if(e.candidate)out.push(e.candidate.candidate);
+   else{res(out);pc.close()}};pc.createOffer().then(o=>pc.setLocalDescription(o)).catch(e=>res('ERR:'+e.name));
+  setTimeout(()=>res(out.concat(['TIMEOUT'])),6000)});
+ document.getElementById('out').textContent=JSON.stringify(R,null,1);try{await fetch('/collect',{method:'POST',body:JSON.stringify(R)})}catch(e){}
+ document.title='LEAKDONE';
+})();
+</script></body>

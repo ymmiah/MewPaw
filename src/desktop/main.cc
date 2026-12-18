@@ -179,6 +179,7 @@ static CefRefPtr<CefRequestContext> g_isolated_ctx;
 static CefRefPtr<CefRequestContext> IsolatedContext() {
   if (!g_isolated_ctx) {
     CefRequestContextSettings rcs;
+    CefString(&rcs.accept_language_list) = "en";
     rcs.persist_session_cookies = false;
     g_isolated_ctx = CefRequestContext::CreateContext(rcs, nullptr);
   }
@@ -544,6 +545,7 @@ static CefRefPtr<CefRequestContext> ContainerContext(
   // makes it refuse ("Cannot create profile at path").
   EnsureDir(UserDataDir() + "/containers");
   CefRequestContextSettings rcs;
+  CefString(&rcs.accept_language_list) = "en";
   CefString(&rcs.cache_path) = dir;
   rcs.persist_session_cookies = true;
   auto ctx = CefRequestContext::CreateContext(rcs, nullptr);
@@ -2192,6 +2194,7 @@ static void EnsureAgentTab(const std::string& url) {
   // tabs, nothing persisted. (A cache_path context returned a null
   // browser view in testing; in-memory is the stronger sandbox.)
   CefRequestContextSettings rcs;
+  CefString(&rcs.accept_language_list) = "en";
   rcs.persist_session_cookies = false;
   auto ctx = CefRequestContext::CreateContext(rcs, nullptr);
   AddAgentTabView(url, ctx);
@@ -2878,6 +2881,10 @@ class ResourceHandler : public CefResourceRequestHandler {
           ++it;
         } else ++it;
       }
+      // Global Privacy Control + DNT on every request, all levels.
+      headers.insert(std::make_pair(CefString("Sec-GPC"), CefString("1")));
+      headers.insert(std::make_pair(CefString("DNT"), CefString("1")));
+      changed = true;
       if (changed) req->SetHeaderMap(headers);
     }
     bool blocked = g_shield.ShouldBlock(url, top_);
@@ -3875,6 +3882,13 @@ class App : public CefApp, public CefBrowserProcessHandler,
     // Strict site isolation: one renderer process per site, so a
     // compromised page cannot read another site's process memory.
     command_line->AppendSwitch("site-per-process");
+    // Encrypted DNS (automatic: DoH when the resolver supports it,
+    // plain fallback so networks never break). Without this the
+    // local resolver sees every hostname (DNS leak tests).
+    command_line->AppendSwitchWithValue("dns-over-https-mode", "automatic");
+    command_line->AppendSwitchWithValue(
+        "dns-over-https-templates",
+        "https://cloudflare-dns.com/dns-query{?dns}");
     if (g_sandbox_namespace)
       command_line->AppendSwitch("disable-setuid-sandbox");
   }
@@ -4366,6 +4380,9 @@ int main(int argc, char* argv[]) {
   }
   CefSettings settings;
   CefString(&settings.user_agent) = mewpaw::FpReducedUa();
+  // One language only: live leak test showed per-request header
+  // trimming is overwritten by the engine, this is the real knob.
+  CefString(&settings.accept_language_list) = "en";
   settings.no_sandbox = !sandbox.enabled;
 #ifdef __APPLE__
   if (sandbox.enabled)

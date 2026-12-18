@@ -36,12 +36,12 @@ int main(){
   CHECK(!FpStripHeader("accept",FpLevel::Maximum));
   CHECK(std::string(FpReducedUa()).size()<90);
   // Injection script contents per level.
-  CHECK(FpInjectJs(FpLevel::Standard,1).empty());
+  CHECK(FpInjectJs(FpLevel::Standard,1).find("globalPrivacyControl")!=std::string::npos);
   std::string strong=FpInjectJs(FpLevel::Strong,FpSeed("a.com",7));
   std::string max=FpInjectJs(FpLevel::Maximum,FpSeed("a.com",7));
   for(auto* needle:{"toDataURL","getParameter","Generic GPU","getBattery",
       "hardwareConcurrency","languages","RTCPeerConnection","fonts.check",
-      "getFloatFrequencyData","userAgentData","performance.now"})
+      "getFloatFrequencyData","userAgentData","performance.now","globalPrivacyControl","connection","getLayoutMap","typ (host|srflx|prflx)"})
     CHECK(strong.find(needle)!=std::string::npos);
   for(auto* needle:{"innerWidth","devicePixelRatio","UTC",
       "getTimezoneOffset","Click to play","MutationObserver"})

@@ -174,7 +174,18 @@ inline int FpScore(const FpSignals& s) {
 // Injection script for a level. Empty for Standard (network-level
 // reduction only). `seed` is the per-site FpSeed value.
 inline std::string FpInjectJs(FpLevel level, uint32_t seed) {
-  if (level == FpLevel::Standard) return "";
+  if (level == FpLevel::Standard) {
+    // Standard still sends Global Privacy Control and hides
+    // high-entropy client hints from the JS API (live leak test
+    // 2026-12-18: uaData exposed engine version + platform).
+    return "(()=>{if(window.__mewpawFp)return;window.__mewpawFp='standard';"
+      "const def=(o,k,v)=>{try{Object.defineProperty(o,k,{get:()=>v,configurable:true})}catch(e){}};"
+      "def(navigator,'globalPrivacyControl',true);def(navigator,'doNotTrack','1');"
+      "try{def(navigator,'userAgentData',{brands:[{brand:'MewPaw',version:'0'}],"
+      "mobile:false,platform:'',getHighEntropyValues:()=>Promise.resolve({"
+      "brands:[{brand:'MewPaw',version:'0'}],mobile:false,platform:'',"
+      "architecture:'',bitness:'',model:'',platformVersion:'',uaFullVersion:'0'})})}catch(e){}})();";
+  }
   bool max = level == FpLevel::Maximum;
   std::string js = "(()=>{if(window.__mewpawFp)return;window.__mewpawFp='";
   js += FpLevelName(level);
@@ -191,16 +202,27 @@ inline std::string FpInjectJs(FpLevel level, uint32_t seed) {
     "def(navigator,'hardwareConcurrency',4);"
     "def(navigator,'deviceMemory',MAX?undefined:4);"
     "def(navigator,'maxTouchPoints',0);"
+    "def(navigator,'globalPrivacyControl',true);def(navigator,'doNotTrack','1');"
+    // Network/memory/quota/keyboard leaks (live leak test).
+    "def(navigator,'connection',undefined);"
+    "try{Object.defineProperty(performance,'memory',{get:()=>undefined,configurable:true})}catch(e){}"
+    "try{if(navigator.storage)navigator.storage.estimate=()=>Promise.resolve({quota:2147483648,usage:0,usageDetails:{}})}catch(e){}"
+    "try{if(navigator.keyboard)navigator.keyboard.getLayoutMap=()=>Promise.resolve(new Map())}catch(e){}"
+    "try{const _ro2=Intl.DateTimeFormat.prototype.resolvedOptions;"
+    "Intl.DateTimeFormat.prototype.resolvedOptions=function(){const o=_ro2.call(this);"
+    "o.locale=lang;if(MAX)o.timeZone='UTC';return o}}catch(e){}"
     "try{def(navigator,'userAgentData',{brands:[{brand:'MewPaw',version:'0'}],"
     "mobile:false,platform:'',getHighEntropyValues:()=>Promise.resolve({"
     "brands:[{brand:'MewPaw',version:'0'}],mobile:false,platform:'',"
     "architecture:'',bitness:'',model:'',platformVersion:'',uaFullVersion:'0'})})}catch(e){}"
     // Battery / sensors / gamepads off.
+    "try{delete Navigator.prototype.getBattery}catch(e){}"
     "def(navigator,'getBattery',undefined);"
     "def(navigator,'getGamepads',()=>[]);"
     "for(const k of['DeviceOrientationEvent','DeviceMotionEvent',"
     "'AmbientLightSensor','Accelerometer','Gyroscope','Magnetometer'])"
-    "{try{Object.defineProperty(window,k,{value:undefined,configurable:true})}catch(e){}}"
+    "{try{delete window[k]}catch(e){}"
+    "try{Object.defineProperty(window,k,{value:undefined,configurable:true})}catch(e){}}"
     // Timer coarsening.
     "const _now=performance.now.bind(performance);"
     "performance.now=()=>Math.round(_now()/(MAX?5:1))*(MAX?5:1);"
@@ -217,12 +239,13 @@ inline std::string FpInjectJs(FpLevel level, uint32_t seed) {
     // Canvas: deterministic per-site noise (Strong) / blank (Maximum).
     "const noiseCanvas=(src)=>{const c=document.createElement('canvas');"
     "c.width=src.width;c.height=src.height;const x=c.getContext('2d');"
-    "x.drawImage(src,0,0);if(!MAX){const n=Math.max(1,(c.width*c.height/5000)|0);"
+    "if(MAX)return c;"  // blank: live test showed real hash before
+    "x.drawImage(src,0,0);{const n=Math.max(1,(c.width*c.height/5000)|0);"
     "for(let i=0;i<n;i++){x.fillStyle='rgba('+(rnd()*255|0)+','+(rnd()*255|0)+','+(rnd()*255|0)+',0.004)';"
     "x.fillRect(rnd()*c.width|0,rnd()*c.height|0,1,1)}}return c};"
     "const _tdu=HTMLCanvasElement.prototype.toDataURL;"
     "HTMLCanvasElement.prototype.toDataURL=function(...a){"
-    "return _tdu.apply(MAX?noiseCanvas(this):noiseCanvas(this),a)};"
+    "return _tdu.apply(noiseCanvas(this),a)};"
     "const _tb=HTMLCanvasElement.prototype.toBlob;"
     "HTMLCanvasElement.prototype.toBlob=function(cb,...a){"
     "return _tb.call(noiseCanvas(this),cb,...a)};"
@@ -247,14 +270,15 @@ inline std::string FpInjectJs(FpLevel level, uint32_t seed) {
     "for(let i=0;i<a.length;i+=17)a[i]+= (rnd()-0.5)*(MAX?0.01:0.0001)};"
     "const _gcd=AudioBuffer.prototype.getChannelData;"
     "AudioBuffer.prototype.getChannelData=function(ch){const d=_gcd.call(this,ch);"
-    "if(MAX)return new Float32Array(d.length);return d}}catch(e){}"
+    "if(MAX)return new Float32Array(d.length);"
+    "const c=new Float32Array(d);for(let i=0;i<c.length;i+=997)c[i]+=(rnd()-0.5)*0.0001;return c}}catch(e){}"
     // WebRTC: Strong strips host candidates, Maximum disables.
     "if(window.RTCPeerConnection){if(MAX){"
     "Object.defineProperty(window,'RTCPeerConnection',{value:function(){"
     "throw new DOMException('WebRTC disabled by PawShield Maximum','NotAllowedError')},configurable:true});"
     "}else{const _RTC=window.RTCPeerConnection;"
     "const strip=(h)=>typeof h==='function'?function(e){"
-    "if(e&&e.candidate&&/ typ host/.test(e.candidate.candidate||''))return;h.call(this,e)}:h;"
+    "if(e&&e.candidate&&/ typ (host|srflx|prflx)/.test(e.candidate.candidate||''))return;h.call(this,e)}:h;"
     "window.RTCPeerConnection=function(...a){const pc=new _RTC(...a);"
     "let _h=null;Object.defineProperty(pc,'onicecandidate',{"
     "get:()=>_h,set:(h)=>{_h=strip(h);pc.addEventListener('icecandidate',_h)},configurable:true});"
@@ -265,8 +289,29 @@ inline std::string FpInjectJs(FpLevel level, uint32_t seed) {
     js +=
     // Letterboxing + DPR + UTC (labelled breakage in UI).
     "const lb=(w,g)=>Math.max(g,Math.floor(w/g)*g);"
-    "def(window,'innerWidth',lb(innerWidth,200));"
-    "def(window,'innerHeight',lb(innerHeight,100));"
+    // Live getters from originals: capturing at context creation
+    // measured 200x100 (window not sized yet) in live leak test.
+    "const _iw=Object.getOwnPropertyDescriptor(window,'innerWidth')||"
+    "Object.getOwnPropertyDescriptor(Object.getPrototypeOf(window),'innerWidth');"
+    "const _ih=Object.getOwnPropertyDescriptor(window,'innerHeight')||"
+    "Object.getOwnPropertyDescriptor(Object.getPrototypeOf(window),'innerHeight');"
+    "const rawW=()=>{try{return _iw&&_iw.get?_iw.get.call(window):972}catch(e){return 972}};"
+    "const rawH=()=>{try{return _ih&&_ih.get?_ih.get.call(window):736}catch(e){return 736}};"
+    "try{Object.defineProperty(window,'innerWidth',{get:()=>lb(rawW(),200),configurable:true})}catch(e){}"
+    "try{Object.defineProperty(window,'innerHeight',{get:()=>lb(rawH(),100),configurable:true})}catch(e){}"
+    "try{Object.defineProperty(window,'outerWidth',{get:()=>lb(rawW(),200),configurable:true})}catch(e){}"
+    "try{Object.defineProperty(window,'outerHeight',{get:()=>lb(rawH(),100),configurable:true})}catch(e){}"
+    "def(window,'screenX',0);def(window,'screenY',0);"
+    "try{if(window.visualViewport){"
+    "Object.defineProperty(visualViewport,'width',{get:()=>lb(rawW(),200),configurable:true});"
+    "Object.defineProperty(visualViewport,'height',{get:()=>lb(rawH(),100),configurable:true});"
+    "Object.defineProperty(visualViewport,'scale',{get:()=>1,configurable:true})}}catch(e){}"
+    "try{speechSynthesis.getVoices=()=>[]}catch(e){}"
+    "def(navigator,'gpu',undefined);"
+    "for(const k of['usb','serial','hid','bluetooth'])def(navigator,k,undefined);"
+    "try{const _gbr=Element.prototype.getBoundingClientRect;"
+    "Element.prototype.getBoundingClientRect=function(){const r=_gbr.call(this);"
+    "return new DOMRect(Math.round(r.x),Math.round(r.y),Math.round(r.width),Math.round(r.height))}}catch(e){}"
     "def(window,'devicePixelRatio',1);"
     "def(screen,'width',lb(screen.width,200));"
     "def(screen,'height',lb(screen.height,100));"
