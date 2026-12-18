@@ -61,3 +61,18 @@ on a real machine. Everything below was measured, not assumed.
   networks that block it, and the DoH provider sees queries.
 - WebGL limits/extensions and srflx behaviour unverified in
   sandbox (no GPU, UDP blocked) — verify on a real PC/Mac.
+
+## PrivacyTestLab areas (added 18 Dec 2026)
+Their suite covers IPv4/IPv6 exposure, fingerprint entropy,
+DNS + WebRTC leaks, canvas, media devices and storage.
+Measured in MewPaw Strong against the local replica:
+- Timer resolution coarsened to 1 ms (latency/jitter checks
+  cannot get sub-ms timing); Maximum 5 ms.
+- Storage APIs present (local/session/IndexedDB/cache/service
+  worker) but partitioned per container and wiped by Shred;
+  private tabs memory-only.
+- Media device labels empty before permission.
+- IPv6: no IPv6 WebRTC candidates observed in sandbox;
+  public IPv4/IPv6 remain visible to sites (no VPN by design),
+  DNS now encrypted-automatic, WebRTC srflx stripped in Strong
+  and disabled in Maximum.

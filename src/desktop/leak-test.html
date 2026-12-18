@@ -53,6 +53,16 @@ t('clientRects',()=>{const d=document.createElement('div');d.textContent='MewPaw
  d.style.cssText='font:16px Arial;position:absolute';document.body.appendChild(d);
  const r=d.getBoundingClientRect();return [r.width,r.height]});
 t('math',()=>[Math.tan(-1e300),Math.sin(1),Math.acosh(1e300)]);
+
+t('storageApis',()=>['localStorage','sessionStorage','indexedDB','caches'].filter(k=>k in window)
+  .concat('serviceWorker' in navigator?['serviceWorker']:[]));
+t('timerResolution',()=>{let m=1e9,last=performance.now();
+  for(let i=0;i<2000;i++){const n=performance.now();if(n>last)m=Math.min(m,n-last);last=n}
+  return m===1e9?0:m});
+t('entropyBits',()=>{const sig=[navigator.userAgent,screen.width+'x'+screen.height,
+  navigator.language,Intl.DateTimeFormat().resolvedOptions().timeZone,
+  navigator.hardwareConcurrency,navigator.deviceMemory||0];
+  return sig.reduce((a,v)=>a+Math.log2(String(v).length+2),0).toFixed(1)});
 t('historyLen',()=>history.length);
 (async()=>{
  try{R.uaDataHigh=await navigator.userAgentData.getHighEntropyValues(['architecture','bitness','model','platform','platformVersion','uaFullVersion','fullVersionList','formFactors'])}catch(e){R.uaDataHigh='ERR:'+e.name}
