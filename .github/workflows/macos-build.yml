@@ -135,7 +135,7 @@ jobs:
           cp -R "cef-spike/cef/Release/Chromium Embedded Framework.framework" \
             "$APP/Contents/Frameworks/"
           cp src/desktop/ui.html src/desktop/start.html \
-             src/desktop/interstitial.html src/desktop/agent-demo.html src/desktop/demo.html \
+             src/desktop/interstitial.html src/desktop/agent-demo.html src/desktop/fingerprint-test.html src/desktop/demo.html \
              "$APP/Contents/Resources/"
           cp src/desktop/lists/pawshield-list.txt src/desktop/lists/pawshield-starter.txt \
              "$APP/Contents/Resources/lists/"
