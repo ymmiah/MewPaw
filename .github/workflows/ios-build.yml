@@ -1,0 +1,39 @@
+name: iOS build (simulator, unsigned)
+permissions:
+  contents: read
+on:
+  push:
+    paths: ["src/ios/**", "src/design/**", ".github/workflows/ios-build.yml"]
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - name: Same logo everywhere (copy existing repo asset)
+        run: |
+          mkdir -p src/ios/MewPaw/Assets.xcassets/logo.imageset
+          cp src/desktop/logo.png src/ios/MewPaw/Assets.xcassets/logo.imageset/logo.png
+          printf '{"images":[{"filename":"logo.png","idiom":"universal","scale":"1x"}],"info":{"author":"xcode","version":1}}' > src/ios/MewPaw/Assets.xcassets/logo.imageset/Contents.json
+      - name: Generate project
+        run: |
+          brew install xcodegen
+          cd src/ios && xcodegen generate
+      - name: Simulator build (unsigned)
+        working-directory: src/ios
+        run: |
+          xcodebuild -project MewPaw.xcodeproj -scheme MewPaw \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+            CODE_SIGNING_ALLOWED=NO build
+      - name: Package simulator app
+        run: |
+          APP=$(find ~/Library/Developer/Xcode/DerivedData -name 'MewPaw.app' -path '*iphonesimulator*' | head -1)
+          test -n "$APP"
+          ditto -c -k --keepParent "$APP" MewPaw-ios-simulator-unsigned.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mewpaw-ios-simulator-unsigned
+          path: MewPaw-ios-simulator-unsigned.zip
+          if-no-files-found: error

@@ -1,0 +1,30 @@
+name: Android build (APK)
+permissions:
+  contents: read
+on:
+  push:
+    paths: ["src/android/**", "src/design/**", ".github/workflows/android-build.yml"]
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "17" }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: "8.7" }
+      - name: Same logo everywhere (copy existing repo asset)
+        run: |
+          mkdir -p src/android/app/src/main/res/drawable-nodpi
+          cp app/assets/logo.webp src/android/app/src/main/res/drawable-nodpi/logo.webp
+      - name: Unit tests + debug APK
+        working-directory: src/android
+        run: gradle testDebugUnitTest assembleDebug --stacktrace
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mewpaw-android-debug-apk
+          path: src/android/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
