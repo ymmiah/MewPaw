@@ -108,11 +108,15 @@ logo, version text, Update / Later / Skip, update chime.
 ### Silk scroller
 
 Every scrollable shell surface (PawShield sidebar, tool/agent panels, start
-and warning pages) uses the same silk scroller: 10px transparent track,
-thin violet-gradient pill thumb that expands on hover/active, reserved
-gutter so content never shifts, gentle wheel inertia with edge chaining,
-keyboard-focusable panels with a violet focus ring, and instant native
-scrolling under reduced-motion. Thumb colour follows the theme accent.
+and warning pages) uses a custom overlay silk scroller — the native bar is
+hidden, because `scrollbar-width`/`scrollbar-color` disables
+`::-webkit-scrollbar` styling in Chromium/CEF and fell back to the old
+white native bar. Floating glass pill track (16px, 20px on hover), gradient
+thumb with shine and glow, drag + track-click, idle fade, wheel inertia
+with edge chaining, keyboard-focusable panels, instant scrolling under
+reduced-motion. Thumb colours are per theme and clearly different:
+Midnight `#f5f3ff → #a78bfa → #6d28d9`, Cloud `#c4b5fd → #7c3aed → #2e1065`,
+Electric Violet `#ffffff → #f5d0fe → #c084fc`.
 
 ## Platform adaptations (only where the OS requires)
 

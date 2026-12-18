@@ -16,20 +16,36 @@ a.primary{background:var(--violet);border-color:var(--violet);color:#fff}
 a.danger{color:var(--danger);border-color:var(--danger)}
 ul{margin:8px 0 8px 20px;color:var(--muted);line-height:1.6;font-size:14px}
 
-/* silk scroller — thin violet thumb, expands on hover, gutter reserved (no layout shift) */
-:root{--scroll-thumb:color-mix(in srgb,var(--violet) 55%,transparent);--scroll-thumb-hover:var(--violet2)}
-[data-theme=cloud]{--scroll-thumb:color-mix(in srgb,var(--violet) 45%,transparent);--scroll-thumb-hover:#7c3aed}
-[data-theme=violet]{--scroll-thumb:color-mix(in srgb,#c4b5fd 55%,transparent);--scroll-thumb-hover:#e9d5ff}
-.silk,html{scrollbar-gutter:stable;scrollbar-width:thin;scrollbar-color:var(--scroll-thumb) transparent;overscroll-behavior:contain;scroll-behavior:smooth;-webkit-overflow-scrolling:touch}
-.silk::-webkit-scrollbar,html::-webkit-scrollbar,html::-webkit-scrollbar,html::-webkit-scrollbar{width:10px;height:10px}
-.silk::-webkit-scrollbar-track,html::-webkit-scrollbar-track,html::-webkit-scrollbar-track,html::-webkit-scrollbar-track{background:transparent}
-.silk::-webkit-scrollbar-thumb,html::-webkit-scrollbar-thumb,html::-webkit-scrollbar-thumb,html::-webkit-scrollbar-thumb{background:linear-gradient(180deg,var(--violet),var(--violet2));background-clip:padding-box;border:3px solid transparent;border-radius:99px;min-height:44px;transition:border-width .18s ease,background .18s ease}
-.silk:hover::-webkit-scrollbar-thumb,html:hover::-webkit-scrollbar-thumb,html:hover::-webkit-scrollbar-thumb,html:hover::-webkit-scrollbar-thumb{border-width:1.5px}
-.silk::-webkit-scrollbar-thumb:active,html::-webkit-scrollbar-thumb:active,html::-webkit-scrollbar-thumb:active,html::-webkit-scrollbar-thumb:active{border-width:1px;background:var(--scroll-thumb-hover);background-clip:padding-box}
-.silk::-webkit-scrollbar-corner,html::-webkit-scrollbar-corner{background:transparent}
-.silk:focus-visible,html:focus-visible,html:focus-visible,html:focus-visible{outline:2px solid var(--violet);outline-offset:-2px}
-@media(prefers-reduced-motion:reduce){.silk,html{scroll-behavior:auto}.silk::-webkit-scrollbar-thumb,html::-webkit-scrollbar-thumb{transition:none}}
-</style></head><body><div class="card">
+
+/* silk scroller v2 — custom overlay glass pill. Native bars are hidden:
+   scrollbar-width/color would disable ::-webkit-scrollbar in Chromium and
+   CEF fell back to the old white native bar, and --violet is identical in
+   every theme, so v1 could never show a theme colour. */
+:root,[data-theme=midnight]{--silk-a:#f5f3ff;--silk-b:#a78bfa;--silk-c:#6d28d9;--silk-track:rgba(167,139,250,.18);--silk-edge:rgba(233,213,255,.70);--silk-glow:rgba(139,92,246,.80)}
+[data-theme=cloud]{--silk-a:#c4b5fd;--silk-b:#7c3aed;--silk-c:#2e1065;--silk-track:rgba(76,29,149,.24);--silk-edge:rgba(76,29,149,.65);--silk-glow:rgba(124,58,237,.50)}
+[data-theme=violet]{--silk-a:#ffffff;--silk-b:#f5d0fe;--silk-c:#c084fc;--silk-track:rgba(255,255,255,.24);--silk-edge:rgba(255,255,255,.85);--silk-glow:rgba(255,255,255,.70)}
+.silk,#sidebar,#toolBody,#agentAudit,html{scrollbar-width:none!important;-ms-overflow-style:none;overscroll-behavior:contain}
+.silk::-webkit-scrollbar,#sidebar::-webkit-scrollbar,#toolBody::-webkit-scrollbar,#agentAudit::-webkit-scrollbar,html::-webkit-scrollbar{display:none!important;width:0!important;height:0!important}
+#sidebar{height:100%;padding-right:30px}
+#toolBody,#agentAudit{padding-right:24px}
+.silkBar{position:absolute;width:18px;border-radius:99px;z-index:90;cursor:pointer;touch-action:none;
+ background:linear-gradient(180deg,var(--silk-track),transparent 55%,var(--silk-track));
+ border:1px solid var(--silk-edge);box-shadow:inset 0 0 0 1px rgba(255,255,255,.10),0 4px 18px rgba(0,0,0,.25);
+ -webkit-backdrop-filter:blur(10px) saturate(1.5);backdrop-filter:blur(10px) saturate(1.5);
+ opacity:.78;transition:opacity .35s ease,width .18s ease}
+.silkBar.on,.silkBar:hover,.silkBar.drag{opacity:1}
+.silkBar:hover,.silkBar.drag{width:22px}
+.silkThumb{position:absolute;left:2px;right:2px;border-radius:99px;cursor:grab;
+ background:linear-gradient(180deg,var(--silk-a) 0%,var(--silk-b) 42%,var(--silk-c) 100%);
+ border:1px solid var(--silk-edge);
+ box-shadow:0 3px 14px var(--silk-glow),inset 0 1px 0 rgba(255,255,255,.85),inset 0 -6px 10px rgba(0,0,0,.18);
+ transition:left .18s ease,right .18s ease}
+.silkThumb::after{content:"";position:absolute;left:2px;top:6px;bottom:6px;width:3px;border-radius:99px;background:linear-gradient(180deg,rgba(255,255,255,.95),rgba(255,255,255,.05))}
+.silkBar:hover .silkThumb,.silkBar.drag .silkThumb{left:1.5px;right:1.5px}
+.silkBar.drag .silkThumb{cursor:grabbing}
+.silk:focus-visible,#sidebar:focus-visible,#toolBody:focus-visible,#agentAudit:focus-visible{outline:2px solid var(--silk-b);outline-offset:-2px}
+@media(prefers-reduced-motion:reduce){.silkBar,.silkThumb{transition:none}}
+</style></head><body data-silk-root><div class="card">
 <div class="brand"><img id="logo" alt="">MewPaw<i>.</i>&nbsp;<svg class="ic" style="width:16px;height:16px;fill:none;stroke:#a78bfa;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;vertical-align:-3px" viewBox="0 0 24 24"><path d="M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6zM9 12l2 2 4-4"/></svg> PawShield</div>
 <h1>⚠ Careful — possible fake login page</h1>
 <p id="msg"></p>
@@ -67,4 +83,77 @@ const labels={'visual-substitution':'Letters swapped to look like the real name 
 'domain-age-amber':'Registered recently'};
 document.getElementById('findings').innerHTML=(q.get('findings')||'').split(',')
  .filter(f=>labels[f]).map(f=>'<li>'+labels[f]+'</li>').join('');
+</script><script>
+/* silk overlay scrollbar: floating glass pill, drag + track-click + idle fade */
+(function(){
+ const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
+ function attach(el,root){
+  if(!el||el.dataset.silk)return; el.dataset.silk='on';
+  if(!root){if(!el.hasAttribute('tabindex'))el.tabIndex=0;
+   if(!el.getAttribute('aria-label'))el.setAttribute('aria-label','Scrollable panel');}
+  const bar=document.createElement('div');bar.className='silkBar';bar.setAttribute('aria-hidden','true');
+  const thumb=document.createElement('div');thumb.className='silkThumb';bar.appendChild(thumb);
+  let host=document.body;
+  if(root){bar.style.position='fixed';}
+  else{host=el.parentElement||document.body;
+   if(getComputedStyle(host).position==='static')host.style.position='relative';}
+  host.appendChild(bar);
+  let timer=0,raf=0,target=null;
+  const wake=()=>{bar.classList.add('on');clearTimeout(timer);
+   timer=setTimeout(()=>{if(!bar.classList.contains('drag'))bar.classList.remove('on')},1500)};
+  function place(){
+   const max=el.scrollHeight-el.clientHeight;
+   if(max<=4||el.clientHeight<60){bar.style.display='none';return}
+   bar.style.display='block';
+   let top,height,right;
+   if(root){top=10;height=innerHeight-20;right=8;}
+   else{top=el.offsetTop+8;height=el.clientHeight-16;
+    right=host.clientWidth-(el.offsetLeft+el.offsetWidth)+6;}
+   bar.style.top=top+'px';bar.style.height=height+'px';bar.style.right=right+'px';
+   const th=Math.max(56,Math.round(height*el.clientHeight/el.scrollHeight));
+   const tt=Math.round((height-th)*(el.scrollTop/max));
+   thumb.style.height=th+'px';thumb.style.top=tt+'px';
+  }
+  const queue=()=>{if(!raf)raf=requestAnimationFrame(()=>{raf=0;place()})};
+  el.addEventListener('scroll',()=>{wake();queue()},{passive:true});
+  el.addEventListener('mouseenter',wake);bar.addEventListener('mouseenter',wake);
+  addEventListener('resize',queue);
+  if(window.ResizeObserver)new ResizeObserver(queue).observe(el);
+  if(window.MutationObserver)new MutationObserver(queue).observe(el,{childList:true,subtree:true,characterData:true});
+  setInterval(place,900);place();wake();
+  /* drag thumb / click track */
+  bar.addEventListener('pointerdown',e=>{
+   e.preventDefault();wake();bar.classList.add('drag');
+   const max=el.scrollHeight-el.clientHeight;if(max<=0)return;
+   const rect=bar.getBoundingClientRect(),th=thumb.offsetHeight;
+   const jump=y=>{const r=Math.max(0,Math.min(1,(y-rect.top-th/2)/(rect.height-th)));
+    el.scrollTop=r*max;place()};
+   if(e.target!==thumb)jump(e.clientY);
+   const startY=e.clientY,startTop=el.scrollTop,span=rect.height-th;
+   const move=ev=>{el.scrollTop=startTop+(ev.clientY-startY)/span*max;place();wake()};
+   const up=()=>{bar.classList.remove('drag');wake();
+    removeEventListener('pointermove',move);removeEventListener('pointerup',up)};
+   addEventListener('pointermove',move);addEventListener('pointerup',up);
+  });
+  /* wheel inertia glide, edge chaining, ctrl-zoom untouched */
+  if(!reduce)el.addEventListener('wheel',e=>{
+   if(e.ctrlKey||e.metaKey||Math.abs(e.deltaY)<=Math.abs(e.deltaX))return;
+   const max=el.scrollHeight-el.clientHeight;if(max<=0)return;
+   const unit=e.deltaMode===1?16:e.deltaMode===2?el.clientHeight:1;
+   const from=target===null?el.scrollTop:target;
+   const next=Math.max(0,Math.min(max,from+e.deltaY*unit));
+   if(next===from&&(el.scrollTop<=0||el.scrollTop>=max))return;
+   e.preventDefault();target=next;wake();
+   const step=()=>{if(target===null)return;const d=target-el.scrollTop;
+    if(Math.abs(d)<.5){el.scrollTop=target;target=null;place();return}
+    el.scrollTop+=d*.18;place();requestAnimationFrame(step)};
+   requestAnimationFrame(step);
+  },{passive:false});
+  ['touchstart','keydown'].forEach(t=>el.addEventListener(t,()=>{target=null;wake()},{passive:true}));
+ }
+ window.__silkAttach=attach;
+ document.querySelectorAll('#sidebar,#toolBody,#agentAudit,.silk').forEach(el=>attach(el,false));
+ if(document.body&&document.body.dataset.silkRoot!==undefined)
+  attach(document.scrollingElement||document.documentElement,true);
+})();
 </script></body></html>
