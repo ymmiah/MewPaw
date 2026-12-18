@@ -137,7 +137,7 @@ jobs:
           cp src/desktop/ui.html src/desktop/start.html \
              src/desktop/interstitial.html src/desktop/agent-demo.html src/desktop/demo.html \
              "$APP/Contents/Resources/"
-          cp src/desktop/lists/pawshield-starter.txt \
+          cp src/desktop/lists/pawshield-list.txt src/desktop/lists/pawshield-starter.txt \
              "$APP/Contents/Resources/lists/"
           # Logo + sounds: optional, never fail the stage.
           for f in src/desktop/logo.webp src/desktop/logo.png \

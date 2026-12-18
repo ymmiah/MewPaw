@@ -89,7 +89,7 @@ jobs:
           cp app/assets/mewpaw-launch.wav app/assets/mewpaw-launch-long.wav \
              app/assets/mewpaw-security-alert.wav \
              app/assets/mewpaw-update-ready.wav app/assets/update.webm stage/
-          cp src/desktop/lists/pawshield-starter.txt stage/lists/
+          cp src/desktop/lists/pawshield-list.txt src/desktop/lists/pawshield-starter.txt stage/lists/
           cp cef-spike/cef/LICENSE.txt stage/CEF-LICENSE.txt
           cp cef-spike/cef/CREDITS.html stage/
           test -x stage/mewpaw && test -f stage/libcef.so
