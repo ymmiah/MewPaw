@@ -15,6 +15,8 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.CancellationSignal
+import android.os.Handler
+import android.os.Looper
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.text.Editable
@@ -32,6 +34,7 @@ import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.net.HttpURLConnection
 import java.net.URL
 import java.security.KeyStore
 import java.security.MessageDigest
@@ -99,6 +102,8 @@ class MainActivity : Activity() {
     private val proceededHosts = mutableSetOf<String>()
     private val iconViews = mutableListOf<ImageButton>()
 
+    private var searchSettings = SearchSettings()
+    private var suggestionToken = 0
     private var library = Library()
     private var containers = Containers()
     private val extensions = mutableListOf<ExtensionDef>()
@@ -173,6 +178,16 @@ class MainActivity : Activity() {
             library = Library()
         }
         containers = Containers.decode(prefs().getString("containers", "") ?: "")
+        searchSettings = SearchSettings(
+            defaultEngineId = prefs().getString(SearchSettings.KEY_DEFAULT, null)
+                ?: SearchEngines.DEFAULT_ID,
+            privateEngineId = prefs().getString(SearchSettings.KEY_PRIVATE, null)
+                ?: SearchEngines.PRIVATE_DEFAULT_ID,
+            suggestionsOn = prefs().getBoolean(SearchSettings.KEY_SUGGESTIONS, false),
+            myWebFirst = prefs().getBoolean(SearchSettings.KEY_MYWEB_FIRST, true),
+            customName = prefs().getString(SearchSettings.KEY_CUSTOM_NAME, "") ?: "",
+            customTemplate = prefs().getString(SearchSettings.KEY_CUSTOM_TEMPLATE, "") ?: ""
+        ).sanitized()
         loadExtensions()
         try {
             val logFile = File(filesDir, "error-log.txt")
@@ -281,33 +296,122 @@ class MainActivity : Activity() {
         root.addView(suggestionBar)
     }
 
-    /** Omnibox suggestions: bookmarks first, then history, de-duplicated. */
-    private fun updateSuggestions(query: String) {
+    /**
+     * Omnibox rows: local bookmark/history matches, the web search entry,
+     * and — only with the opt-in toggle, never in a private tab — engine
+     * suggestions. My-web-first (on by default) puts local matches above
+     * the web search entry.
+     */
+    private fun updateSuggestions(query: String, remote: List<String> = emptyList()) {
         suggestionBar.removeAllViews()
         val currentUrl = if (tabs.isEmpty()) "" else web().url ?: ""
-        val hits = if (query.isBlank() || query == currentUrl) emptyList()
-            else library.suggest(query, 5)
-        if (hits.isEmpty()) {
+        if (query.isBlank() || query == currentUrl) {
+            suggestionToken++
             suggestionBar.visibility = View.GONE
             return
         }
-        for (hit in hits) {
-            val mark = if (hit.source == "bookmark") "★" else "◷"
-            suggestionBar.addView(Button(this).apply {
-                text = "$mark  ${hit.title} — ${hit.url}"
-                textSize = 13f; setAllCaps(false); gravity = Gravity.START or Gravity.CENTER_VERTICAL
-                background = pill(theme.panel, theme.border)
-                setTextColor(theme.text)
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-                    .apply { setMargins(0, dp(2), 0, dp(2)) }
-                setOnClickListener {
+        val isPrivate = tabs.isNotEmpty() && curTab().isPrivate
+        // Private tabs never show suggestions: no local rows, no remote
+        // rows, only the search entry. My web stays available there only
+        // when the user explicitly picks it (!my or the private engine).
+        val localRows = (if (isPrivate) emptyList() else library.suggest(query, 5))
+            .map { hit ->
+                val mark = if (hit.source == "bookmark") "★" else "◷"
+                suggestionRow("$mark  ${hit.title} — ${hit.url}") {
                     suggestionBar.visibility = View.GONE
                     web().loadUrl(hit.url)
                 }
-            })
+            }
+        val searchRow = suggestionRow(searchEntryLabel(query, isPrivate), searchIcon = true) {
+            navigate(query)
         }
+        val remoteRows = remote.map { suggestion ->
+            suggestionRow("⌕  $suggestion") { navigate(suggestion) }
+        }
+        val rows = if (searchSettings.myWebFirst) {
+            localRows + searchRow + remoteRows
+        } else {
+            listOf(searchRow) + remoteRows + localRows
+        }
+        rows.forEach { suggestionBar.addView(it) }
         suggestionBar.visibility = View.VISIBLE
+        if (remote.isEmpty()) maybeFetchSuggestions(query, isPrivate)
+    }
+
+    private fun suggestionRow(
+        text: String, searchIcon: Boolean = false, onClick: () -> Unit
+    ): Button = Button(this).apply {
+        this.text = text
+        textSize = 13f; setAllCaps(false); gravity = Gravity.START or Gravity.CENTER_VERTICAL
+        background = pill(theme.panel, theme.border)
+        setTextColor(theme.text)
+        if (searchIcon) {
+            setCompoundDrawablesWithIntrinsicBounds(R.drawable.ic_search, 0, 0, 0)
+            compoundDrawablePadding = dp(8)
+            compoundDrawables[0]?.setTint(theme.accent2)
+        }
+        layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            .apply { setMargins(0, dp(2), 0, dp(2)) }
+        setOnClickListener { onClick() }
+    }
+
+    /** Label for the omnibox entry: open, bang search, or engine search. */
+    private fun searchEntryLabel(query: String, isPrivate: Boolean): String =
+        when (val classified = Search.classify(query)) {
+            is Search.Classified.Url -> "Open ${classified.url}"
+            is Search.Classified.Bang ->
+                "Search ${SearchEngines.displayName(classified.engineId, searchSettings)}" +
+                    if (classified.rest.isEmpty()) "" else " for \"${classified.rest}\""
+            else -> "Search " +
+                SearchEngines.displayName(
+                    searchSettings.engineIdFor(isPrivate), searchSettings) +
+                " for \"${query.trim()}\""
+        }
+
+    /**
+     * Engine suggestions send what you type to the engine, so this runs
+     * only with the opt-in toggle on, in a normal tab, for a plain query
+     * (never a bang or address), and only for engines that offer them.
+     * No WebView cookies are sent with the request.
+     */
+    private fun maybeFetchSuggestions(query: String, isPrivate: Boolean) {
+        val token = ++suggestionToken
+        if (!Search.shouldFetchSuggestions(searchSettings, isPrivate)) return
+        if (Search.classify(query) !is Search.Classified.Query) return
+        val url = Search.suggestionsUrl(searchSettings, query) ?: return
+        // Debounce: only fetch if this is still the latest query shortly
+        // after typing pauses, so we send fewer partial queries.
+        Handler(Looper.getMainLooper()).postDelayed({
+            if (token == suggestionToken) fetchSuggestions(query, url, token)
+        }, 250)
+    }
+
+    private fun fetchSuggestions(query: String, url: String, token: Int) {
+        thread {
+            val parsed = try {
+                val connection = URL(url).openConnection() as HttpURLConnection
+                connection.connectTimeout = 3000
+                connection.readTimeout = 3000
+                connection.setRequestProperty("User-Agent", "MewPaw/0.1.0")
+                connection.inputStream.use { input ->
+                    Search.parseSuggestions(
+                        String(input.readBytes().copyOf(64 * 1024)
+                            .takeWhile { it != 0.toByte() }.toByteArray(),
+                            Charsets.UTF_8))
+                }
+            } catch (e: Exception) {
+                emptyList()
+            }
+            if (parsed.isNotEmpty()) {
+                runOnUiThread {
+                    if (token == suggestionToken && address.hasFocus() &&
+                        address.text.toString() == query) {
+                        updateSuggestions(query, parsed)
+                    }
+                }
+            }
+        }
     }
 
     private fun buildBottomBar() {
@@ -479,14 +583,54 @@ class MainActivity : Activity() {
     }
 
     private fun navigate(input: String) {
-        val q = input.trim(); if (q.isEmpty()) return
+        // Bangs beat the picker; private tabs use the private-tab engine.
+        val resolved = Search.resolve(input, searchSettings, curTab().isPrivate)
+        if (resolved.action is SearchAction.Empty) return
         suggestionBar.visibility = View.GONE
-        val url = when {
-            q.startsWith("https://") || q.startsWith("http://") -> q
-            q.contains(".") && !q.contains(" ") -> "https://$q"
-            else -> "https://duckduckgo.com/?q=" + Uri.encode(q)
+        performSearch(resolved.action)
+    }
+
+    private fun performSearch(action: SearchAction) {
+        when (action) {
+            is SearchAction.Empty -> Unit
+            is SearchAction.Navigate -> web().loadUrl(action.url)
+            // POST keeps the terms out of the address bar and history.
+            is SearchAction.Post ->
+                web().postUrl(action.url, action.body.toByteArray(Charsets.UTF_8))
+            is SearchAction.MyWeb -> {
+                val html = Search.myWebHtml(
+                    action.query, myWebHits(action.query), dark = themeIndex != 1)
+                web().loadDataWithBaseURL(null, html, "text/html", "utf-8", null)
+            }
         }
-        web().loadUrl(url)
+    }
+
+    /** My web hits: bookmarks/history on this device only, nothing sent. */
+    private fun myWebHits(query: String): List<Search.MyWebHit> {
+        if (query.isBlank()) {
+            val bookmarks = library.liveBookmarks().map {
+                Search.MyWebHit(it.title, it.url, "bookmark")
+            }
+            val history = library.liveHistory().map {
+                Search.MyWebHit(it.title, it.url, "history")
+            }
+            return (bookmarks + history).distinctBy { it.url }.take(50)
+        }
+        return library.suggest(query, 50).map {
+            Search.MyWebHit(it.title, it.url, it.source)
+        }
+    }
+
+    private fun persistSearchSettings() {
+        searchSettings = searchSettings.sanitized()
+        prefs().edit()
+            .putString(SearchSettings.KEY_DEFAULT, searchSettings.defaultEngineId)
+            .putString(SearchSettings.KEY_PRIVATE, searchSettings.privateEngineId)
+            .putBoolean(SearchSettings.KEY_SUGGESTIONS, searchSettings.suggestionsOn)
+            .putBoolean(SearchSettings.KEY_MYWEB_FIRST, searchSettings.myWebFirst)
+            .putString(SearchSettings.KEY_CUSTOM_NAME, searchSettings.customName)
+            .putString(SearchSettings.KEY_CUSTOM_TEMPLATE, searchSettings.customTemplate)
+            .apply()
     }
 
     private fun showTabs() {
@@ -607,7 +751,8 @@ class MainActivity : Activity() {
             "Downloads quarantine",
             "Vault (biometric)",
             "Find in page",
-            "Desktop site"
+            "Desktop site",
+            "Search (engines & suggestions)"
         )
         AlertDialog.Builder(this).setTitle("MewPaw — Browse safe. Stay private.")
             .setItems(items) { _, i ->
@@ -631,8 +776,121 @@ class MainActivity : Activity() {
                     13 -> { web().settings.userAgentString =
                         "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/120 Safari/537.36"
                         web().reload() }
+                    14 -> showSearchSettings()
                 }
             }.show()
+    }
+
+    // ---------------- Search settings ----------------
+    private fun showSearchSettings() {
+        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val scroll = ScrollView(this).apply { addView(list) }
+        lateinit var dialog: AlertDialog
+        fun row(text: String, onClick: () -> Unit) {
+            list.addView(Button(this).apply {
+                this.text = text; textSize = 14f; setAllCaps(false)
+                gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                setCompoundDrawablesWithIntrinsicBounds(R.drawable.ic_search, 0, 0, 0)
+                compoundDrawablePadding = dp(8)
+                compoundDrawables[0]?.setTint(theme.accent2)
+                setOnClickListener { dialog.dismiss(); onClick() }
+            })
+        }
+        fun note(text: String) {
+            list.addView(label(text, 12f, theme.muted).apply {
+                setPadding(dp(16), dp(6), dp(16), dp(6))
+            })
+        }
+        note("Your search goes straight to the engine you pick — MewPaw adds " +
+            "no account and no tracking. Each engine says who sees your " +
+            "search and whose index answers it.")
+        row("Default engine: " +
+            SearchEngines.displayName(searchSettings.defaultEngineId, searchSettings)) {
+            showEnginePicker(isPrivate = false)
+        }
+        row("Private tab engine: " +
+            SearchEngines.displayName(searchSettings.privateEngineId, searchSettings)) {
+            showEnginePicker(isPrivate = true)
+        }
+        row("Search suggestions: " + if (searchSettings.suggestionsOn) "ON" else "OFF") {
+            searchSettings = searchSettings.copy(
+                suggestionsOn = !searchSettings.suggestionsOn)
+            persistSearchSettings(); showSearchSettings()
+        }
+        note("Suggestions are off by default. When on, what you type is sent " +
+            "to your default engine for suggestions (DuckDuckGo and Brave " +
+            "only — other engines send nothing). Private tabs never send " +
+            "suggestions.")
+        row("My web first: " + if (searchSettings.myWebFirst) "ON" else "OFF") {
+            searchSettings = searchSettings.copy(myWebFirst = !searchSettings.myWebFirst)
+            persistSearchSettings(); showSearchSettings()
+        }
+        note("Show matching bookmarks and history above the web search " +
+            "entry while you type. Local matches never leave this device.")
+        row("Custom engine name: " +
+            searchSettings.customName.ifEmpty { "(not set)" }) {
+            promptText("Custom engine name", "e.g. My search",
+                searchSettings.customName) { name ->
+                searchSettings = searchSettings.copy(customName = name.trim().take(40))
+                persistSearchSettings(); showSearchSettings()
+            }
+        }
+        row("Custom template: " +
+            searchSettings.customTemplate.ifEmpty { "(not set)" }) {
+            promptText("Custom template", "https://example.com/search?q=%s",
+                searchSettings.customTemplate) { template ->
+                val trimmed = template.trim()
+                val error = if (trimmed.isEmpty()) null
+                    else Search.validateCustomTemplate(trimmed)
+                if (error != null) {
+                    toast(error)
+                } else {
+                    searchSettings = searchSettings.copy(customTemplate = trimmed)
+                    persistSearchSettings()
+                }
+                showSearchSettings()
+            }
+        }
+        note("Custom must be https with %s where the search words go. Until " +
+            "a valid template is set, choosing Custom falls back to DuckDuckGo.")
+        note("Bangs: " + SearchEngines.bangs.entries
+            .sortedBy { it.key }
+            .joinToString("  ") { (bang, engineId) ->
+                "!$bang " + SearchEngines.displayName(engineId, searchSettings)
+            } + "\nType a bang first, then your search — for example " +
+            "\"!mojeek cats\". A bang on its own opens that engine. " +
+            "Unknown bangs are searched as typed.")
+        dialog = AlertDialog.Builder(this).setTitle("Search")
+            .setView(scroll)
+            .setNegativeButton("Close", null)
+            .create()
+        dialog.show()
+    }
+
+    private fun showEnginePicker(isPrivate: Boolean) {
+        val selectedId = searchSettings.engineIdFor(isPrivate)
+        val labels = SearchEngines.all.map { engine ->
+            val mark = if (engine.id == selectedId) "●" else "○"
+            "$mark ${SearchEngines.displayName(engine.id, searchSettings)}\n" +
+                "${engine.whoSees}\n${engine.indexNote}\n${engine.methodNote}"
+        }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle(if (isPrivate) "Private tab search engine"
+                      else "Default search engine")
+            .setItems(labels) { _, i ->
+                val picked = SearchEngines.all[i].id
+                searchSettings = if (isPrivate) {
+                    searchSettings.copy(privateEngineId = picked)
+                } else {
+                    searchSettings.copy(defaultEngineId = picked)
+                }
+                persistSearchSettings()
+                toast("Search engine: " +
+                    SearchEngines.displayName(picked, searchSettings))
+                showSearchSettings()
+            }
+            .setNegativeButton("Back") { _, _ -> showSearchSettings() }
+            .show()
     }
 
     // ---------------- Small prompt helpers ----------------

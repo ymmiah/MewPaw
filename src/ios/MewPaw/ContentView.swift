@@ -37,7 +37,7 @@ final class TabState: ObservableObject, Identifiable {
 
 enum MewSheet: String, Identifiable {
     case shield, tabs, more, ask, library, containers, extensions
-    case fingerprint, backup, report
+    case fingerprint, backup, report, search
     var id: String { rawValue }
 }
 
@@ -54,6 +54,9 @@ struct ContentView: View {
     @State private var proceededHosts: Set<String> = []
     @State private var vaultUnlocked = false
     @State private var downloadNote = ""
+    @State private var searchSettings = SearchSettings.load()
+    @State private var remoteSuggestions: [String] = []
+    @State private var suggestionGeneration = 0
     @FocusState private var addressFocused: Bool
 
     var theme: MPTheme { mpThemes[themeIndex % mpThemes.count] }
@@ -89,6 +92,9 @@ struct ContentView: View {
         }
         .background(theme.bg)
         .onAppear { restoreSession() }
+        .onChange(of: address) { newValue in
+            if addressFocused { maybeFetchSuggestions(newValue) }
+        }
         .sheet(item: $sheet) { which in sheetView(which) }
         .alert("PawShield warning", isPresented: Binding(
             get: { phishAlert != nil }, set: { if !$0 { phishAlert = nil } })) {
@@ -167,31 +173,31 @@ struct ContentView: View {
         .padding(.horizontal, 10).padding(.vertical, 6)
     }
 
+    /// Omnibox rows: local bookmark/history matches, the web search
+    /// entry, and — only with the opt-in toggle, never in a private tab —
+    /// engine suggestions. My-web-first (on by default) puts local
+    /// matches above the web search entry.
     private var suggestionsList: some View {
-        let suggestions = app.library.suggestions(for: address)
+        let query = address.trimmingCharacters(in: .whitespaces)
+        let currentURL = current?.currentURLString ?? ""
+        let show = !query.isEmpty && query != currentURL
+        // Private tabs never show suggestions: no local rows, no remote
+        // rows, only the search entry. My web stays available there only
+        // when the user explicitly picks it (!my or the private engine).
+        let isPrivate = current?.isPrivate ?? false
+        let local = show && !isPrivate ? app.library.suggestions(for: address) : []
+        let remote = show && !isPrivate ? remoteSuggestions : []
         return Group {
-            if !suggestions.isEmpty {
+            if show {
                 VStack(alignment: .leading, spacing: 0) {
-                    ForEach(suggestions) { suggestion in
-                        Button {
-                            address = suggestion.url
-                            addressFocused = false
-                            load(suggestion.url)
-                        } label: {
-                            HStack(spacing: 8) {
-                                Image(systemName: suggestion.isBookmark
-                                      ? "star.fill" : "clock")
-                                    .foregroundColor(theme.accent2)
-                                VStack(alignment: .leading, spacing: 1) {
-                                    Text(suggestion.title).lineLimit(1)
-                                        .foregroundColor(theme.text)
-                                    Text(suggestion.url).font(.caption)
-                                        .foregroundColor(theme.muted).lineLimit(1)
-                                }
-                                Spacer()
-                            }
-                            .padding(.horizontal, 14).padding(.vertical, 7)
-                        }
+                    if searchSettings.myWebFirst {
+                        localRows(local)
+                        searchEntryRow(query)
+                        remoteRows(remote)
+                    } else {
+                        searchEntryRow(query)
+                        remoteRows(remote)
+                        localRows(local)
                     }
                 }
                 .background(theme.panel)
@@ -199,6 +205,124 @@ struct ContentView: View {
                 .padding(.horizontal, 14).padding(.bottom, 6)
             }
         }
+    }
+
+    @ViewBuilder
+    private func localRows(_ suggestions: [Library.Suggestion]) -> some View {
+        ForEach(suggestions) { suggestion in
+            Button {
+                address = suggestion.url
+                addressFocused = false
+                load(suggestion.url)
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: suggestion.isBookmark
+                          ? "star.fill" : "clock")
+                        .foregroundColor(theme.accent2)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(suggestion.title).lineLimit(1)
+                            .foregroundColor(theme.text)
+                        Text(suggestion.url).font(.caption)
+                            .foregroundColor(theme.muted).lineLimit(1)
+                    }
+                    Spacer()
+                }
+                .padding(.horizontal, 14).padding(.vertical, 7)
+            }
+        }
+    }
+
+    private func searchEntryRow(_ query: String) -> some View {
+        Button {
+            navigate()
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass")
+                    .foregroundColor(theme.accent2)
+                Text(searchEntryLabel(query)).lineLimit(1)
+                    .foregroundColor(theme.text)
+                Spacer()
+            }
+            .padding(.horizontal, 14).padding(.vertical, 7)
+        }
+    }
+
+    @ViewBuilder
+    private func remoteRows(_ suggestions: [String]) -> some View {
+        ForEach(suggestions, id: \.self) { suggestion in
+            Button {
+                address = suggestion
+                navigate()
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass.circle")
+                        .foregroundColor(theme.accent2)
+                    Text(suggestion).lineLimit(1)
+                        .foregroundColor(theme.text)
+                    Spacer()
+                }
+                .padding(.horizontal, 14).padding(.vertical, 7)
+            }
+        }
+    }
+
+    /// Label for the omnibox entry: open, bang search, or engine search.
+    private func searchEntryLabel(_ query: String) -> String {
+        switch Search.classify(query) {
+        case .url(let url):
+            return "Open \(url)"
+        case .bang(let engineID, let rest):
+            let name = SearchEngines.displayName(id: engineID, settings: searchSettings)
+            return rest.isEmpty ? "Search \(name)" : "Search \(name) for \"\(rest)\""
+        default:
+            let name = SearchEngines.displayName(
+                id: searchSettings.engineID(isPrivate: current?.isPrivate ?? false),
+                settings: searchSettings)
+            return "Search \(name) for \"\(query)\""
+        }
+    }
+
+    /// Engine suggestions send what you type to the engine, so this runs
+    /// only with the opt-in toggle on, in a normal tab, for a plain query
+    /// (never a bang or address), and only for engines that offer them.
+    /// No website cookies are sent with the request.
+    private func maybeFetchSuggestions(_ query: String) {
+        suggestionGeneration += 1
+        let generation = suggestionGeneration
+        remoteSuggestions = []
+        let isPrivate = current?.isPrivate ?? false
+        guard Search.shouldFetchSuggestions(settings: searchSettings,
+                                            isPrivate: isPrivate),
+              case .query = Search.classify(query),
+              let urlString = Search.suggestionsURL(settings: searchSettings,
+                                                    query: query),
+              let url = URL(string: urlString) else {
+            return
+        }
+        // Debounce: only fetch if this is still the latest query shortly
+        // after typing pauses, so we send fewer partial queries.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+            guard generation == suggestionGeneration, address == query else { return }
+            fetchSuggestions(query: query, url: url, generation: generation)
+        }
+    }
+
+    private func fetchSuggestions(query: String, url: URL, generation: Int) {
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 3
+        request.setValue("MewPaw/0.1.0", forHTTPHeaderField: "User-Agent")
+        request.httpShouldHandleCookies = false
+        let session = URLSession(configuration: .ephemeral)
+        session.dataTask(with: request) { data, _, _ in
+            let parsed = data.flatMap { String(data: $0.prefix(64 * 1024),
+                                               encoding: .utf8) }
+                .map(Search.parseSuggestions) ?? []
+            DispatchQueue.main.async {
+                if generation == suggestionGeneration && address == query {
+                    remoteSuggestions = parsed
+                }
+            }
+        }.resume()
     }
 
     private var askPill: some View {
@@ -246,20 +370,54 @@ struct ContentView: View {
     }
 
     private func navigate() {
-        let query = address.trimmingCharacters(in: .whitespaces)
-        guard !query.isEmpty else { return }
+        // Bangs beat the picker; private tabs use the private-tab engine.
+        let resolved = Search.resolve(address, settings: searchSettings,
+                                      isPrivate: current?.isPrivate ?? false)
+        if resolved.action == .empty { return }
         addressFocused = false
-        let urlString: String
-        if query.hasPrefix("https://") || query.hasPrefix("http://") {
-            urlString = query
-        } else if query.contains("."), !query.contains(" ") {
-            urlString = "https://\(query)"
-        } else {
-            urlString = "https://duckduckgo.com/?q=" +
-                (query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed)
-                 ?? query)
+        remoteSuggestions = []
+        performSearch(resolved.action)
+    }
+
+    private func performSearch(_ action: SearchAction) {
+        switch action {
+        case .empty:
+            break
+        case .navigate(let urlString):
+            load(urlString)
+        case .post(let urlString, let body):
+            // POST keeps the terms out of the address bar and history.
+            guard let url = URL(string: urlString) else { return }
+            var request = URLRequest(url: url)
+            request.httpMethod = "POST"
+            request.httpBody = Data(body.utf8)
+            request.setValue("application/x-www-form-urlencoded",
+                             forHTTPHeaderField: "Content-Type")
+            current?.webView.load(request)
+        case .myWeb(let query):
+            let html = Search.myWebHTML(query: query, hits: myWebHits(query),
+                                        dark: theme.name != "Cloud")
+            current?.webView.loadHTMLString(html, baseURL: nil)
         }
-        load(urlString)
+    }
+
+    /// My web hits: bookmarks/history on this device only, nothing sent.
+    private func myWebHits(_ query: String) -> [Search.MyWebHit] {
+        var seen = Set<String>()
+        var hits: [Search.MyWebHit] = []
+        for bookmark in app.library.searchBookmarks(query) {
+            if seen.insert(bookmark.url).inserted {
+                hits.append(Search.MyWebHit(title: bookmark.title,
+                                            url: bookmark.url, isBookmark: true))
+            }
+        }
+        for entry in app.library.searchHistory(query) {
+            if seen.insert(entry.url).inserted {
+                hits.append(Search.MyWebHit(title: entry.title,
+                                            url: entry.url, isBookmark: false))
+            }
+        }
+        return Array(hits.prefix(50))
     }
 
     private func makeTab(isPrivate: Bool, containerID: String = "personal",
@@ -394,6 +552,9 @@ struct ContentView: View {
         case .backup:
             BackupView(app: app, theme: theme,
                        closeAllTabs: { closeTabs { _ in true } })
+        case .search:
+            SearchSettingsView(settings: $searchSettings, theme: theme,
+                               onChange: { searchSettings.save() })
         case .report:
             ReportView(app: app, theme: theme,
                        currentURL: current?.currentURLString ?? "",
@@ -472,6 +633,7 @@ struct ContentView: View {
     private var moreSheet: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text("MewPaw").font(.title2.bold())
+            moreRow("magnifyingglass", "Search") { switchSheet(.search) }
             moreRow("books.vertical", "Library") { switchSheet(.library) }
             moreRow("square.grid.2x2", "Containers") { switchSheet(.containers) }
             moreRow("puzzlepiece", "Extensions") { switchSheet(.extensions) }

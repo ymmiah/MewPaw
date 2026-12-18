@@ -91,6 +91,7 @@
 #include "sync.h"
 #include "fingerprint.h"
 #include "privacy.h"
+#include "search.h"
 #include "containers.h"
 #include "uninstall.h"
 #include "extensions.h"
@@ -119,6 +120,13 @@ static const char* kDefaultFilterUrl =
     "https://raw.githubusercontent.com/ymmiah/MewPaw/main/"
     "src/desktop/lists/pawshield-list.txt";
 static bool g_rdap_enabled = true;  // settings rdap=off disables
+// Private search picker (search.h): normal + private engines are
+// separate settings; suggestions opt-in, never in private tabs.
+static mewpaw::SearchSettings g_search;
+static std::string g_search_msg;
+static std::vector<std::string> g_web_suggestions;
+static std::string g_web_suggest_query, g_suggest_input;
+static int g_suggest_seq = 0;
 static mewpaw::RdapCache g_rdap_cache;
 static std::set<std::string> g_rdap_inflight;
 static mewpaw::FpStore g_fp;
@@ -308,7 +316,8 @@ static void SaveSettings() {
     << "\nfp_level=" << mewpaw::FpLevelName(g_fp.global)
     << "\nfp_sites=" << g_fp.SerialiseSites()
     << "\nfp_jsoff=" << g_fp.SerialiseJsOff()
-    << "\nuninstall_pin=" << g_uninstall_pin_hash << "\n";
+    << "\nuninstall_pin=" << g_uninstall_pin_hash << "\n"
+    << g_search.Serialise();  // search_* keys, sanitised in search.h
 }
 static void LoadSettings() {
   g_dl_speed_kbps = 0; g_dl_sched_start = -1; g_dl_sched_end = -1;
@@ -340,6 +349,7 @@ static void LoadSettings() {
     if (line.rfind("fp_sites=", 0) == 0) g_fp.LoadSites(line.substr(9));
     if (line.rfind("fp_jsoff=", 0) == 0) g_fp.LoadJsOff(line.substr(9));
     if (line.rfind("uninstall_pin=", 0) == 0) g_uninstall_pin_hash = line.substr(14);
+    g_search.ParseLine(line);  // search_* keys; unknown ids ignored
     if (line.rfind("video_off=", 0) == 0) {
       std::string rest = line.substr(10); size_t pp = 0;
       while (pp < rest.size()) { auto c = rest.find(',', pp);
@@ -1100,7 +1110,30 @@ static void Broadcast() {
                   ? g_containers.Find(g_tabs[i].container)->icon
                   : std::string("paw")) << "\"}";
   }
-  js << "],report:{msg:" << JsString(g_report_msg)
+  js << "],search:{engine:" << JsString(g_search.engine)
+     << ",privateEngine:" << JsString(g_search.private_engine)
+     << ",suggestions:" << (g_search.suggestions ? "true" : "false")
+     << ",mywebFirst:" << (g_search.myweb_first ? "true" : "false")
+     << ",customName:" << JsString(g_search.custom_name)
+     << ",customTemplate:" << JsString(g_search.custom_template)
+     << ",msg:" << JsString(g_search_msg) << ",engines:[";
+  {
+    bool first = true;
+    for (auto& def : mewpaw::SearchEngines()) {
+      auto e = g_search.Resolve(def.id);
+      if (!first) js << ",";
+      first = false;
+      js << "{id:" << JsString(e.id) << ",name:" << JsString(e.name)
+         << ",method:" << JsString(e.method)
+         << ",index:" << JsString(e.index_source)
+         << ",who:" << JsString(e.who_sees)
+         << ",notes:" << JsString(e.notes)
+         << ",template:" << JsString(e.url_template)
+         << ",suggest:" << (!e.suggest_url.empty() ? "true" : "false")
+         << "}";
+    }
+  }
+  js << "]},report:{msg:" << JsString(g_report_msg)
      << ",preview:" << JsString(g_report_preview)
      << ",previewSeq:" << g_report_preview_seq
      << ",prepared:" << JsString(g_report_prepared)
@@ -1117,6 +1150,7 @@ static void Broadcast() {
   if (getenv("MEWPAW_CONT_DEMO")) js << "document.getElementById(\"containersBox\")?.scrollIntoView();";
   if (getenv("MEWPAW_EXT_DEMO")) js << "document.getElementById(\"extensionsBox\")?.scrollIntoView();";
   if (getenv("MEWPAW_REPORT_DEMO")) js << "document.getElementById(\"reportBox\")?.scrollIntoView();";
+  if (getenv("MEWPAW_SEARCH_DEMO")) js << "document.getElementById(\"searchBox\")?.scrollIntoView();";
   for (auto& sb : g_shell_browsers)
     if (sb) sb->GetMainFrame()->ExecuteJavaScript(js.str(), sb->GetMainFrame()->GetURL(), 0);
 }
@@ -2518,6 +2552,20 @@ struct DlTickTask : CefTask {
     }
     MaybeStartQueue();
     if (any) Broadcast();
+    if (getenv("MEWPAW_SEARCH_DEMO")) {
+      // Screenshot/demo only: in-memory rows, nothing searched.
+      int64_t now = (int64_t)time(nullptr);
+      g_library.AddBookmark("https://example.com/", "Example",
+                            "Reading", now);
+      g_library.RecordHistory("https://docs.example.net/guide",
+                              "Guide", now - 600, false);
+      g_search_msg = "Demo rows for layout. Suggestions are off "
+                     "by default; private tabs use their own engine.";
+      printf("SEARCH demo engine=%s private=%s suggestions=%d\n",
+             g_search.engine.c_str(), g_search.private_engine.c_str(),
+             g_search.suggestions ? 1 : 0);
+      fflush(stdout);
+    }
     CefPostDelayedTask(TID_UI, new DlTickTask(), 1000);
 
   }
@@ -3309,6 +3357,235 @@ static int UninstallPrepare(const std::string& cfg_path) {
   return 0;
 }
 
+// ---- Private search picker (search.h) ----
+// Address-bar input is classified first: URLs navigate (container
+// assignment applies), search text goes to the chosen engine -
+// POST where offered, no referrer - or stays on-device for My web.
+static bool ActiveIsPrivate() {
+  return g_active >= 0 && g_active < (int)g_tabs.size() &&
+         g_tabs[g_active].is_private;
+}
+static void RefreshSuggestions(const std::string& input) {
+  g_suggest_input = input;
+  auto in = mewpaw::ClassifyInput(input);
+  std::string local_q = in.kind == mewpaw::InputKind::Search ? in.query
+                                                             : input;
+  auto local = g_library.Suggest(local_q, 8);
+  std::vector<mewpaw::Suggestion> out;
+  mewpaw::Suggestion search_entry;
+  bool have_search = in.kind == mewpaw::InputKind::Search;
+  if (have_search) {
+    std::string name = !in.site_name.empty()
+        ? in.site_name
+        : g_search.Resolve(in.engine_id.empty()
+                               ? g_search.EngineFor(ActiveIsPrivate())
+                               : in.engine_id)
+              .name;
+    search_entry = {mewpaw::SearchTrim(input),
+                    "Search " + name + " for \"" + in.query + "\"",
+                    "search", 0};
+  }
+  std::vector<mewpaw::Suggestion> web;
+  if (g_web_suggest_query == input)
+    for (auto& w : g_web_suggestions) {
+      std::string target = in.engine_id.empty()
+                               ? w
+                               : "!" + in.engine_id + " " + w;
+      web.push_back({target, w, "web-suggestion", 0});
+    }
+  // My web first (default): your bookmarks/history above the web
+  // search entry. Off: the search entry leads.
+  if (g_search.myweb_first) {
+    out.insert(out.end(), local.begin(), local.end());
+    if (have_search) out.push_back(search_entry);
+  } else {
+    if (have_search) out.push_back(search_entry);
+    out.insert(out.end(), local.begin(), local.end());
+  }
+  out.insert(out.end(), web.begin(), web.end());
+  if (out.size() > 12) out.resize(12);
+  g_suggestions = out;
+}
+// Opt-in web suggestions: isolated context (no human cookies),
+// debounced, sequence-checked. Private tabs NEVER fetch, even
+// when the setting is on (ShouldFetchSuggestions hard gate).
+struct SearchSuggestFetch : CefURLRequestClient {
+  int seq;
+  std::string query, data;
+  SearchSuggestFetch(int s, std::string q) : seq(s), query(std::move(q)) {}
+  void OnDownloadData(CefRefPtr<CefURLRequest>, const void* d,
+                      size_t n) override {
+    if (data.size() < 64 * 1024) data.append((const char*)d, n);
+  }
+  void OnRequestComplete(CefRefPtr<CefURLRequest> req) override {
+    if (seq != g_suggest_seq) return;  // stale keystrokes
+    g_web_suggestions =
+        req->GetRequestStatus() == UR_SUCCESS
+            ? mewpaw::ParseSuggestions(data)
+            : std::vector<std::string>();
+    g_web_suggest_query = query;
+    RefreshSuggestions(g_suggest_input);
+    Broadcast();
+  }
+  void OnUploadProgress(CefRefPtr<CefURLRequest>, int64_t,
+                        int64_t) override {}
+  void OnDownloadProgress(CefRefPtr<CefURLRequest>, int64_t,
+                          int64_t) override {}
+  bool GetAuthCredentials(bool, const CefString&, int,
+                          const CefString&, const CefString&,
+                          CefRefPtr<CefAuthCallback>) override {
+    return false;
+  }
+  IMPLEMENT_REFCOUNTING(SearchSuggestFetch);
+};
+static void MaybeFetchSuggestions(const std::string& input) {
+  int seq = ++g_suggest_seq;
+  auto in = mewpaw::ClassifyInput(input);
+  if (!mewpaw::ShouldFetchSuggestions(g_search, in, ActiveIsPrivate())) {
+    if (g_web_suggest_query != input) g_web_suggestions.clear();
+    return;
+  }
+  CefPostDelayedTask(TID_UI, new FuncTask([seq, input]() {
+    if (seq != g_suggest_seq || input != g_suggest_input) return;
+    auto ci = mewpaw::ClassifyInput(input);
+    // Re-check the gate at send time: tab/settings may have changed.
+    if (!mewpaw::ShouldFetchSuggestions(g_search, ci,
+                                        ActiveIsPrivate()))
+      return;
+    std::string url = mewpaw::SuggestUrlFor(g_search, ci);
+    if (url.empty()) return;
+    auto req = CefRequest::Create();
+    req->SetURL(url);
+    req->SetMethod("GET");
+    CefRequest::HeaderMap headers;
+    headers.insert({"Accept", "application/json"});
+    headers.insert({"Sec-GPC", "1"});
+    headers.insert({"DNT", "1"});
+    req->SetHeaderMap(headers);
+    CefURLRequest::Create(req, new SearchSuggestFetch(seq, input),
+                          IsolatedContext());
+  }), 350);  // debounce: one fetch per pause, not per keystroke
+}
+static void HandleNavigate(const std::string& arg,
+                           CefRefPtr<CefBrowser> b) {
+  auto in = mewpaw::ClassifyInput(arg);
+  g_suggestions.clear();
+  g_suggest_seq++;  // cancel any pending suggestion fetch
+  if (in.kind != mewpaw::InputKind::Search) {
+    std::string url = in.kind == mewpaw::InputKind::Empty
+                          ? "about:blank" : in.url;
+    // Container assignment applies to URL navigation only.
+    std::string cid = g_containers.ForHost(mewpaw::ContHost(url));
+    bool human = g_active >= 0 && g_active < (int)g_tabs.size() &&
+                 !g_tabs[g_active].agent &&
+                 !g_tabs[g_active].is_private;
+    if (human && cid != g_tabs[g_active].container &&
+        (url.rfind("https://", 0) == 0 ||
+         url.rfind("http://", 0) == 0)) {
+      AddTabInContainer(url, cid);
+      g_cont_msg = mewpaw::ContHost(url) + " opened in its " + cid +
+                   " container.";
+    } else b->GetMainFrame()->LoadURL(url);
+    return;
+  }
+  auto req = mewpaw::BuildSearchRequest(g_search, in,
+                                        ActiveIsPrivate());
+  if (req.is_local) {
+    // My web: on-device results in the tool panel, no network.
+    auto hits = g_library.Suggest(in.query, 20);
+    std::ostringstream body;
+    body << "My web results for \"" << in.query
+         << "\" - searched only your bookmarks and history on this "
+            "device. Nothing was sent anywhere.\n";
+    if (hits.empty())
+      body << "\nNo saved or visited page matches. Pick another "
+              "engine in Settings > Search, or use a bang such as "
+              "!mojeek " << in.query << ".";
+    for (auto& h : hits)
+      body << "\n[" << h.kind << "] " << h.title << "\n" << h.url
+           << "\n";
+    g_toast = "My web search: on-device only, no network request.";
+    SetTool("My web search (this device)", body.str());
+    return;
+  }
+  // PawShield warning: say plainly who sees this query.
+  g_toast = "Search via " + req.engine_name + ": " + req.who_sees +
+            (req.warning.empty() ? "" : " " + req.warning);
+  auto request = CefRequest::Create();
+  request->SetURL(req.url);
+  request->SetMethod(req.method);
+  request->SetReferrer("", REFERRER_POLICY_NO_REFERRER);
+  if (req.method == "POST") {
+    CefRequest::HeaderMap headers;
+    headers.insert({"Content-Type", req.content_type});
+    request->SetHeaderMap(headers);
+    auto post = CefPostData::Create();
+    auto el = CefPostDataElement::Create();
+    el->SetToBytes(req.body.size(), req.body.data());
+    post->AddElement(el);
+    request->SetPostData(post);
+  }
+  b->GetMainFrame()->LoadRequest(request);
+}
+static void SearchAction(const std::string& action,
+                         const std::string& arg) {
+  if (action == "search-open") {
+    g_scroll_to = "searchBox";
+    g_sidebar = true;
+    if (g_sidebar_view) g_sidebar_view->SetVisible(true);
+    if (g_window) g_window->Layout();
+    return;
+  }
+  if (action == "search-set" || action == "search-private") {
+    auto* e = mewpaw::FindSearchEngine(arg);
+    if (!e) { g_search_msg = "Unknown search engine."; return; }
+    if (action == "search-set") g_search.engine = arg;
+    else g_search.private_engine = arg;
+    auto resolved = g_search.Resolve(arg);
+    g_search_msg = std::string(action == "search-set"
+                                   ? "Search engine: "
+                                   : "Private-tab search engine: ") +
+                   resolved.name + ". " + resolved.who_sees;
+  } else if (action == "search-suggest") {
+    g_search.suggestions = arg == "1";
+    g_search_msg = g_search.suggestions
+        ? "Web suggestions ON: this sends what you type to the "
+          "search engine as you type. Private tabs never send "
+          "suggestions."
+        : "Web suggestions off. Nothing is sent while you type.";
+    if (!g_search.suggestions) g_web_suggestions.clear();
+  } else if (action == "search-myweb") {
+    g_search.myweb_first = arg == "1";
+    g_search_msg = g_search.myweb_first
+        ? "My web first: your bookmarks and history appear above "
+          "the web search entry."
+        : "Web search entry first; bookmarks and history below it.";
+  } else if (action == "search-custom") {
+    auto f = SplitFields(arg);
+    std::string name = f.size() > 0 ? mewpaw::SanitiseSearchField(f[0], 64)
+                                    : "";
+    std::string tmpl = f.size() > 1 ? mewpaw::SanitiseSearchField(f[1])
+                                    : "";
+    if (tmpl.empty()) {
+      g_search.custom_name.clear();
+      g_search.custom_template.clear();
+      g_search_msg = "Custom search engine cleared.";
+    } else {
+      std::string why;
+      if (!mewpaw::ValidateCustomTemplate(tmpl, &why)) {
+        g_search_msg = "Custom engine not saved: " + why;
+        return;
+      }
+      g_search.custom_name = name.empty() ? "Custom engine" : name;
+      g_search.custom_template = tmpl;
+      g_search_msg = "Custom engine saved: " + g_search.custom_name +
+                     ". Whoever runs that address sees your query "
+                     "and IP address.";
+    }
+  } else return;
+  SaveSettings();
+}
+
 static void LibraryAction(const std::string& action,
                           const std::string& arg) {
   auto f = SplitFields(arg);
@@ -3351,7 +3628,9 @@ static void LibraryAction(const std::string& action,
     g_lib_msg = "Cleared " + std::to_string(n) +
                 " history entries (sync tombstones kept).";
   } else if (action == "lib-suggest") {
-    g_suggestions = g_library.Suggest(UrlDecode(arg));
+    std::string input = UrlDecode(arg);
+    RefreshSuggestions(input);
+    MaybeFetchSuggestions(input);
     Broadcast(); return;  // no save on keystrokes
   } else if (action == "sync-export" && !f.empty()) {
     std::string blob, why;
@@ -3497,20 +3776,7 @@ class ShellHandler : public CefMessageRouterBrowserSide::Handler {
     auto p = req.find('|');
     if (p != std::string::npos) { action = req.substr(0, p); arg = req.substr(p + 1); }
     auto b = ActiveBrowser();
-    if (action == "navigate" && b) {
-      std::string url = mewpaw::NormalizeUrl(arg);
-      std::string cid = g_containers.ForHost(mewpaw::ContHost(url));
-      bool human = g_active >= 0 && g_active < (int)g_tabs.size() &&
-                   !g_tabs[g_active].agent &&
-                   !g_tabs[g_active].is_private;
-      if (human && cid != g_tabs[g_active].container &&
-          (url.rfind("https://", 0) == 0 ||
-           url.rfind("http://", 0) == 0)) {
-        AddTabInContainer(url, cid);
-        g_cont_msg = mewpaw::ContHost(url) + " opened in its " +
-                     cid + " container.";
-      } else b->GetMainFrame()->LoadURL(url);
-    }
+    if (action == "navigate" && b) HandleNavigate(arg, b);
     else if (action == "back" && b && b->CanGoBack()) b->GoBack();
     else if (action == "forward" && b && b->CanGoForward()) b->GoForward();
     else if (action == "reload" && b) b->Reload();
@@ -3527,6 +3793,7 @@ class ShellHandler : public CefMessageRouterBrowserSide::Handler {
              action.rfind("sync-", 0) == 0)
       LibraryAction(action, arg);
     else if (action == "library-open") g_scroll_to = "libraryBox";
+    else if (action.rfind("search-", 0) == 0) SearchAction(action, arg);
     else if (action == "tab") ShowTab(atoi(arg.c_str()));
     else if (action == "closetab") {
       int i = atoi(arg.c_str());
@@ -3939,7 +4206,11 @@ class Client : public CefClient, public CefLifeSpanHandler,
       }
       return false;
     }
-    {  // Tracking-parameter stripping + HTTPS-first (main frame).
+    if (request->GetMethod() == "GET") {
+      // Tracking-parameter stripping + HTTPS-first (main frame).
+      // POST (e.g. POST search) is never rewritten into a GET.
+      // Result-link clicks are GET navigations, so they are
+      // cleaned here; referrers are trimmed in ResourceHandler.
       std::string cleaned = mewpaw::CleanNavigationUrl(url);
       if (cleaned != url) {
         browser->GetMainFrame()->LoadURL(cleaned);

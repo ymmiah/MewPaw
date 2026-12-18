@@ -125,6 +125,7 @@ place.
 | 🤖 **AutoMoto built in** | Typed tools only, separate sandbox profile, approval before submit/pay/send/delete/upload, audit replay |
 | 🗣️ **MAP agent language** | Agents talk in a typed, encrypted protocol the owner can always audit |
 | 🗂️ **Containers + Shred** | Named identities (Personal/Work/Banking/Shopping + your own) with separate cookies/storage/cache/sign-ins, site assignment, right-click open-in-container; one-tap shred per site/container and New Identity wipe, confirmation first |
+| 🔎 **Private search** | Engine picker with honest who-sees-the-query labels, separate private-tab engine, POST search where offered, on-device My web search, suggestions off by default and never in private tabs — see [docs/SEARCH.md](docs/SEARCH.md) |
 | 🔖 **Library + sync** | Bookmarks with folders, history, omnibox suggestions, session restore, private tabs never recorded; end-to-end encrypted sync, no account, vault excluded |
 | 🔐 **Vault** | Encrypted vault, auto-lock, unlock rate-limit, origin-bound autofill, encrypted backup |
 | 🧰 **Built-in tools** | Eyedropper, site-technology inspector, network log, screenshot, magnifier, reader — hideable dock |
@@ -265,7 +266,7 @@ system requires them.
 | ✅ **0.1** | Desktop release — PawShield, vault, downloads, agent, MAP | Installers + checksums verified |
 | 🔄 **Next** | Real-device verification (desktop sandbox, Android, iOS) | Evidence per platform |
 | ⏳ **Then** | Sandbox-on verification on real devices, passkey ceremony, live domain-age lookup | Evidence per platform |
-| ✅ **Done in main** | Bookmarks/history + encrypted sync, containers + shred, fingerprint Strong/Maximum, extensions host, advanced uninstaller, mobile parity, report problem | In main, not yet in a release |
+| ✅ **Done in main** | Bookmarks/history + encrypted sync, containers + shred, fingerprint Strong/Maximum, extensions host, advanced uninstaller, mobile parity, report problem, private search picker | In main, not yet in a release |
 | 🛡️ **Gate** | Independent security review | Before any "maximum" claim |
 
 ---

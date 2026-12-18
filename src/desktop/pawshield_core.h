@@ -6,6 +6,7 @@
 #include <string>
 #include <vector>
 #include "filterlist.h"
+#include "search.h"
 namespace mewpaw {
 inline std::string Lower(std::string s) { return FLow(s); }
 inline std::string HostOf(const std::string& u) { return FHost(u); }
@@ -72,16 +73,12 @@ struct PawShield {
     return filters.CosmeticSelectors(host);
   }
 };
-inline std::string NormalizeUrl(std::string u) {
-  while (!u.empty() && isspace((unsigned char)u.front())) u.erase(u.begin());
-  while (!u.empty() && isspace((unsigned char)u.back())) u.pop_back();
-  if (u.empty()) return "about:blank";
-  if (u.find("://") == std::string::npos) {
-    if (u.find('.') != std::string::npos &&
-        u.find(' ') == std::string::npos)
-      return "https://" + u;
-    return "https://search.example/?q=" + u;
-  }
-  return u;
+// URL-only helper for callers that cannot POST (agent navigate,
+// downloads). Search text becomes the default engine's GET form via
+// search.h - never a placeholder. The address bar itself goes
+// through ClassifyInput + BuildSearchRequest so POST engines POST
+// and private tabs use their own engine.
+inline std::string NormalizeUrl(const std::string& u) {
+  return SearchUrlForInput(u);
 }
 }  // namespace mewpaw
