@@ -1,5 +1,5 @@
 // MewPaw desktop: branded HTML shell (ui.html) in CEF browser views around
-// real content browser views. Midnight/Cloud/Electric Violet themes,
+// real content browser views. Obsidian Gold/Brushed Titanium/Porcelain Pearl/Emerald Vault themes,
 // PawShield sidebar + tool dock, sounds, launch animation (in ui.html).
 // Original code. Tagline: Browse safe. Stay private.
 #include <algorithm>
@@ -100,7 +100,8 @@
 static mewpaw::PawShield g_shield;
 static std::string g_start_url;
 static bool g_selftest = false;
-static std::string g_theme = "midnight";
+static std::string g_theme = "obsidian-gold";
+static std::string NormalizeTheme(const std::string& t){if(t=="cloud")return "porcelain-pearl";if(t=="violet")return "emerald-vault";if(t=="midnight")return "obsidian-gold";if(t=="obsidian-gold"||t=="brushed-titanium"||t=="porcelain-pearl"||t=="emerald-vault")return t;return "obsidian-gold";}
 static bool g_muted = false;
 static bool g_sidebar = true;
 static bool g_dock_visible = true;
@@ -358,7 +359,7 @@ static void LoadSettings() {
         pp = c + 1; }
     }
   }
-  if (g_theme != "cloud" && g_theme != "violet") g_theme = "midnight";
+  g_theme = NormalizeTheme(g_theme);
 }
 static std::string JsonEscape(const std::string& s) {
   std::string o;
@@ -1104,7 +1105,7 @@ static void Broadcast() {
        << "\",contColor:\"" << JsonEscape(
               g_containers.Find(g_tabs[i].container)
                   ? g_containers.Find(g_tabs[i].container)->color
-                  : std::string("violet"))
+                  : std::string("emerald-vault"))
        << "\",contIcon:\"" << JsonEscape(
               g_containers.Find(g_tabs[i].container)
                   ? g_containers.Find(g_tabs[i].container)->icon
@@ -3862,7 +3863,7 @@ class ShellHandler : public CefMessageRouterBrowserSide::Handler {
                    : "Tracking protection OFF for " + host + " — careful.";
       if (b) b->Reload();
     } else if (action == "theme") {
-      g_theme = (arg=="cloud"||arg=="violet")?arg:"midnight"; SaveSettings();
+      g_theme = NormalizeTheme(arg); SaveSettings();
     } else if (action == "mute") {
       g_muted = !g_muted; SaveSettings();
       g_toast = g_muted ? "Sounds muted." : "Sounds on.";
