@@ -253,6 +253,9 @@ static std::string FileUrl(const std::string& path) {
   for (char c : abs) out += (c == '\\' ? '/' : c);
   return out;
 }
+static std::string StartPageUrl() {
+  return FileUrl(FindAsset("start.html")) + "?theme=" + NormalizeTheme(g_theme);
+}
 static void PlaySoundFile(const std::string& name) {
   if (g_muted) return;
   std::string p = FindAsset(name);
@@ -3160,7 +3163,7 @@ static void StartAgentTask(const std::string& task,
                      {"screenshot", "", ""}};
   } else {
     g_agent_queue = {{"read_page", "", ""}};
-    EnsureAgentTab(FileUrl(FindAsset("start.html")));
+    EnsureAgentTab(StartPageUrl());
   }
   AgentSchedule(300);
   Broadcast();
@@ -3781,7 +3784,7 @@ class ShellHandler : public CefMessageRouterBrowserSide::Handler {
     else if (action == "back" && b && b->CanGoBack()) b->GoBack();
     else if (action == "forward" && b && b->CanGoForward()) b->GoForward();
     else if (action == "reload" && b) b->Reload();
-    else if (action == "newtab") AddTab(FileUrl(FindAsset("start.html")));
+    else if (action == "newtab") AddTab(StartPageUrl());
     else if (action == "newprivate") AddPrivateTab();
     else if (action.rfind("cont-", 0) == 0 ||
              action.rfind("shred-", 0) == 0 ||
@@ -3864,6 +3867,14 @@ class ShellHandler : public CefMessageRouterBrowserSide::Handler {
       if (b) b->Reload();
     } else if (action == "theme") {
       g_theme = NormalizeTheme(arg); SaveSettings();
+      std::string start_js = "window.applyTheme&&window.applyTheme(" + JsString(g_theme) + ");";
+      for (auto& t : g_tabs) {
+        if (t.view && t.url.find("start.html") != std::string::npos) {
+          auto tb = t.view->GetBrowser();
+          if (tb && tb->GetMainFrame())
+            tb->GetMainFrame()->ExecuteJavaScript(start_js, tb->GetMainFrame()->GetURL(), 0);
+        }
+      }
     } else if (action == "mute") {
       g_muted = !g_muted; SaveSettings();
       g_toast = g_muted ? "Sounds muted." : "Sounds on.";
@@ -4191,7 +4202,7 @@ class Client : public CefClient, public CefLifeSpanHandler,
     if (url.rfind("mewpaw://back", 0) == 0 &&
         IsInterstitialUrl(browser->GetMainFrame()->GetURL().ToString())) {
       if (browser->CanGoBack()) browser->GoBack();
-      else browser->GetMainFrame()->LoadURL(FileUrl(FindAsset("start.html")));
+      else browser->GetMainFrame()->LoadURL(StartPageUrl());
       return true;
     }
     if (url.rfind("http://", 0) != 0 && url.rfind("https://", 0) != 0) {
@@ -4725,7 +4736,7 @@ void AddTabJs(const std::string& url, bool js_off) {
 }
 void AddPrivateTab() {
   CefBrowserSettings settings;
-  Tab tab; tab.url = FileUrl(FindAsset("start.html"));
+  Tab tab; tab.url = StartPageUrl();
   tab.title = "Private tab";
   tab.is_private = true;
   tab.container = "private";
@@ -4882,7 +4893,7 @@ static void ShredContainerNow(const std::string& cid) {
                                             (int64_t)time(nullptr));
   SaveLibrary();
   if (g_tabs.empty())
-    AddTabInContainer(FileUrl(FindAsset("start.html")), "personal");
+    AddTabInContainer(StartPageUrl(), "personal");
   else
     ShowTab(g_active);
   g_cont_msg = "Container " + cid +
@@ -4904,7 +4915,7 @@ static void NewIdentityNow() {
   int hist = g_library.ClearHistory(0, (int64_t)time(nullptr));
   g_library.session_tabs.clear();
   SaveLibrary();
-  AddTabInContainer(FileUrl(FindAsset("start.html")), "personal");
+  AddTabInContainer(StartPageUrl(), "personal");
   g_cont_msg = "New identity: all containers, private data, cache, "
       "HSTS and " + std::to_string(hist) +
       " history entries wiped. Bookmarks and vault kept.";
@@ -4917,7 +4928,7 @@ static void ContainerAction(const std::string& action,
   auto f = SplitFields(arg);
   std::string host = ActiveHost();
   if (action == "cont-newtab" && !f.empty()) {
-    AddTabInContainer(FileUrl(FindAsset("start.html")), f[0]);
+    AddTabInContainer(StartPageUrl(), f[0]);
     g_cont_msg = "New " + f[0] + " tab: separate cookies and storage.";
   } else if (action == "cont-open" && !f.empty()) {
     auto b = ActiveBrowser();
@@ -5034,11 +5045,11 @@ class WindowDelegate : public CefWindowDelegate {
       g_toast = "Session restored: " +
                 std::to_string(g_library.session_tabs.size()) + " tabs.";
     } else {
-      AddTab(FileUrl(FindAsset("start.html")));
+      AddTab(StartPageUrl());
     }
     if (getenv("MEWPAW_CONT_DEMO")) {
-      AddTabInContainer(FileUrl(FindAsset("start.html")), "work");
-      AddTabInContainer(FileUrl(FindAsset("start.html")), "banking");
+      AddTabInContainer(StartPageUrl(), "work");
+      AddTabInContainer(StartPageUrl(), "banking");
     }
     window->CenterWindow(CefSize(1440, 900));
     window->Show();

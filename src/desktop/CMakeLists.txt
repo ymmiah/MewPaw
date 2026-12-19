@@ -177,6 +177,16 @@ add_custom_command(TARGET mewpaw POST_BUILD
     $<TARGET_FILE_DIR:mewpaw>/sample-extensions
   COMMENT "Copying sample extensions beside the executable")
 add_custom_command(TARGET mewpaw POST_BUILD
+  COMMAND ${CMAKE_COMMAND} -E copy_directory
+    ${CMAKE_CURRENT_SOURCE_DIR}/icons
+    $<TARGET_FILE_DIR:mewpaw>/icons
+  COMMENT "Copying MewPaw bespoke SVG icon pack beside the executable")
+add_custom_command(TARGET mewpaw POST_BUILD
+  COMMAND ${CMAKE_COMMAND} -E copy_directory
+    ${CMAKE_CURRENT_SOURCE_DIR}/themes
+    $<TARGET_FILE_DIR:mewpaw>/themes
+  COMMENT "Copying MewPaw luxury themes beside the executable")
+add_custom_command(TARGET mewpaw POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E make_directory
     $<TARGET_FILE_DIR:mewpaw>/lists
   COMMAND ${CMAKE_COMMAND} -E copy_if_different
