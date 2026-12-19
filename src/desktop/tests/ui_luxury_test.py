@@ -250,9 +250,44 @@ if not (R / "icons/mp-icon-rail.svg").exists():
     fails.append("mp-icon-rail.svg missing from icon pack")
 
 
+# --- PAW-04 download drawer UX (Figma Frame 2) ---
+seg_start = ui.find("function renderDownloads")
+seg_end = ui.find("// Aggregate bandwidth", seg_start)
+dl_seg = ui[seg_start:seg_end] if seg_start >= 0 and seg_end > seg_start else ""
+if not dl_seg:
+    fails.append("PAW-04 renderDownloads segment not found")
+if "onclick" in dl_seg:
+    fails.append("PAW-04 download rows still use inline onclick interpolation")
+# Mirror management must live inside the Details / Mirrors disclosure, not clutter the row
+details_at = dl_seg.find("Details / Mirrors")
+mirror_at = dl_seg.find('id="mirror-')
+if details_at < 0 or mirror_at < 0 or mirror_at < details_at:
+    fails.append("PAW-04 mirror input is not inside Details / Mirrors disclosure")
+for req in ["dlCountAll", "dlCountActive", "dlCountPaused", "dlCountDone",
+            "Pause all", "Clear completed", "quarantineBox",
+            "PawShield quarantine:", "exact resume offset",
+            "Resumes from", "zero restart", "Range 206 Verified",
+            "ETag Locked", "Copy SHA-256", "Copy URL", "Open folder",
+            "dlStatusLabel", "dlSpeedSmooth", "font-variant-numeric:tabular-nums",
+            'role="progressbar"', "data-dl-details"]:
+    if req not in ui:
+        fails.append(f"PAW-04 drawer missing '{req}'")
+# Live re-render must preserve typed input, open disclosure and focus (no jank/clobber)
+for req in ["_saved", "_open", "_focusId", "setSelectionRange"]:
+    if req not in dl_seg:
+        fails.append(f"PAW-04 live update does not preserve '{req}'")
+# ETA in Figma form, e.g. ETA 4m 56s
+if "'ETA '" not in ui or "padStart(2,'0')" not in ui:
+    fails.append("PAW-04 ETA is not in 'ETA 4m 56s' form")
+# Untrusted name/url/findings must stay escaped in the row template
+for req in ["esc(d.name)", "esc(d.url", "esc(d.findings)", "esc(d.error)"]:
+    if req not in dl_seg:
+        fails.append(f"PAW-04 row does not escape {req}")
+
+
 if fails:
     print("FAIL:", fails)
     sys.exit(1)
 
-print(f"ui_luxury {len(icons)} icons ({len(mp_refs)} wired), 4 themes, CSS/rail/statusBar/masking/theme-sync + PAW-02 panels/menu/shortcuts OK")
+print(f"ui_luxury {len(icons)} icons ({len(mp_refs)} wired), 4 themes, CSS/rail/statusBar/masking/theme-sync + PAW-02 panels/menu/shortcuts + PAW-04 download drawer OK")
 sys.exit(0)
