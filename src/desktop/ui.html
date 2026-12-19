@@ -1,10 +1,10 @@
 <!doctype html><html lang="en" data-theme="obsidian-gold"><head><meta charset="utf-8">
 <title>MewPaw</title><!-- Design tokens: src/design/tokens.json + src/design/DESIGN.md — same design every OS. CSS variables below must match tokens.json. --><style>
 *{box-sizing:border-box;margin:0;font-family:Inter,system-ui,"Segoe UI",sans-serif}
-:root,[data-theme=obsidian-gold]{--mp-surface-0:#090A0D;--mp-surface-1:#111318;--mp-surface-2:#171A21;--mp-raised:#1E222B;--mp-border:#262A35;--mp-border-accent:#D4AF6A;--mp-accent:#D4AF6A;--mp-accent-hi:#E5C787;--mp-logo-fill:#D4AF6A;--mp-icon-stroke:#D4AF6A;--mp-text:#F5F4F0;--mp-text-muted:#9A9DA6;--mp-input:#0D0F13;--bg:#090A0D;--panel:#111318;--panel2:#171A21;--text:#F5F4F0;--muted:#9A9DA6;--violet:#D4AF6A;--violet2:#E5C787;--border:#262A35;--input:#0D0F13;--good:#27C281}
-[data-theme=brushed-titanium]{--mp-surface-0:#0E1013;--mp-surface-1:#15181D;--mp-surface-2:#1C2027;--mp-raised:#242932;--mp-border:#2E333E;--mp-border-accent:#C9CDD4;--mp-accent:#C9CDD4;--mp-accent-hi:#E8EBEF;--mp-logo-fill:#C9CDD4;--mp-icon-stroke:#C9CDD4;--mp-text:#F4F4F6;--mp-text-muted:#A7ADB8;--mp-input:#101318;--bg:#0E1013;--panel:#15181D;--panel2:#1C2027;--text:#F4F4F6;--muted:#A7ADB8;--violet:#C9CDD4;--violet2:#E8EBEF;--border:#2E333E;--input:#101318;--good:#27C281}
-[data-theme=porcelain-pearl]{--mp-surface-0:#F4F1EA;--mp-surface-1:#FBF9F4;--mp-surface-2:#EFE9DC;--mp-raised:#FFFFFF;--mp-border:#D8CFBB;--mp-border-accent:#9A7B3C;--mp-accent:#9A7B3C;--mp-accent-hi:#7C6128;--mp-logo-fill:#9A7B3C;--mp-icon-stroke:#9A7B3C;--mp-text:#211D14;--mp-text-muted:#6E6759;--mp-input:#FFFFFF;--bg:#F4F1EA;--panel:#FBF9F4;--panel2:#EFE9DC;--text:#211D14;--muted:#6E6759;--violet:#9A7B3C;--violet2:#7C6128;--border:#D8CFBB;--input:#FFFFFF;--good:#27C281}
-[data-theme=emerald-vault]{--mp-surface-0:#07110D;--mp-surface-1:#0D1A14;--mp-surface-2:#12241B;--mp-raised:#183024;--mp-border:#234434;--mp-border-accent:#3FBF8A;--mp-accent:#3FBF8A;--mp-accent-hi:#7FE3B5;--mp-logo-fill:#3FBF8A;--mp-icon-stroke:#3FBF8A;--mp-text:#F0F7F2;--mp-text-muted:#9DB8AA;--mp-input:#0A1711;--bg:#07110D;--panel:#0D1A14;--panel2:#12241B;--text:#F0F7F2;--muted:#9DB8AA;--violet:#3FBF8A;--violet2:#7FE3B5;--border:#234434;--input:#0A1711;--good:#27C281}
+:root,[data-theme=obsidian-gold]{--mp-surface-0:#090A0D;--mp-surface-1:#111318;--mp-surface-2:#171A21;--mp-raised:#1E222B;--mp-border:#262A35;--mp-border-accent:#D4AF6A;--mp-accent:#D4AF6A;--mp-accent-hi:#E5C787;--mp-logo-fill:#D4AF6A;--mp-icon-stroke:#D4AF6A;--mp-text:#F5F4F0;--mp-text-muted:#9A9DA6;--mp-input:#0D0F13;--bg:#090A0D;--panel:#111318;--panel2:#171A21;--text:#F5F4F0;--muted:#9A9DA6;--violet:#D4AF6A;--violet2:#E5C787;--border:#262A35;--input:#0D0F13;--good:#27C281;--mp-danger:#C45C6A;--mp-danger-strong:#8E2434;--mp-on-danger:#FFFFFF}
+[data-theme=brushed-titanium]{--mp-surface-0:#0E1013;--mp-surface-1:#15181D;--mp-surface-2:#1C2027;--mp-raised:#242932;--mp-border:#2E333E;--mp-border-accent:#C9CDD4;--mp-accent:#C9CDD4;--mp-accent-hi:#E8EBEF;--mp-logo-fill:#C9CDD4;--mp-icon-stroke:#C9CDD4;--mp-text:#F4F4F6;--mp-text-muted:#A7ADB8;--mp-input:#101318;--bg:#0E1013;--panel:#15181D;--panel2:#1C2027;--text:#F4F4F6;--muted:#A7ADB8;--violet:#C9CDD4;--violet2:#E8EBEF;--border:#2E333E;--input:#101318;--good:#27C281;--mp-danger:#C45C6A;--mp-danger-strong:#8E2434;--mp-on-danger:#FFFFFF}
+[data-theme=porcelain-pearl]{--mp-surface-0:#F4F1EA;--mp-surface-1:#FBF9F4;--mp-surface-2:#EFE9DC;--mp-raised:#FFFFFF;--mp-border:#D8CFBB;--mp-border-accent:#9A7B3C;--mp-accent:#9A7B3C;--mp-accent-hi:#7C6128;--mp-logo-fill:#9A7B3C;--mp-icon-stroke:#9A7B3C;--mp-text:#211D14;--mp-text-muted:#6E6759;--mp-input:#FFFFFF;--bg:#F4F1EA;--panel:#FBF9F4;--panel2:#EFE9DC;--text:#211D14;--muted:#6E6759;--violet:#9A7B3C;--violet2:#7C6128;--border:#D8CFBB;--input:#FFFFFF;--good:#27C281;--mp-danger:#B42318;--mp-danger-strong:#8E2434;--mp-on-danger:#FFFFFF}
+[data-theme=emerald-vault]{--mp-surface-0:#07110D;--mp-surface-1:#0D1A14;--mp-surface-2:#12241B;--mp-raised:#183024;--mp-border:#234434;--mp-border-accent:#3FBF8A;--mp-accent:#3FBF8A;--mp-accent-hi:#7FE3B5;--mp-logo-fill:#3FBF8A;--mp-icon-stroke:#3FBF8A;--mp-text:#F0F7F2;--mp-text-muted:#9DB8AA;--mp-input:#0A1711;--bg:#07110D;--panel:#0D1A14;--panel2:#12241B;--text:#F0F7F2;--muted:#9DB8AA;--violet:#3FBF8A;--violet2:#7FE3B5;--border:#234434;--input:#0A1711;--good:#27C281;--mp-danger:#E07A86;--mp-danger-strong:#8E2434;--mp-on-danger:#FFFFFF}
 body{background:var(--bg);color:var(--text);overflow:hidden;height:100vh}
 button{cursor:pointer;border:0;background:none;color:inherit;font:inherit}
 .panel{display:none;height:100%}.panel.on{display:block}
@@ -37,8 +37,8 @@ button .ic{pointer-events:none}.badge{position:absolute;top:-2px;right:-2px;back
 #shieldPill b{background:var(--violet);color:#fff;border-radius:999px;padding:1px 8px}
 .dots{display:flex;gap:5px}.dots button{width:16px;height:16px;border-radius:50%;border:2px solid var(--border)}
 .dots button.on{border-color:var(--violet);transform:scale(1.15)}
-/* sidebar */
-#sidebar{padding:16px;background:var(--panel);border-left:1px solid var(--border);overflow-y:auto}
+/* slide-over */
+#slideoverLegacy{padding:16px;background:var(--panel);border-left:1px solid var(--border);overflow-y:auto}
 .sb-head{display:flex;gap:11px;align-items:center}.sb-head .emblem{width:36px;height:36px}
 .sb-head h2{font-size:17px}.sb-head p{color:var(--muted);font-size:12px}
 .scoreRow{display:flex;gap:16px;align-items:center;margin:18px 0}
@@ -92,13 +92,6 @@ button:disabled{opacity:.45;cursor:not-allowed}
 #dlGraph{width:100%;height:54px;background:var(--input);border:1px solid var(--border);border-radius:12px;margin-top:6px}
 #videoPop{border:1.5px solid var(--violet)}
 .filterBtn{width:100%;margin-top:10px;padding:9px;border-radius:12px;border:1px solid var(--border);font-size:12.5px;color:var(--muted)}
-/* dock */
-#dock{display:flex;align-items:center;justify-content:center;background:var(--bg);padding:6px;height:100%}
-.dockPill{transition:transform .22s ease,opacity .22s ease}
-#dock.dockHidden .dockPill{transform:translateY(130%);opacity:0}
-#dockToggle[aria-pressed=false]{opacity:.55}
-@media(prefers-reduced-motion:reduce){.dockPill{transition:none}}
-.dockPill{display:flex;gap:4px;background:var(--panel);border:1px solid var(--border);border-radius:20px;padding:6px 14px;box-shadow:0 8px 30px rgba(0,0,0,.35)}
 .tool{display:flex;flex-direction:column;align-items:center;gap:2px;padding:5px 13px;border-radius:14px;font-size:11px;color:var(--muted)}
 .tool:hover{background:var(--panel2);color:var(--text)}.tool .ic{width:21px;height:21px}
 .tool .emblem{width:22px;height:22px}
@@ -185,7 +178,87 @@ body[data-rail-collapsed=true] #tabRail{display:none}
 #statusBar .stDot{width:7px;height:7px;border-radius:50%;background:var(--good);flex:none}
 #statusUrl{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
-</style></head><body><svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs><symbol id="mewpaw-vault-paw" viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M32 4l22 8v18c0 14-9 24-22 30C19 54 10 44 10 30V12z"/><path d="M32 10l16 6v14c0 10-6.5 17.5-16 22C22.5 47.5 16 40 16 30V16z" stroke-width="1"/><ellipse cx="32" cy="40" rx="9" ry="7"/><circle cx="20" cy="30" r="3.2"/><circle cx="27" cy="24" r="3.4"/><circle cx="37" cy="24" r="3.4"/><circle cx="44" cy="30" r="3.2"/></symbol><symbol id="mp-icon-back" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></symbol><symbol id="mp-icon-forward" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></symbol><symbol id="mp-icon-reload" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 3v5h-5"/></symbol><symbol id="mp-icon-home" viewBox="0 0 24 24"><path d="M4 11l8-7 8 7M6 10v10h12V10M10 20v-6h4v6"/></symbol><symbol id="mp-icon-new-tab" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14M4 4h16v16H4z"/></symbol><symbol id="mp-icon-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol><symbol id="mp-icon-shield" viewBox="0 0 24 24"><path d="M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6zM9 12l2 2 4-4"/></symbol><symbol id="mp-icon-vault-lock" viewBox="0 0 24 24"><path d="M7 11V8a5 5 0 0 1 10 0v3M6 11h12v10H6zM12 15v2"/></symbol><symbol id="mp-icon-download" viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></symbol><symbol id="mp-icon-pause" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></symbol><symbol id="mp-icon-resume" viewBox="0 0 24 24"><path d="M7 4l13 8-13 8z"/></symbol><symbol id="mp-icon-retry" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 3v5h-5"/></symbol><symbol id="mp-icon-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol><symbol id="mp-icon-copy" viewBox="0 0 24 24"><path d="M9 9h11v11H9zM5 15H4V4h11v1"/></symbol><symbol id="mp-icon-search" viewBox="0 0 24 24"><path d="M11 5a6 6 0 1 0 0 12 6 6 0 0 0 0-12zM15.5 15.5L21 21"/></symbol><symbol id="mp-icon-app-menu" viewBox="0 0 24 24"><path d="M5 7h14M5 12h14M5 17h14"/></symbol><symbol id="mp-icon-settings" viewBox="0 0 24 24"><path d="M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/></symbol><symbol id="mp-icon-extensions" viewBox="0 0 24 24"><path d="M10 3a2 2 0 0 1 4 0v2h5v5h-2a2 2 0 1 0 0 4h2v5h-5v-2a2 2 0 1 0-4 0v2H5v-5h2a2 2 0 1 0 0-4H5V5h5z"/></symbol><symbol id="mp-icon-containers" viewBox="0 0 24 24"><path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z"/></symbol><symbol id="mp-icon-history" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 1 3 6.7M3 12H8M3 7v5h5M12 7v5l3 2"/></symbol><symbol id="mp-icon-bookmarks" viewBox="0 0 24 24"><path d="M7 3h10v18l-5-4-5 4z"/></symbol><symbol id="mp-icon-private" viewBox="0 0 24 24"><path d="M4 15c2-6 5-9 8-9s6 3 8 9c-2 1-4 1-6 0l-2 2-2-2c-2 1-4 1-6 0zM9 13h.01M15 13h.01"/></symbol><symbol id="mp-icon-theme-sync" viewBox="0 0 24 24"><path d="M20 8A8 8 0 0 0 5.6 5.6L4 7M4 3v4h4M4 16a8 8 0 0 0 14.4 2.4L20 17M20 21v-4h-4"/></symbol><symbol id="mp-icon-fingerprint" viewBox="0 0 24 24"><path d="M6 6a8 8 0 0 1 12 6c0 3-.5 5-1.5 7M4 10a8 8 0 0 1 1-3M8 10a5 5 0 0 1 8 2c0 3-.5 6-2 8M12 10v4c0 3-.7 5-2 7"/></symbol><symbol id="mp-icon-webrtc" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/></symbol><symbol id="mp-icon-globe" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18"/></symbol><symbol id="mp-icon-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14"/></symbol><symbol id="mp-icon-keyboard" viewBox="0 0 24 24"><path d="M3 6h18v12H3zM7 10h.01M11 10h.01M15 10h.01M7 14h10"/></symbol><symbol id="mp-icon-check" viewBox="0 0 24 24"><path d="M5 12l5 5L20 7"/></symbol><symbol id="mp-icon-star" viewBox="0 0 24 24"><path d="M12 3l2.7 5.6 6.1.8-4.5 4.2 1.1 6L12 16.7 6.6 19.6l1.1-6L3.2 9.4l6.1-.8z"/></symbol><symbol id="i-rail" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></symbol><symbol id="i-back" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></symbol><symbol id="i-forward" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></symbol><symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 3v5h-5"/></symbol><symbol id="i-lock" viewBox="0 0 24 24"><path d="M7 11V8a5 5 0 0 1 10 0v3M6 11h12v10H6zM12 15v2"/></symbol><symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6zM9 12l2 2 4-4"/></symbol><symbol id="i-settings" viewBox="0 0 24 24"><path d="M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM19 12a7 7 0 0 0-.1-1.2l2-1.6-2-3.4-2.4 1a7 7 0 0 0-2-1.2L14 3h-4l-.5 2.6a7 7 0 0 0-2 1.2l-2.4-1-2 3.4 2 1.6A7 7 0 0 0 5 12c0 .4 0 .8.1 1.2l-2 1.6 2 3.4 2.4-1a7 7 0 0 0 2 1.2L10 21h4l.5-2.6a7 7 0 0 0 2-1.2l2.4 1 2-3.4-2-1.6c.1-.4.1-.8.1-1.2z"/></symbol><symbol id="i-menu" viewBox="0 0 24 24"><path d="M5 12h.01M12 12h.01M19 12h.01"/></symbol><symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol><symbol id="i-chevron-up" viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></symbol><symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol><symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol><symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z"/></symbol><symbol id="i-cookie" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-9-9c0 2 1.5 3 3 3s2 1 2 2.5S18 11 19.5 11c.8 0 1.5.4 1.5 1zM8.5 10h.01M12 16h.01M15.5 14h.01"/></symbol><symbol id="i-fingerprint" viewBox="0 0 24 24"><path d="M6 6a8 8 0 0 1 12 6c0 3-.5 5-1.5 7M4 10a8 8 0 0 1 1-3M8 10a5 5 0 0 1 8 2c0 3-.5 6-2 8M12 10v4c0 3-.7 5-2 7"/></symbol><symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12l5 5L20 7"/></symbol><symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 3L2 20h20zM12 10v5M12 18h.01"/></symbol><symbol id="i-send" viewBox="0 0 24 24"><path d="M22 2L11 13M22 2l-7 20-4-9-9-4z"/></symbol><symbol id="i-key" viewBox="0 0 24 24"><path d="M14 10a4 4 0 1 0-4 4c.5 0 1-.1 1.4-.4L13 15h3v3h3v-3l-3.6-3.6c.3-.4.6-.9.6-1.4zM8 10h.01"/></symbol><symbol id="i-vault" viewBox="0 0 24 24"><path d="M5 3h14v18H5zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM12 9V7M12 17v-2M9 12H7M17 12h-2"/></symbol><symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></symbol><symbol id="i-video" viewBox="0 0 24 24"><path d="M3 6h13v12H3zM16 10l5-3v10l-5-3"/></symbol><symbol id="i-audio" viewBox="0 0 24 24"><path d="M9 18V6l10-2v11M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM19 15a3 3 0 1 1-6 0 3 3 0 0 1 6 0z"/></symbol><symbol id="i-captions" viewBox="0 0 24 24"><path d="M3 5h18v14H3zM7 12h4M13 12h4M7 16h7"/></symbol><symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4l13 8-13 8z"/></symbol><symbol id="i-pause" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></symbol><symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14M10 11v6M14 11v6"/></symbol><symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol><symbol id="i-file" viewBox="0 0 24 24"><path d="M7 3h7l4 4v14H7zM14 3v4h4"/></symbol><symbol id="i-copy" viewBox="0 0 24 24"><path d="M9 9h11v11H9zM5 15H4V4h11v1"/></symbol><symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-2 2M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l2-2"/></symbol><symbol id="i-hash" viewBox="0 0 24 24"><path d="M9 3L7 21M17 3l-2 18M4 8h17M3 16h17"/></symbol><symbol id="i-search" viewBox="0 0 24 24"><path d="M11 5a6 6 0 1 0 0 12 6 6 0 0 0 0-12zM15.5 15.5L21 21"/></symbol><symbol id="i-filter" viewBox="0 0 24 24"><path d="M4 5h16l-6 7v5l-4 2v-7z"/></symbol><symbol id="i-sort" viewBox="0 0 24 24"><path d="M7 4v13M4 14l3 3 3-3M17 20V7M14 10l3-3 3 3"/></symbol><symbol id="i-clock" viewBox="0 0 24 24"><path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2"/></symbol><symbol id="i-graph" viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></symbol><symbol id="i-import" viewBox="0 0 24 24"><path d="M12 15V3M7 8l5-5 5 5M5 21h14"/></symbol><symbol id="i-export" viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></symbol><symbol id="i-mirror" viewBox="0 0 24 24"><path d="M8 7h11M15 3l4 4-4 4M16 17H5M9 13l-4 4 4 4"/></symbol><symbol id="i-bell" viewBox="0 0 24 24"><path d="M18 16v-5a6 6 0 1 0-12 0v5l-2 3h16zM10 21a2 2 0 0 0 4 0"/></symbol><symbol id="i-eyedropper" viewBox="0 0 24 24"><path d="M14 4l6 6-9 9H5v-6zM12 6l6 6M5 19l-2 2"/></symbol><symbol id="i-osint" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/></symbol><symbol id="i-network" viewBox="0 0 24 24"><path d="M4 18V8M10 18V4M16 18v-8M21 18H3"/></symbol><symbol id="i-screenshot" viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4zM12 16a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7z"/></symbol><symbol id="i-magnifier" viewBox="0 0 24 24"><path d="M11 5a6 6 0 1 0 4 10l5 5M11 8v6M8 11h6"/></symbol><symbol id="i-reader" viewBox="0 0 24 24"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6"/></symbol><symbol id="i-agent" viewBox="0 0 24 24"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9z"/></symbol><symbol id="i-update" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 3v5h-5M12 8v8M8 12l4 4 4-4"/></symbol><symbol id="i-sound" viewBox="0 0 24 24"><path d="M4 10v4h3l5 4V6l-5 4zM16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11"/></symbol><symbol id="i-mute" viewBox="0 0 24 24"><path d="M4 10v4h3l5 4V6l-5 4zM16 10l5 5M21 10l-5 5"/></symbol><symbol id="i-globe" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/></symbol><symbol id="i-archive" viewBox="0 0 24 24"><path d="M3 8l9-5 9 5v8l-9 5-9-5zM3 8l9 5 9-5M12 13v8"/></symbol><symbol id="i-image" viewBox="0 0 24 24"><path d="M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4M9 9h.01"/></symbol><symbol id="i-program" viewBox="0 0 24 24"><path d="M5 4h14v16H5zM9 9l-2 3 2 3M15 9l2 3-2 3"/></symbol><symbol id="i-document" viewBox="0 0 24 24"><path d="M7 3h7l4 4v14H7zM14 3v4h4M10 12h5M10 16h5"/></symbol><symbol id="i-media" viewBox="0 0 24 24"><path d="M5 4l14 8-14 8z"/></symbol><symbol id="i-bookmark" viewBox="0 0 24 24"><path d="M7 3h10v18l-5-4-5 4z"/></symbol><symbol id="i-history" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 1 3 6.7M3 12H8M3 7v5h5M12 7v5l3 2"/></symbol><symbol id="i-sync" viewBox="0 0 24 24"><path d="M20 8A8 8 0 0 0 5.6 5.6L4 7M4 3v4h4M4 16a8 8 0 0 0 14.4 2.4L20 17M20 21v-4h-4"/></symbol><symbol id="i-private" viewBox="0 0 24 24"><path d="M4 15c2-6 5-9 8-9s6 3 8 9c-2 1-4 1-6 0l-2 2-2-2c-2 1-4 1-6 0zM9 13h.01M15 13h.01"/></symbol><symbol id="i-star" viewBox="0 0 24 24"><path d="M12 3l2.7 5.6 6.1.8-4.5 4.2 1.1 6L12 16.7 6.6 19.6l1.1-6L3.2 9.4l6.1-.8z"/></symbol><symbol id="i-paw" viewBox="0 0 24 24"><path d="M12 13c3.2 0 6 2.4 6 5 0 1.7-1.3 3-3 3-1 0-1.8-.4-3-.4s-2 .4-3 .4c-1.7 0-3-1.3-3-3 0-2.6 2.8-5 6-5zM5.5 10a1.8 1.8 0 1 0 0-3.6 1.8 1.8 0 0 0 0 3.6zM9.5 7.5a1.9 1.9 0 1 0 0-3.8 1.9 1.9 0 0 0 0 3.8zM14.5 7.5a1.9 1.9 0 1 0 0-3.8 1.9 1.9 0 0 0 0 3.8zM18.5 10a1.8 1.8 0 1 0 0-3.6 1.8 1.8 0 0 0 0 3.6z"/></symbol><symbol id="i-briefcase" viewBox="0 0 24 24"><path d="M3 8h18v12H3zM9 8V5h6v3M3 13h18M12 12v3"/></symbol><symbol id="i-cart" viewBox="0 0 24 24"><path d="M3 4h2l2.4 12h10.4l2-8H7M9 20h.01M17 20h.01"/></symbol><symbol id="i-containers" viewBox="0 0 24 24"><path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z"/></symbol><symbol id="i-shred" viewBox="0 0 24 24"><path d="M6 3h12v6H6zM6 9v3M10 9v6M14 9v3M18 9v6M8 15v4M12 15v6M16 15v4"/></symbol><symbol id="i-extension" viewBox="0 0 24 24"><path d="M10 3a2 2 0 0 1 4 0v2h5v5h-2a2 2 0 1 0 0 4h2v5h-5v-2a2 2 0 1 0-4 0v2H5v-5h2a2 2 0 1 0 0-4H5V5h5z"/></symbol><symbol id="i-other" viewBox="0 0 24 24"><path d="M12 5a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM12 9h.01M12 12v4"/></symbol></defs></svg>
+
+/* PAW-02 slide-over panels, app menu, popover, settings */
+#slideover{height:100%;overflow-y:auto;background:var(--mp-surface-1);border-left:1px solid var(--mp-border);padding:20px 22px}
+#downloadVault{border-top:2px solid var(--mp-accent)}
+.mp-seg{display:flex;gap:2px;background:var(--mp-surface-2);border:1px solid var(--mp-border);border-radius:10px;padding:3px}
+.mp-seg button{flex:1;padding:7px 10px;border-radius:8px;color:var(--mp-text-muted);font-size:12.5px;font-weight:600}
+.mp-seg button[aria-selected=true]{background:var(--mp-raised);color:var(--mp-text);box-shadow:inset 0 0 0 1px var(--mp-border-accent)}
+.mp-seg button:focus-visible,.menuItem:focus-visible,.setNav button:focus-visible,.mp-btn:focus-visible{outline:1px solid var(--mp-accent);outline-offset:1px}
+.mp-btn{display:inline-flex;gap:6px;align-items:center;border:1px solid var(--mp-border);background:var(--mp-surface-2);color:var(--mp-text);border-radius:9px;padding:7px 11px;font-size:12.5px;font-weight:600}
+.mp-btn.primary{background:var(--mp-accent);color:var(--mp-surface-0);border-color:var(--mp-accent)}
+.mp-btn.crimson{background:var(--mp-danger-strong);color:var(--mp-on-danger);border-color:var(--mp-danger-strong)}
+.mp-badge{display:inline-flex;gap:4px;align-items:center;border:1px solid var(--mp-border-accent);color:var(--mp-accent-hi);border-radius:999px;padding:2px 8px;font-size:10.5px;font-weight:700;letter-spacing:.04em}
+#appMenu,#shieldPopover{position:absolute;top:88px;right:14px;z-index:60;background:var(--mp-surface-1);border:1px solid var(--mp-border);border-radius:16px;box-shadow:0 24px 60px rgba(0,0,0,.45);padding:14px;display:none}
+#appMenu{width:340px}#shieldPopover{width:360px}
+#appMenu.open,#shieldPopover.open{display:block}
+.menuHead{display:flex;gap:11px;align-items:center;padding:4px 4px 12px;border-bottom:1px solid var(--mp-border)}
+.menuHead .emblem{width:36px;height:36px}.menuHead b{font-size:16px}.menuHead small{display:block;color:var(--mp-text-muted);margin-top:2px}
+.updateDot{width:8px;height:8px;border-radius:50%;background:var(--good);display:none;margin-left:6px}
+.updateDot.on{display:inline-block}
+.menuLabel{color:var(--mp-accent);font-size:10.5px;font-weight:800;letter-spacing:.16em;margin:13px 4px 6px}
+.menuItem{display:flex;width:100%;align-items:center;gap:11px;padding:8px;border-radius:10px;text-align:left;font-size:13.5px}
+.menuItem:hover,.menuItem.sel{background:var(--mp-surface-2);box-shadow:inset 0 0 0 1px var(--mp-border-accent)}
+.menuItem[disabled]{opacity:.42;cursor:default}
+.iconTile{width:30px;height:30px;flex:none;display:inline-flex;align-items:center;justify-content:center;border:1px solid var(--mp-border);border-radius:9px;background:var(--mp-surface-2)}
+.menuItem kbd{margin-left:auto;color:var(--mp-text-muted);font:600 11px ui-monospace,monospace;border:1px solid var(--mp-border);border-bottom-width:2px;border-radius:6px;padding:2px 6px;background:var(--mp-surface-0)}
+.menuSep{border-top:1px solid var(--mp-border);margin-top:10px}
+.statTiles{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin:12px 0}
+.statTile{background:var(--mp-surface-2);border:1px solid var(--mp-border);border-radius:12px;padding:10px}.statTile b{font-size:19px;display:block}.statTile small{color:var(--mp-text-muted)}
+.siteRow{display:flex;justify-content:space-between;gap:10px;padding:8px 2px;border-top:1px solid var(--mp-border);font-size:12.5px}
+.protectedPill{background:var(--mp-accent);color:var(--mp-surface-0);border-radius:999px;padding:3px 10px;font-weight:800;font-size:11px}
+#settingsSurface{display:none}
+body[data-mode=settings] #settingsSurface{display:grid;grid-template-columns:240px 1fr;gap:22px}
+.setNav{display:flex;flex-direction:column;gap:3px}
+.setNav button{display:flex;gap:10px;align-items:center;text-align:left;padding:9px;border-radius:10px;color:var(--mp-text-muted);font-size:13px;font-weight:600}
+.setNav button[aria-selected=true]{background:var(--mp-surface-2);color:var(--mp-text);box-shadow:inset 0 0 0 1px var(--mp-border-accent)}
+.themePreview{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:12px 0}
+.themeCard{border:1px solid var(--mp-border);border-radius:14px;padding:14px;text-align:center;background:var(--mp-surface-1);color:var(--mp-text)}
+.themeCard .emblem{width:40px;height:40px}
+.mp-toggle{width:44px;height:24px;border-radius:999px;background:var(--mp-surface-2);border:1px solid var(--mp-border);position:relative;flex:none}
+.mp-toggle::after{content:"";position:absolute;top:2px;left:2px;width:18px;height:18px;border-radius:50%;background:var(--mp-text-muted)}
+.mp-toggle[aria-checked=true]{background:var(--mp-accent)}.mp-toggle[aria-checked=true]::after{left:22px;background:var(--mp-surface-0)}
+.setRow{display:flex;justify-content:space-between;align-items:center;gap:16px;padding:11px 0;border-top:1px solid var(--mp-border);font-size:13px}
+.shortcutGrid{display:grid;grid-template-columns:1fr auto;gap:8px 18px;font-size:13px}.shortcutGrid kbd{color:var(--mp-text-muted);font:600 11px ui-monospace,monospace}
+body[data-mode=downloads] #slideover> :not(#downloadVault):not(#downloadsBox):not(#videoPop){display:none}
+body[data-mode=settings] #slideover> :not(#settingsSurface){display:none}
+body[data-mode=shield] #slideover> :not(.shieldLegacy){display:none}
+body[data-mode=tools] #slideover> :not(#toolsHead):not(#libraryBox):not(#reportBox):not(#toolPanel){display:none}
+#toolsHead{display:none}
+body[data-mode=tools] #toolsHead{display:flex}
+body[data-mode=tools][data-tools-view=library] #reportBox,body[data-mode=tools][data-tools-view=library] #toolPanel{display:none}
+body[data-mode=tools][data-tools-view=report] #libraryBox,body[data-mode=tools][data-tools-view=report] #toolPanel{display:none}
+body[data-mode=tools][data-tools-view=tool] #libraryBox,body[data-mode=tools][data-tools-view=tool] #reportBox{display:none}
+body[data-mode=tools] #toolPanel{display:none}
+body[data-mode=tools] #toolPanel.on{display:block}
+.setSection{display:none}
+body[data-set-section=appearance] [data-set-section=appearance],
+body[data-set-section=privacy] [data-set-section=privacy],
+body[data-set-section=downloads] [data-set-section=downloads],
+body[data-set-section=permissions] [data-set-section=permissions],
+body[data-set-section=security] [data-set-section=security],
+body[data-set-section=shortcuts] [data-set-section=shortcuts],
+body[data-set-section=extensions] [data-set-section=extensions],
+body[data-set-section=containers] [data-set-section=containers]{display:block}
+#settingsBox .legacyDup{display:none}
+.dlBadges{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0}.resumeLine{color:var(--mp-accent-hi);font-size:12px;font-weight:600}
+body[data-mode=downloads] #slideover{width:600px;max-width:100%;margin-left:auto}
+body[data-mode=settings] #slideover{width:1100px;max-width:100%;margin-left:auto}
+body[data-mode=shield] #slideover{width:360px;max-width:100%;margin-left:auto}
+body[data-mode=tools] #slideover{width:560px;max-width:100%;margin-left:auto}
+#dlGraph{width:100%;height:54px}
+#findBar{display:none;align-items:center;gap:8px;margin-top:8px;padding:8px 10px;background:var(--mp-surface-2);border:1px solid var(--mp-border);border-radius:12px}
+#findBar.on{display:flex}
+#findBar input{flex:1;min-width:0;background:var(--mp-input);border:1px solid var(--mp-border);border-radius:9px;padding:7px 10px;color:var(--mp-text);outline:0}
+#findCount{color:var(--mp-text-muted);font-size:12px;min-width:52px;text-align:right}
+#shellToast{display:none;margin-top:8px;font-size:12.5px;color:var(--mp-accent-hi)}
+#shellToast.on{display:block}
+#siteClearConfirm{display:none;margin-top:10px;border:1px solid var(--mp-danger);border-radius:12px;padding:10px;font-size:12.5px;color:var(--mp-text)}
+#siteClearConfirm.on{display:block}
+#siteClearConfirm .row{display:flex;gap:7px;margin-top:8px}
+#copyUrl.copied{color:var(--mp-accent)}
+</style></head><body data-set-section="appearance" data-tools-view=""><svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs><symbol id="mewpaw-vault-paw" viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M32 4l22 8v18c0 14-9 24-22 30C19 54 10 44 10 30V12z"/><path d="M32 10l16 6v14c0 10-6.5 17.5-16 22C22.5 47.5 16 40 16 30V16z" stroke-width="1"/><ellipse cx="32" cy="40" rx="9" ry="7"/><circle cx="20" cy="30" r="3.2"/><circle cx="27" cy="24" r="3.4"/><circle cx="37" cy="24" r="3.4"/><circle cx="44" cy="30" r="3.2"/></symbol><symbol id="mp-icon-back" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></symbol><symbol id="mp-icon-forward" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></symbol><symbol id="mp-icon-reload" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 3v5h-5"/></symbol><symbol id="mp-icon-home" viewBox="0 0 24 24"><path d="M4 11l8-7 8 7M6 10v10h12V10M10 20v-6h4v6"/></symbol><symbol id="mp-icon-new-tab" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14M4 4h16v16H4z"/></symbol><symbol id="mp-icon-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol><symbol id="mp-icon-shield" viewBox="0 0 24 24"><path d="M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6zM9 12l2 2 4-4"/></symbol><symbol id="mp-icon-vault-lock" viewBox="0 0 24 24"><path d="M7 11V8a5 5 0 0 1 10 0v3M6 11h12v10H6zM12 15v2"/></symbol><symbol id="mp-icon-download" viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></symbol><symbol id="mp-icon-pause" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></symbol><symbol id="mp-icon-resume" viewBox="0 0 24 24"><path d="M7 4l13 8-13 8z"/></symbol><symbol id="mp-icon-retry" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 3v5h-5"/></symbol><symbol id="mp-icon-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol><symbol id="mp-icon-copy" viewBox="0 0 24 24"><path d="M9 9h11v11H9zM5 15H4V4h11v1"/></symbol><symbol id="mp-icon-search" viewBox="0 0 24 24"><path d="M11 5a6 6 0 1 0 0 12 6 6 0 0 0 0-12zM15.5 15.5L21 21"/></symbol><symbol id="mp-icon-app-menu" viewBox="0 0 24 24"><path d="M5 7h14M5 12h14M5 17h14"/></symbol><symbol id="mp-icon-settings" viewBox="0 0 24 24"><path d="M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/></symbol><symbol id="mp-icon-extensions" viewBox="0 0 24 24"><path d="M10 3a2 2 0 0 1 4 0v2h5v5h-2a2 2 0 1 0 0 4h2v5h-5v-2a2 2 0 1 0-4 0v2H5v-5h2a2 2 0 1 0 0-4H5V5h5z"/></symbol><symbol id="mp-icon-containers" viewBox="0 0 24 24"><path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z"/></symbol><symbol id="mp-icon-history" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 1 3 6.7M3 12H8M3 7v5h5M12 7v5l3 2"/></symbol><symbol id="mp-icon-bookmarks" viewBox="0 0 24 24"><path d="M7 3h10v18l-5-4-5 4z"/></symbol><symbol id="mp-icon-private" viewBox="0 0 24 24"><path d="M4 15c2-6 5-9 8-9s6 3 8 9c-2 1-4 1-6 0l-2 2-2-2c-2 1-4 1-6 0zM9 13h.01M15 13h.01"/></symbol><symbol id="mp-icon-theme-sync" viewBox="0 0 24 24"><path d="M20 8A8 8 0 0 0 5.6 5.6L4 7M4 3v4h4M4 16a8 8 0 0 0 14.4 2.4L20 17M20 21v-4h-4"/></symbol><symbol id="mp-icon-fingerprint" viewBox="0 0 24 24"><path d="M6 6a8 8 0 0 1 12 6c0 3-.5 5-1.5 7M4 10a8 8 0 0 1 1-3M8 10a5 5 0 0 1 8 2c0 3-.5 6-2 8M12 10v4c0 3-.7 5-2 7"/></symbol><symbol id="mp-icon-webrtc" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/></symbol><symbol id="mp-icon-globe" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18"/></symbol><symbol id="mp-icon-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14"/></symbol><symbol id="mp-icon-keyboard" viewBox="0 0 24 24"><path d="M3 6h18v12H3zM7 10h.01M11 10h.01M15 10h.01M7 14h10"/></symbol><symbol id="mp-icon-check" viewBox="0 0 24 24"><path d="M5 12l5 5L20 7"/></symbol><symbol id="mp-icon-star" viewBox="0 0 24 24"><path d="M12 3l2.7 5.6 6.1.8-4.5 4.2 1.1 6L12 16.7 6.6 19.6l1.1-6L3.2 9.4l6.1-.8z"/></symbol><symbol id="mp-icon-rail" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></symbol><symbol id="i-rail" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></symbol><symbol id="i-back" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></symbol><symbol id="i-forward" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></symbol><symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 3v5h-5"/></symbol><symbol id="i-lock" viewBox="0 0 24 24"><path d="M7 11V8a5 5 0 0 1 10 0v3M6 11h12v10H6zM12 15v2"/></symbol><symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6zM9 12l2 2 4-4"/></symbol><symbol id="i-settings" viewBox="0 0 24 24"><path d="M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM19 12a7 7 0 0 0-.1-1.2l2-1.6-2-3.4-2.4 1a7 7 0 0 0-2-1.2L14 3h-4l-.5 2.6a7 7 0 0 0-2 1.2l-2.4-1-2 3.4 2 1.6A7 7 0 0 0 5 12c0 .4 0 .8.1 1.2l-2 1.6 2 3.4 2.4-1a7 7 0 0 0 2 1.2L10 21h4l.5-2.6a7 7 0 0 0 2-1.2l2.4 1 2-3.4-2-1.6c.1-.4.1-.8.1-1.2z"/></symbol><symbol id="i-menu" viewBox="0 0 24 24"><path d="M5 12h.01M12 12h.01M19 12h.01"/></symbol><symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol><symbol id="i-chevron-up" viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></symbol><symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol><symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol><symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z"/></symbol><symbol id="i-cookie" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-9-9c0 2 1.5 3 3 3s2 1 2 2.5S18 11 19.5 11c.8 0 1.5.4 1.5 1zM8.5 10h.01M12 16h.01M15.5 14h.01"/></symbol><symbol id="i-fingerprint" viewBox="0 0 24 24"><path d="M6 6a8 8 0 0 1 12 6c0 3-.5 5-1.5 7M4 10a8 8 0 0 1 1-3M8 10a5 5 0 0 1 8 2c0 3-.5 6-2 8M12 10v4c0 3-.7 5-2 7"/></symbol><symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12l5 5L20 7"/></symbol><symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 3L2 20h20zM12 10v5M12 18h.01"/></symbol><symbol id="i-send" viewBox="0 0 24 24"><path d="M22 2L11 13M22 2l-7 20-4-9-9-4z"/></symbol><symbol id="i-key" viewBox="0 0 24 24"><path d="M14 10a4 4 0 1 0-4 4c.5 0 1-.1 1.4-.4L13 15h3v3h3v-3l-3.6-3.6c.3-.4.6-.9.6-1.4zM8 10h.01"/></symbol><symbol id="i-vault" viewBox="0 0 24 24"><path d="M5 3h14v18H5zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM12 9V7M12 17v-2M9 12H7M17 12h-2"/></symbol><symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></symbol><symbol id="i-video" viewBox="0 0 24 24"><path d="M3 6h13v12H3zM16 10l5-3v10l-5-3"/></symbol><symbol id="i-audio" viewBox="0 0 24 24"><path d="M9 18V6l10-2v11M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM19 15a3 3 0 1 1-6 0 3 3 0 0 1 6 0z"/></symbol><symbol id="i-captions" viewBox="0 0 24 24"><path d="M3 5h18v14H3zM7 12h4M13 12h4M7 16h7"/></symbol><symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4l13 8-13 8z"/></symbol><symbol id="i-pause" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></symbol><symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14M10 11v6M14 11v6"/></symbol><symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol><symbol id="i-file" viewBox="0 0 24 24"><path d="M7 3h7l4 4v14H7zM14 3v4h4"/></symbol><symbol id="i-copy" viewBox="0 0 24 24"><path d="M9 9h11v11H9zM5 15H4V4h11v1"/></symbol><symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-2 2M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l2-2"/></symbol><symbol id="i-hash" viewBox="0 0 24 24"><path d="M9 3L7 21M17 3l-2 18M4 8h17M3 16h17"/></symbol><symbol id="i-search" viewBox="0 0 24 24"><path d="M11 5a6 6 0 1 0 0 12 6 6 0 0 0 0-12zM15.5 15.5L21 21"/></symbol><symbol id="i-filter" viewBox="0 0 24 24"><path d="M4 5h16l-6 7v5l-4 2v-7z"/></symbol><symbol id="i-sort" viewBox="0 0 24 24"><path d="M7 4v13M4 14l3 3 3-3M17 20V7M14 10l3-3 3 3"/></symbol><symbol id="i-clock" viewBox="0 0 24 24"><path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2"/></symbol><symbol id="i-graph" viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></symbol><symbol id="i-import" viewBox="0 0 24 24"><path d="M12 15V3M7 8l5-5 5 5M5 21h14"/></symbol><symbol id="i-export" viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></symbol><symbol id="i-mirror" viewBox="0 0 24 24"><path d="M8 7h11M15 3l4 4-4 4M16 17H5M9 13l-4 4 4 4"/></symbol><symbol id="i-bell" viewBox="0 0 24 24"><path d="M18 16v-5a6 6 0 1 0-12 0v5l-2 3h16zM10 21a2 2 0 0 0 4 0"/></symbol><symbol id="i-eyedropper" viewBox="0 0 24 24"><path d="M14 4l6 6-9 9H5v-6zM12 6l6 6M5 19l-2 2"/></symbol><symbol id="i-osint" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/></symbol><symbol id="i-network" viewBox="0 0 24 24"><path d="M4 18V8M10 18V4M16 18v-8M21 18H3"/></symbol><symbol id="i-screenshot" viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4zM12 16a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7z"/></symbol><symbol id="i-magnifier" viewBox="0 0 24 24"><path d="M11 5a6 6 0 1 0 4 10l5 5M11 8v6M8 11h6"/></symbol><symbol id="i-reader" viewBox="0 0 24 24"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6"/></symbol><symbol id="i-agent" viewBox="0 0 24 24"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9z"/></symbol><symbol id="i-update" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 3v5h-5M12 8v8M8 12l4 4 4-4"/></symbol><symbol id="i-sound" viewBox="0 0 24 24"><path d="M4 10v4h3l5 4V6l-5 4zM16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11"/></symbol><symbol id="i-mute" viewBox="0 0 24 24"><path d="M4 10v4h3l5 4V6l-5 4zM16 10l5 5M21 10l-5 5"/></symbol><symbol id="i-globe" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/></symbol><symbol id="i-archive" viewBox="0 0 24 24"><path d="M3 8l9-5 9 5v8l-9 5-9-5zM3 8l9 5 9-5M12 13v8"/></symbol><symbol id="i-image" viewBox="0 0 24 24"><path d="M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4M9 9h.01"/></symbol><symbol id="i-program" viewBox="0 0 24 24"><path d="M5 4h14v16H5zM9 9l-2 3 2 3M15 9l2 3-2 3"/></symbol><symbol id="i-document" viewBox="0 0 24 24"><path d="M7 3h7l4 4v14H7zM14 3v4h4M10 12h5M10 16h5"/></symbol><symbol id="i-media" viewBox="0 0 24 24"><path d="M5 4l14 8-14 8z"/></symbol><symbol id="i-bookmark" viewBox="0 0 24 24"><path d="M7 3h10v18l-5-4-5 4z"/></symbol><symbol id="i-history" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 1 3 6.7M3 12H8M3 7v5h5M12 7v5l3 2"/></symbol><symbol id="i-sync" viewBox="0 0 24 24"><path d="M20 8A8 8 0 0 0 5.6 5.6L4 7M4 3v4h4M4 16a8 8 0 0 0 14.4 2.4L20 17M20 21v-4h-4"/></symbol><symbol id="i-private" viewBox="0 0 24 24"><path d="M4 15c2-6 5-9 8-9s6 3 8 9c-2 1-4 1-6 0l-2 2-2-2c-2 1-4 1-6 0zM9 13h.01M15 13h.01"/></symbol><symbol id="i-star" viewBox="0 0 24 24"><path d="M12 3l2.7 5.6 6.1.8-4.5 4.2 1.1 6L12 16.7 6.6 19.6l1.1-6L3.2 9.4l6.1-.8z"/></symbol><symbol id="i-paw" viewBox="0 0 24 24"><path d="M12 13c3.2 0 6 2.4 6 5 0 1.7-1.3 3-3 3-1 0-1.8-.4-3-.4s-2 .4-3 .4c-1.7 0-3-1.3-3-3 0-2.6 2.8-5 6-5zM5.5 10a1.8 1.8 0 1 0 0-3.6 1.8 1.8 0 0 0 0 3.6zM9.5 7.5a1.9 1.9 0 1 0 0-3.8 1.9 1.9 0 0 0 0 3.8zM14.5 7.5a1.9 1.9 0 1 0 0-3.8 1.9 1.9 0 0 0 0 3.8zM18.5 10a1.8 1.8 0 1 0 0-3.6 1.8 1.8 0 0 0 0 3.6z"/></symbol><symbol id="i-briefcase" viewBox="0 0 24 24"><path d="M3 8h18v12H3zM9 8V5h6v3M3 13h18M12 12v3"/></symbol><symbol id="i-cart" viewBox="0 0 24 24"><path d="M3 4h2l2.4 12h10.4l2-8H7M9 20h.01M17 20h.01"/></symbol><symbol id="i-containers" viewBox="0 0 24 24"><path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z"/></symbol><symbol id="i-shred" viewBox="0 0 24 24"><path d="M6 3h12v6H6zM6 9v3M10 9v6M14 9v3M18 9v6M8 15v4M12 15v6M16 15v4"/></symbol><symbol id="i-extension" viewBox="0 0 24 24"><path d="M10 3a2 2 0 0 1 4 0v2h5v5h-2a2 2 0 1 0 0 4h2v5h-5v-2a2 2 0 1 0-4 0v2H5v-5h2a2 2 0 1 0 0-4H5V5h5z"/></symbol><symbol id="i-other" viewBox="0 0 24 24"><path d="M12 5a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM12 9h.01M12 12v4"/></symbol></defs></svg>
 
 <section class="panel" id="p-top"><div id="top">
  <div id="tabs"></div>
@@ -196,7 +269,7 @@ body[data-rail-collapsed=true] #tabRail{display:none}
   <button class="nav" onclick="send('forward')" title="Forward" aria-label="Forward"><svg class="ic" aria-hidden="true"><use href="#mp-icon-forward"/></svg></button>
   <button class="nav" onclick="send('reload')" title="Reload" aria-label="Reload"><svg class="ic" aria-hidden="true"><use href="#mp-icon-reload"/></svg></button>
   <div id="addr"><span class="lock" title="Connection"><svg class="ic sm" aria-hidden="true"><use href="#mp-icon-vault-lock"/></svg></span><span class="internalBadge" id="internalBadge" style="display:none">MEWPAW</span><input id="url" spellcheck="false" placeholder="Search or enter address"><button class="nav" id="copyUrl" title="Copy URL" aria-label="Copy URL"><svg class="ic sm" aria-hidden="true"><use href="#mp-icon-copy"/></svg></button></div>
-  <button id="shieldPill" onclick="send('shield')"><svg class="ic" aria-hidden="true"><use href="#mp-icon-shield"/></svg> PawShield <b id="pillScore">–</b></button>
+  <button id="shieldPill" data-popover="shield" aria-haspopup="true"><svg class="ic" aria-hidden="true"><use href="#mp-icon-shield"/></svg> PawShield <b id="pillScore">–</b></button>
   <div class="dots" title="Theme"><button data-t="obsidian-gold" aria-label="Obsidian Gold"></button><button data-t="brushed-titanium" aria-label="Brushed Titanium"></button><button data-t="porcelain-pearl" aria-label="Porcelain Pearl"></button><button data-t="emerald-vault" aria-label="Emerald Vault"></button></div>
   <button class="nav" id="starBtn" onclick="send('lib-bookmark-toggle|Bookmarks')" title="Bookmark this page" aria-label="Bookmark this page"><svg class="ic" aria-hidden="true"><use href="#mp-icon-star"/></svg></button>
   <button class="nav" onclick="send('library-open')" title="Bookmarks, history and sync" aria-label="Library"><svg class="ic" aria-hidden="true"><use href="#mp-icon-bookmarks"/></svg></button>
@@ -204,9 +277,52 @@ body[data-rail-collapsed=true] #tabRail{display:none}
   <button class="nav" onclick="send('extensions-open')" title="Extensions" aria-label="Extensions"><svg class="ic" aria-hidden="true"><use href="#mp-icon-extensions"/></svg></button>
   <button class="nav" onclick="send('downloads-open')" title="Downloads" aria-label="Downloads"><svg class="ic" aria-hidden="true"><use href="#mp-icon-download"/></svg><span class="badge" id="dlBadge"></span></button>
   <button class="nav" onclick="send('settings-open')" title="Settings" aria-label="Settings"><svg class="ic" aria-hidden="true"><use href="#mp-icon-settings"/></svg></button>
-  <button class="nav" id="dockToggle" aria-pressed="true" title="Hide tool dock (Ctrl+Shift+D)" aria-label="Toggle tool dock" onclick="toggleDock()"><svg class="ic" aria-hidden="true"><use href="#i-chevron-down"/></svg></button>
+  <button class="nav" id="appMenuBtn" aria-haspopup="menu" aria-expanded="false" title="App menu" aria-label="App menu"><svg class="ic" aria-hidden="true"><use href="#mp-icon-app-menu"/></svg></button>
   
- </div><div id="suggest" style="display:none"></div></div>
+ </div>
+ <div id="findBar" role="search" aria-label="Find in page">
+  <svg class="ic sm" aria-hidden="true"><use href="#mp-icon-search"/></svg>
+  <input id="findInput" type="search" placeholder="Find in page" autocomplete="off" spellcheck="false">
+  <span id="findCount">0/0</span>
+  <button class="nav" id="findPrev" title="Previous match" aria-label="Previous match"><svg class="ic sm" aria-hidden="true"><use href="#mp-icon-back"/></svg></button>
+  <button class="nav" id="findNext" title="Next match" aria-label="Next match"><svg class="ic sm" aria-hidden="true"><use href="#mp-icon-forward"/></svg></button>
+  <button class="nav" id="findClose" title="Close find" aria-label="Close find"><svg class="ic sm" aria-hidden="true"><use href="#mp-icon-close"/></svg></button>
+ </div>
+ <div id="shellToast" role="status" aria-live="polite"></div>
+ <div id="suggest" style="display:none"></div></div>
+
+<div id="appMenu" role="menu" aria-label="MewPaw app menu">
+ <div class="menuHead"><svg class="emblem" viewBox="0 0 64 64" aria-hidden="true"><use href="#mewpaw-vault-paw"/></svg><div><b>MewPaw</b><span class="updateDot" id="menuUpdateDot" title="Update status"></span><small>Version <span id="menuVersion">0.1.0</span> · <span id="menuUpdate">Up to date</span></small></div></div>
+ <div class="menuLabel">BROWSE</div>
+ <button class="menuItem" role="menuitem" data-send="newtab"><span class="iconTile"><svg class="ic" aria-hidden="true"><use href="#mp-icon-new-tab"/></svg></span>New tab<kbd>Ctrl+T</kbd></button>
+ <button class="menuItem" role="menuitem" data-send="newprivate"><span class="iconTile"><svg class="ic" aria-hidden="true"><use href="#mp-icon-private"/></svg></span>New private tab<kbd>Ctrl+Shift+N</kbd></button>
+ <button class="menuItem" role="menuitem" data-send="library-open"><span class="iconTile"><svg class="ic" aria-hidden="true"><use href="#mp-icon-history"/></svg></span>History &amp; bookmarks<kbd>Ctrl+H</kbd></button>
+ <button class="menuItem" role="menuitem" data-menu-action="rail"><span class="iconTile"><svg class="ic" aria-hidden="true"><use href="#mp-icon-rail"/></svg></span>Toggle tab rail<kbd>Ctrl+B</kbd></button>
+ <div class="menuSep"></div><div class="menuLabel">MEWPAW TOOLS</div>
+ <button class="menuItem" role="menuitem" data-send="downloads-open"><span class="iconTile"><svg class="ic" aria-hidden="true"><use href="#mp-icon-download"/></svg></span>Download Vault<kbd>Ctrl+J</kbd></button>
+ <button class="menuItem" role="menuitem" data-menu-action="shield"><span class="iconTile"><svg class="ic" aria-hidden="true"><use href="#mp-icon-shield"/></svg></span>PawShield</button>
+ <button class="menuItem" role="menuitem" data-send="extensions-open"><span class="iconTile"><svg class="ic" aria-hidden="true"><use href="#mp-icon-extensions"/></svg></span>Extensions</button>
+ <button class="menuItem" role="menuitem" data-send="containers-open"><span class="iconTile"><svg class="ic" aria-hidden="true"><use href="#mp-icon-containers"/></svg></span>Containers</button>
+ <button class="menuItem" role="menuitem" data-send="tool|eyedropper"><span class="iconTile"><svg class="ic" aria-hidden="true"><use href="#mp-icon-search"/></svg></span>Eyedropper &amp; tools</button>
+ <button class="menuItem" role="menuitem" data-send="report-open"><span class="iconTile"><svg class="ic" aria-hidden="true"><use href="#mp-icon-check"/></svg></span>Report a problem</button>
+ <div class="menuSep"></div><div class="menuLabel">SYSTEM</div>
+ <button class="menuItem" role="menuitem" data-send="settings-open"><span class="iconTile"><svg class="ic" aria-hidden="true"><use href="#mp-icon-settings"/></svg></span>Settings<kbd>Ctrl+,</kbd></button>
+ <button class="menuItem" role="menuitem" disabled aria-disabled="true"><span class="iconTile"><svg class="ic" aria-hidden="true"><use href="#mp-icon-vault-lock"/></svg></span>Vault (open from Settings)</button>
+ <button class="menuItem" role="menuitem" data-send="quit"><span class="iconTile"><svg class="ic" aria-hidden="true"><use href="#mp-icon-close"/></svg></span>Quit MewPaw<kbd>Ctrl+Q</kbd></button>
+</div>
+<div id="shieldPopover" role="dialog" aria-label="PawShield">
+ <div class="menuHead"><svg class="emblem" viewBox="0 0 64 64" aria-hidden="true"><use href="#mewpaw-vault-paw"/></svg><div><b>PawShield</b><small id="popHost">This site</small></div><span class="protectedPill" style="margin-left:auto">Protected</span></div>
+ <div class="statTiles"><div class="statTile"><b id="popBlocked">0</b><small>Trackers blocked</small></div><div class="statTile"><b id="popScore">–</b><small>Shield score</small></div><div class="statTile"><b id="popRules">0</b><small>Filter rules</small></div></div>
+ <div class="siteRow"><span>Tracking protection</span><b id="popTracking">On</b></div>
+ <div class="siteRow"><span>Fingerprinting</span><b id="popFinger">Protected</b></div>
+ <div class="siteRow"><span>Cookies</span><b>Protected</b></div>
+ <div class="row" style="margin-top:14px"><button class="mp-btn primary" id="copyShieldReport"><svg class="ic sm" aria-hidden="true"><use href="#mp-icon-copy"/></svg>Copy Shield Report</button>
+ <button class="mp-btn crimson" data-send="clear-site-data"><svg class="ic sm" aria-hidden="true"><use href="#mp-icon-trash"/></svg>Clear Site Data</button></div>
+ <div id="siteClearConfirm"><b>Clear site data?</b><p id="siteClearText">Cookies, storage and history for this site are wiped, and the HTTP cache for this container is cleared.</p>
+  <div class="row"><button class="mp-btn crimson" data-send="shred-confirm">Yes, clear site data</button>
+  <button class="mp-btn" data-send="shred-cancel">Cancel</button></div></div>
+ <p id="shieldCopyMsg" style="font-size:12px;color:var(--mp-text-muted);margin-top:8px"></p>
+</div>
 <div id="chromeBody">
  <aside id="tabRail" aria-label="Vertical tab rail">
   <div class="railHead"><span>Tabs</span><button id="railCollapseBtn" title="Collapse rail (Ctrl+B)">Ctrl+B</button></div>
@@ -223,8 +339,82 @@ body[data-rail-collapsed=true] #tabRail{display:none}
  <div class="stGroup"><span id="statusLayout">Horizontal</span><span>·</span><span id="statusTheme">Obsidian Gold</span></div>
 </footer></section>
 
-<section class="panel" id="p-sidebar"><div id="sidebar">
- <div class="sb-head"><svg class="emblem" viewBox="0 0 64 64" aria-hidden="true"><use href="#mewpaw-vault-paw"/></svg><div><h2>PawShield</h2><p>Privacy Report · <span id="host">—</span></p></div></div>
+<section class="panel" id="p-panel"><div id="slideover">
+ 
+<div id="downloadVault">
+ <div class="menuHead"><svg class="emblem" viewBox="0 0 64 64" aria-hidden="true"><use href="#mewpaw-vault-paw"/></svg><div><b>Download Vault</b><small>Resumable, verified, quarantined until clean</small></div>
+ <button class="mp-btn" data-send="panel-close" style="margin-left:auto"><svg class="ic sm" aria-hidden="true"><use href="#mp-icon-close"/></svg>Close</button></div>
+ <div class="mp-seg" role="tablist" aria-label="Download filter" style="margin:14px 0">
+  <button role="tab" aria-selected="true" data-dl-seg="">All</button><button role="tab" aria-selected="false" data-dl-seg="active">Active</button><button role="tab" aria-selected="false" data-dl-seg="paused">Paused</button><button role="tab" aria-selected="false" data-dl-seg="done">Completed</button></div>
+</div>
+<div class="menuHead" id="toolsHead"><svg class="emblem" viewBox="0 0 64 64" aria-hidden="true"><use href="#mewpaw-vault-paw"/></svg><div><b id="toolsHeadTitle">Tools</b><small>History, library, reports and tool output</small></div>
+ <button class="mp-btn" data-send="panel-close" style="margin-left:auto"><svg class="ic sm" aria-hidden="true"><use href="#mp-icon-close"/></svg>Close</button></div>
+<div id="settingsSurface">
+ <nav class="setNav" aria-label="Settings">
+  <div class="menuHead"><svg class="emblem" viewBox="0 0 64 64" aria-hidden="true"><use href="#mewpaw-vault-paw"/></svg><div><b>Settings</b><small>Same on every OS</small></div></div>
+  <button aria-selected="true" data-set-nav="appearance"><span class="iconTile"><svg class="ic" aria-hidden="true"><use href="#mp-icon-theme-sync"/></svg></span>Appearance &amp; Theme Sync</button>
+  <button aria-selected="false" data-set-nav="privacy"><span class="iconTile"><svg class="ic" aria-hidden="true"><use href="#mp-icon-shield"/></svg></span>Privacy &amp; PawShield</button>
+  <button aria-selected="false" data-set-nav="downloads"><span class="iconTile"><svg class="ic" aria-hidden="true"><use href="#mp-icon-download"/></svg></span>Downloads &amp; Storage</button>
+  <button aria-selected="false" data-set-nav="permissions"><span class="iconTile"><svg class="ic" aria-hidden="true"><use href="#mp-icon-vault-lock"/></svg></span>Permissions</button>
+  <button aria-selected="false" data-set-nav="security"><span class="iconTile"><svg class="ic" aria-hidden="true"><use href="#mp-icon-globe"/></svg></span>Security &amp; Encrypted DNS</button>
+  <button aria-selected="false" data-set-nav="shortcuts"><span class="iconTile"><svg class="ic" aria-hidden="true"><use href="#mp-icon-keyboard"/></svg></span>Keyboard Shortcuts</button>
+  <button aria-selected="false" data-set-nav="extensions"><span class="iconTile"><svg class="ic" aria-hidden="true"><use href="#mp-icon-extensions"/></svg></span>Extensions</button>
+  <button aria-selected="false" data-set-nav="containers"><span class="iconTile"><svg class="ic" aria-hidden="true"><use href="#mp-icon-containers"/></svg></span>Containers</button>
+  <button data-send="panel-close"><span class="iconTile"><svg class="ic" aria-hidden="true"><use href="#mp-icon-close"/></svg></span>Close settings</button>
+ </nav>
+ <div>
+  <section class="setSection" data-set-section="appearance">
+  <h2 style="font-size:22px">Appearance &amp; Theme Sync</h2>
+  <p style="color:var(--mp-text-muted);margin:6px 0 4px">Emblem and shield follow the theme everywhere.</p>
+  <div class="themePreview">
+   <div class="themeCard" data-theme="obsidian-gold"><svg class="emblem" viewBox="0 0 64 64"><use href="#mewpaw-vault-paw"/></svg><div><svg class="ic" aria-hidden="true"><use href="#mp-icon-shield"/></svg></div><b>Obsidian Gold</b><div><button class="mp-btn" data-theme-pick="obsidian-gold">Use</button></div></div>
+   <div class="themeCard" data-theme="brushed-titanium"><svg class="emblem" viewBox="0 0 64 64"><use href="#mewpaw-vault-paw"/></svg><div><svg class="ic" aria-hidden="true"><use href="#mp-icon-shield"/></svg></div><b>Brushed Titanium</b><div><button class="mp-btn" data-theme-pick="brushed-titanium">Use</button></div></div>
+   <div class="themeCard" data-theme="porcelain-pearl"><svg class="emblem" viewBox="0 0 64 64"><use href="#mewpaw-vault-paw"/></svg><div><svg class="ic" aria-hidden="true"><use href="#mp-icon-shield"/></svg></div><b>Porcelain Pearl</b><div><button class="mp-btn" data-theme-pick="porcelain-pearl">Use</button></div></div>
+   <div class="themeCard" data-theme="emerald-vault"><svg class="emblem" viewBox="0 0 64 64"><use href="#mewpaw-vault-paw"/></svg><div><svg class="ic" aria-hidden="true"><use href="#mp-icon-shield"/></svg></div><b>Emerald Vault</b><div><button class="mp-btn" data-theme-pick="emerald-vault">Use</button></div></div>
+  </div>
+  <div class="setRow"><span>Tab layout</span><span class="mp-seg" role="tablist" aria-label="Tab layout"><button aria-selected="true" data-layout-pick="horizontal">Horizontal</button><button aria-selected="false" data-layout-pick="vertical">Vertical Only</button><button aria-selected="false" data-layout-pick="hybrid">Hybrid</button></span></div>
+  <div class="setRow"><span>Sounds</span><button class="mp-toggle" id="soundsToggle" role="switch" aria-checked="true" data-send="mute" aria-label="Sounds"></button></div>
+  </section>
+  <section class="setSection" data-set-section="privacy">
+  <h2 style="font-size:22px">Privacy &amp; PawShield</h2>
+  <p style="color:var(--mp-text-muted);margin:6px 0 4px">Tracking protection, fingerprinting and private search stay on this device.</p>
+  <div class="setRow"><span>Tracking protection</span><button class="mp-toggle" id="trackingToggle" role="switch" aria-checked="true" data-send="toggle-tracking" aria-label="Tracking protection"></button></div>
+  </section>
+  <section class="setSection" data-set-section="downloads">
+  <h2 style="font-size:22px">Downloads &amp; Storage</h2>
+  <p style="color:var(--mp-text-muted);margin:6px 0 12px">The Download Vault keeps resumable, verified files. Open it to pause, resume, quarantine or copy hashes.</p>
+  <button class="mp-btn primary" data-send="downloads-open"><svg class="ic sm" aria-hidden="true"><use href="#mp-icon-download"/></svg>Open Download Vault</button>
+  </section>
+  <section class="setSection" data-set-section="permissions">
+  <h2 style="font-size:22px">Permissions</h2>
+  <p style="color:var(--mp-text-muted);margin:6px 0 12px">Camera, microphone, location and notifications are denied by PawShield unless a later prompt is added. Passkeys stay with the device.</p>
+  <div class="setRow"><span>JavaScript for this site</span><button class="mp-btn" data-send="fp-jsoff" id="permJsBtn">JavaScript off for this site</button></div>
+  <button class="mp-btn" data-send="passkey-check">Check passkey support on this page</button>
+  <p id="permPasskeyStatus" style="color:var(--mp-text-muted);font-size:12.5px;margin-top:10px"></p>
+  </section>
+  <section class="setSection" data-set-section="security">
+  <h2 style="font-size:22px">Security &amp; Encrypted DNS</h2>
+  <p style="color:var(--mp-text-muted);margin:6px 0 4px">Encrypted DNS uses DNS-over-HTTPS when the resolver supports it. Changing this needs a restart.</p>
+  <div class="setRow"><span>Encrypted DNS</span><button class="mp-toggle" id="dohToggle" role="switch" aria-checked="true" data-dns-toggle="1" aria-label="Encrypted DNS"></button></div>
+  <p id="dohStatus" style="color:var(--mp-text-muted);font-size:12.5px;margin:8px 0 12px">Encrypted DNS is on (automatic DNS-over-HTTPS).</p>
+  <button class="mp-btn" data-send="update-filters"><svg class="ic sm" aria-hidden="true"><use href="#mp-icon-shield"/></svg>Update filter list</button>
+  </section>
+  <section class="setSection" data-set-section="shortcuts">
+  <h2 style="font-size:22px">Keyboard Shortcuts</h2>
+  <div class="shortcutGrid" id="shortcutGrid"></div>
+  <p style="color:var(--mp-text-muted);font-size:12px;margin-top:10px">On macOS, Cmd replaces Ctrl. Every shortcut listed here has a real handler.</p>
+  </section>
+  <section class="setSection" data-set-section="extensions">
+  <h2 style="font-size:22px">Extensions</h2>
+  <p style="color:var(--mp-text-muted);margin:6px 0 4px">Install unpacked or packaged extensions after reviewing permissions.</p>
+  </section>
+  <section class="setSection" data-set-section="containers">
+  <h2 style="font-size:22px">Containers</h2>
+  <p style="color:var(--mp-text-muted);margin:6px 0 4px">Each container is a separate identity with its own cookies, storage and cache.</p>
+  </section>
+ </div>
+</div>
+<div class="sb-head shieldLegacy"><svg class="emblem" viewBox="0 0 64 64" aria-hidden="true"><use href="#mewpaw-vault-paw"/></svg><div><h2>PawShield</h2><p>Privacy Report · <span id="host">—</span></p></div></div>
  <div class="scoreRow"><div class="ringWrap">
    <svg width="104" height="104"><circle cx="52" cy="52" r="45" stroke="var(--panel2)" stroke-width="9" fill="none"/>
    <circle id="ring" cx="52" cy="52" r="45" stroke="var(--violet)" stroke-width="9" fill="none" stroke-linecap="round" stroke-dasharray="283" stroke-dashoffset="283"/></svg>
@@ -301,7 +491,7 @@ body[data-rail-collapsed=true] #tabRail{display:none}
   <button class="act primary" onclick="dlAdd()">Download</button></div>
 <div class="dlTools">
    <div class="row"><input id="dlSearch" placeholder="Search downloads…" oninput="renderDownloads(window._state||{})">
-   <select id="dlFilter" onchange="renderDownloads(window._state||{})"><option value="">All states</option><option>downloading</option><option>queued</option><option>paused</option><option>scheduled</option><option>quarantine</option><option>done</option><option>error</option></select>
+   <select id="dlFilter" onchange="window._dlSeg=this.value;renderDownloads(window._state||{})"><option value="">All states</option><option value="active">active</option><option>downloading</option><option>queued</option><option>paused</option><option>scheduled</option><option>quarantine</option><option>done</option><option>error</option></select>
    <select id="dlSort" onchange="renderDownloads(window._state||{})"><option value="new">Newest</option><option value="name">Name</option><option value="size">Largest</option><option value="progress">Progress</option><option value="category">Category</option></select></div>
    <div class="bulk">
     <button onclick="send('dl-bulk|pause')"><svg class="ic sm" aria-hidden="true"><use href="#mp-icon-pause"/></svg> Pause all</button>
@@ -421,16 +611,18 @@ body[data-rail-collapsed=true] #tabRail{display:none}
   <p id="searchMsg"></p>
  </div>
 <div class="vault" id="settingsBox">
-  <h4><svg class="ic" aria-hidden="true"><use href="#mp-icon-settings"/></svg> Settings</h4>
-  <p>Theme, dock, sounds and protection — same on every operating system.</p>
+  <h4><svg class="ic" aria-hidden="true"><use href="#mp-icon-vault-lock"/></svg> Backup, PIN and uninstall</h4>
+  <div class="legacyDup">
+  <p>Theme, panels, sounds and protection — same on every operating system.</p>
   <div class="row"><button class="act" data-theme-btn="obsidian-gold">Obsidian Gold</button><button class="act" data-theme-btn="brushed-titanium">Brushed Titanium</button><button class="act" data-theme-btn="porcelain-pearl">Porcelain Pearl</button><button class="act" data-theme-btn="emerald-vault">Emerald Vault</button></div><div class="row"><label>Tab layout <select id="tabLayout"><option value="horizontal">Horizontal</option><option value="vertical">Vertical Only</option><option value="hybrid">Hybrid</option></select></label></div>
-  <div class="row"><button class="act" onclick="toggleDock()"><svg class="ic sm" aria-hidden="true"><use href="#i-chevron-down"/></svg> Tool dock</button>
+  <div class="row"><button class="act" data-send="downloads-open">Download Vault</button>
   <button class="act" onclick="send('mute')"><svg class="ic sm" aria-hidden="true"><use href="#i-sound"/></svg> Sounds</button>
   <button class="act" onclick="send('downloads-open')"><svg class="ic sm" aria-hidden="true"><use href="#mp-icon-download"/></svg> Downloads</button></div>
   <div class="row"><button class="act" onclick="send('update-filters')"><svg class="ic sm" aria-hidden="true"><use href="#mp-icon-shield"/></svg> Filter list</button>
   <button class="act" onclick="send('update-check')"><svg class="ic sm" aria-hidden="true"><use href="#i-update"/></svg> Updates</button>
   <button class="act" onclick="send('passkey-check')"><svg class="ic sm" aria-hidden="true"><use href="#i-key"/></svg> Passkeys</button></div>
   <div class="row"><button class="act primary" onclick="send('report-open')"><svg class="ic sm" aria-hidden="true"><use href="#i-alert"/></svg> Report problem</button></div>
+  </div>
   <h4 style="margin-top:14px"><svg class="ic" aria-hidden="true"><use href="#mp-icon-vault-lock"/></svg> Backup &amp; uninstall</h4>
   <p id="pinStatus">Uninstall PIN: off (default)</p>
   <p>Optional security PIN: if set, uninstalling asks for it and a wrong PIN blocks the uninstaller. Stored only as a strong hash. Forgotten PIN? An OS admin can still delete files manually — the PIN stops casual uninstall, it cannot lock the owner out of their own computer.</p>
@@ -470,7 +662,6 @@ body[data-rail-collapsed=true] #tabRail{display:none}
  <button class="mute" id="muteBtn" onclick="send('mute')"></button>
 </div></section>
 
-<section class="panel" id="p-dock"><div id="dock"><div class="dockPill" id="dockPill"></div></div></section>
 
 <div id="update"><svg class="emblem" viewBox="0 0 64 64" aria-hidden="true"><use href="#mewpaw-vault-paw"/></svg> <b id="updateTitle">MewPaw update ready</b>
  <video id="updateVideo" data-src="update.webm" muted loop playsinline></video>
@@ -484,14 +675,9 @@ document.getElementById('p-'+panel).classList.add('on');
 
 function send(req){if(window.cefQuery)cefQuery({request:req,onSuccess:()=>{},onFailure:()=>{}});else console.log(req)}
 const reducedMotion=()=>matchMedia('(prefers-reduced-motion: reduce)').matches;
-function toggleDock(){send('toggle-dock|'+(reducedMotion()?'reduced':'motion'))}
-addEventListener('keydown',e=>{if(e.ctrlKey&&e.shiftKey&&e.key.toLowerCase()==='d'){e.preventDefault();toggleDock()}});
 const esc=t=>String(t).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const tools=[['extension','Extensions'],['eyedropper','Eyedropper'],['osint','OSINT'],['network','Network'],['screenshot','Screenshot'],['magnifier','Magnifier'],['reader','Reader'],['download','Downloads'],['alert','Report'],['settings','Settings']];
 const _mpMap={back:'mp-icon-back',forward:'mp-icon-forward',refresh:'mp-icon-reload',reload:'mp-icon-reload',lock:'mp-icon-vault-lock',vault:'mp-icon-vault-lock',shield:'mp-icon-shield',settings:'mp-icon-settings',menu:'mp-icon-app-menu',plus:'mp-icon-new-tab',x:'mp-icon-close',fingerprint:'mp-icon-fingerprint',check:'mp-icon-check',download:'mp-icon-download',play:'mp-icon-resume',resume:'mp-icon-resume',pause:'mp-icon-pause',trash:'mp-icon-trash',folder:'mp-icon-folder',copy:'mp-icon-copy',search:'mp-icon-search',globe:'mp-icon-globe',bookmark:'mp-icon-bookmarks',history:'mp-icon-history',sync:'mp-icon-theme-sync',private:'mp-icon-private',star:'mp-icon-star',containers:'mp-icon-containers',extension:'mp-icon-extensions',home:'mp-icon-home',retry:'mp-icon-retry',webrtc:'mp-icon-webrtc',keyboard:'mp-icon-keyboard'};
 const icon=(n,c='ic')=>`<svg class="${c}" aria-hidden="true"><use href="#${_mpMap[n]||('i-'+n)}"/></svg>`;
-document.getElementById('dockPill').innerHTML=tools.map(t=>{const act=t[0]==='download'?'downloads-open':t[0]==='settings'?'settings-open':t[0]==='extension'?'extensions-open':t[0]==='alert'?'report-open':'tool|'+t[0];return `<button class="tool" data-send="${esc(act)}">${icon(t[0])}${t[1]}</button>`;}).join('')
- +`<button class="tool" data-send="shield"><svg class="emblem" viewBox="0 0 64 64" aria-hidden="true"><use href="#mewpaw-vault-paw"/></svg>PawShield</button>`;
 const urlEl=document.getElementById('url');
 urlEl.addEventListener('keydown',e=>{if(e.key==='Enter')send('navigate|'+urlEl.value)});
 urlEl.addEventListener('input',()=>send('lib-suggest|'+encodeURIComponent(urlEl.value)));
@@ -534,7 +720,8 @@ function renderVault(){const q=(document.getElementById('vaultSearch').value||''
   (e.type==='passkey'?'':`<button data-send="vault-fill|${esc(enc(e.id))}">Fill</button>`)+
   `<button class="del" data-send="vault-delete|${esc(enc(e.id))}">Delete</button></div>`).join('')
   :'<p>No entries yet.</p>'}
-function copyText(t,label){const done=()=>{document.getElementById('dlMsg').textContent=label+' copied.'};
+function flashCopied(btn,label){if(!btn)return;const prev=btn.getAttribute('aria-label')||label||'Copy';btn.classList.add('copied');btn.setAttribute('aria-label','Copied');btn.title='Copied';clearTimeout(btn._copyT);btn._copyT=setTimeout(()=>{btn.classList.remove('copied');btn.setAttribute('aria-label',prev);btn.title=prev},1400)}
+function copyText(t,label,btn){const done=()=>{const m=document.getElementById('dlMsg');if(m)m.textContent=label+' copied.';flashCopied(btn,label)};
  if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(t).then(done).catch(()=>fallbackCopy(t,done));else fallbackCopy(t,done)}
 function fallbackCopy(t,done){const ta=document.createElement('textarea');ta.value=t;document.body.appendChild(ta);ta.select();try{document.execCommand('copy');done()}catch(e){}ta.remove()}
 function dlImport(){const t=document.getElementById('dlImport').value.trim();if(t)send('dl-import|'+enc(t));document.getElementById('dlImport').value=''}
@@ -562,9 +749,10 @@ function renderDownloads(s){
  const active=list.filter(d=>['downloading','queued','scheduled'].includes(d.status)).length;
  if(badge){badge.style.display=active?'block':'none';badge.textContent=active}
  const q=(document.getElementById('dlSearch')?.value||'').toLowerCase();
- const f=document.getElementById('dlFilter')?.value||'';
+ const f=(window._dlSeg!=null&&window._dlSeg!=='')?window._dlSeg:(document.getElementById('dlFilter')?.value||'');
  const sort=document.getElementById('dlSort')?.value||'new';
- list=list.filter(d=>(!q||(d.name+' '+d.category+' '+d.status+' '+(d.url||'')).toLowerCase().includes(q))&&(!f||d.status===f));
+ const activeStates=['downloading','queued','scheduled'];
+ list=list.filter(d=>(!q||(d.name+' '+d.category+' '+d.status+' '+(d.url||'')).toLowerCase().includes(q))&&(!f||(f==='active'||f==='downloading'?activeStates.includes(d.status):d.status===f)));
  list.sort((a,b)=>sort==='name'?a.name.localeCompare(b.name):sort==='size'?(b.total-a.total):
   sort==='category'?a.category.localeCompare(b.category)||a.name.localeCompare(b.name):
   sort==='progress'?((b.total>0?b.done/b.total:0)-(a.total>0?a.done/a.total:0)):(b.added-a.added));
@@ -580,15 +768,17 @@ function renderDownloads(s){
   if(d.status==='done')
     btns=`<button data-send="dl-open|${esc(enc(d.id))}">${icon('file','ic sm')}Open file</button>
           <button data-send="dl-open-folder|${esc(enc(d.id))}">${icon('folder','ic sm')}Open folder</button>`;
-  btns+=`<button data-copy="${esc(d.url||'')}" data-copy-label="Link">${icon('link','ic sm')}Copy link</button>`;
-  if(d.sha256)btns+=`<button data-copy="${esc(d.sha256)}" data-copy-label="SHA-256">${icon('hash','ic sm')}Copy hash</button>`;
-  btns+=`<button class="del" data-send="dl-cancel|${esc(enc(d.id))}">${icon('trash','ic sm')}Remove</button>`;
+  btns+=`<button data-copy="${esc(d.url||'')}" data-copy-label="URL">${icon('copy','ic sm')}Copy URL</button>`;
+  if(d.sha256)btns+=`<button data-copy="${esc(d.sha256)}" data-copy-label="SHA-256">${icon('copy','ic sm')}Copy SHA-256</button>`;
+  btns+=`<button class="del" data-send="dl-cancel|${esc(enc(d.id))}">${icon('close','ic sm')}Cancel</button>`;
   const eta=fmtEta(d);
   return `<div class="dlItem"><b>${icon(catIcon(d.category),'ic sm')}${esc(d.name)}</b>
    <small>${esc(d.category)} · ${esc(d.status)} · ${fmtB(d.done)}${d.total>0?' / '+fmtB(d.total)+' ('+pct+'%)':''}${d.speed?' · '+fmtB(d.speed)+'/s':''}${eta?' · <span class="eta">'+eta+'</span>':''}${d.mirrors?' · '+d.mirrors+' mirror'+(d.mirrors>1?'s':''):''}</small>
    <div class="dlBar"><i style="width:${pct}%"></i></div>
+   <div class="dlBadges">${d.rangeOk?'<span class="mp-badge">Range 206 Verified</span>':''}${d.etag?'<span class="mp-badge">ETag Locked</span>':''}${d.sha256?'<span class="mp-badge">SHA-256</span>':''}</div>
+   ${d.status!=='done'?`<div class="resumeLine">Resumes from ${fmtB(d.done)} — zero restart</div>`:''}
    ${d.verdict?`<small class="verdict-${esc(d.verdict)}">${icon(d.verdict==='clean'?'shield':'alert','ic sm')}PawShield: ${esc(d.verdict)}</small><small>${esc(d.findings)}</small><small>SHA-256 ${esc((d.sha256||'').slice(0,16))}…</small>`:''}
-   ${d.error?`<small>${esc(d.error)}</small>`:''}
+   ${d.error?`<small>${esc(d.error)}</small><button data-copy="${esc(d.error)}" data-copy-label="Error">${icon('copy','ic sm')}Copy error</button>`:''}
    ${d.status==='done'?`<small>Saved: ${esc(d.path)}</small>`:''}
    ${d.status!=='done'?`<div class="row"><input id="mirror-${esc(d.id)}" placeholder="Mirror address (fallback)" style="flex:1;min-width:0;background:var(--input);border:1px solid var(--border);border-radius:999px;padding:5px 10px;color:var(--text);font-size:11.5px"><button data-mirror="${esc(d.id)}">${icon('mirror','ic sm')}Add mirror</button></div>`:''}
    <div class="row">${btns}</div></div>`}).join('')
@@ -747,6 +937,10 @@ window.mewpawState=s=>{
  document.getElementById('cookies').textContent=s.tracking?'Protected':'Off';
  document.getElementById('finger').textContent=s.tracking?(s.fpLevel||'standard'):'Off';const fp=document.getElementById('fpStatus');if(fp)fp.textContent='Level for this site: '+(s.fpLevel||'standard')+' · everywhere: '+(s.fpGlobal||'standard')+(s.fpJsOff?' · JavaScript OFF':'');const fm=document.getElementById('fpMsg');if(fm)fm.textContent=s.fpMsg||'';const fj=document.getElementById('fpJsBtn');if(fj)fj.textContent=s.fpJsOff?'JavaScript back on for this site':'JavaScript off for this site';
  document.getElementById('toast').textContent=s.toast||'';
+ const st=document.getElementById('shellToast');
+ if(st){st.textContent=s.toast||'';st.classList.toggle('on',!!s.toast)}
+ const sbStatus=document.getElementById('statusUrl');
+ if(s.toast&&sbStatus&&panel==='top'&&!s.findOpen)sbStatus.dataset.toast=s.toast;
  const tp=document.getElementById('toolPanel');
  tp.classList.toggle('on',!!s.toolTitle);
  document.getElementById('toolTitle').textContent=s.toolTitle||'';
@@ -765,10 +959,33 @@ window.mewpawState=s=>{
  document.getElementById('sandboxStatus').textContent=s.sandbox||'Process sandbox: unknown';
   document.getElementById('updateStatus').textContent=(s.updateMsg||'Signed updates only.')+' Current version '+(s.version||'');
  const up=document.getElementById('update');
- up.classList.toggle('on',!!s.updateAvailable&&panel==='sidebar');
+ up.classList.toggle('on',!!s.updateAvailable&&panel==='panel');
  if(s.updateAvailable){document.getElementById('updateTitle').textContent='MewPaw '+s.updateVersion+' ready';
   document.getElementById('updateText').textContent=(s.updateNotes||'')+' Signature verified. Update downloads, verifies hash, and stages it — nothing installs silently.';
   const v=document.getElementById('updateVideo'); if(v.paused)v.play().catch(()=>{})}
+ if(s.panelMode)document.body.dataset.mode=s.panelMode;
+ if(s.toolsView)document.body.dataset.toolsView=s.toolsView;
+ if(s.settingsSection&&window.showSettingsSection)window.showSettingsSection(s.settingsSection);
+ const mv=document.getElementById('menuVersion');if(mv)mv.textContent=s.version||'0.1.0';
+ const mu=document.getElementById('menuUpdate');if(mu)mu.textContent=s.updateAvailable?('Update '+s.updateVersion+' ready'):'Up to date';
+ const ud=document.getElementById('menuUpdateDot');if(ud)ud.classList.toggle('on',!!s.updateAvailable);
+ const tr=document.getElementById('trackingToggle');if(tr)tr.setAttribute('aria-checked',s.tracking?'true':'false');
+ const so=document.getElementById('soundsToggle');if(so)so.setAttribute('aria-checked',s.muted?'false':'true');
+ const dh=document.getElementById('dohToggle');if(dh)dh.setAttribute('aria-checked',s.doh===false?'false':'true');
+ const ds=document.getElementById('dohStatus');if(ds)ds.textContent=s.doh===false?'Encrypted DNS is off. Restart MewPaw after changing this.':'Encrypted DNS is on (automatic DNS-over-HTTPS). Restart MewPaw after changing this.';
+ const scc=document.getElementById('siteClearConfirm');if(scc){scc.classList.toggle('on',s.shredPending==='site');const tx=document.getElementById('siteClearText');if(tx&&s.contMsg&&s.shredPending==='site')tx.textContent=s.contMsg}
+ const fb=document.getElementById('findBar');if(fb)fb.classList.toggle('on',!!s.findOpen);
+ const fc=document.getElementById('findCount');if(fc)fc.textContent=(s.findActive||0)+'/'+(s.findCount||0);
+ const fi=document.getElementById('findInput');if(fi&&s.findQuery!=null&&document.activeElement!==fi)fi.value=s.findQuery;
+ const pjs=document.getElementById('permJsBtn');if(pjs)pjs.textContent=s.fpJsOff?'JavaScript back on for this site':'JavaScript off for this site';
+ const pps=document.getElementById('permPasskeyStatus');if(pps&&s.passkeyStatus)pps.textContent=s.passkeyStatus;
+ const th=document.getElementById('toolsHeadTitle');if(th)th.textContent=s.toolsView==='library'?'History and library':s.toolsView==='report'?'Report a problem':(s.toolTitle||'Tools');
+ const ph=document.getElementById('popHost');if(ph)ph.textContent=s.host||'This site';
+ const pb=document.getElementById('popBlocked');if(pb)pb.textContent=s.blocked||0;
+ const ps2=document.getElementById('popScore');if(ps2)ps2.textContent=s.score!=null?s.score:'–';
+ const pr=document.getElementById('popRules');if(pr)pr.textContent=s.filterRules||0;
+ const pt=document.getElementById('popTracking');if(pt)pt.textContent=s.tracking?'On':'Off';
+ window._shieldReport='PawShield report\nSite: '+(s.host||'-')+'\nScore: '+s.score+'/100\nTrackers blocked: '+(s.blocked||0)+'\nFilter rules: '+(s.filterRules||0)+'\nTracking protection: '+(s.tracking?'on':'off');
  renderDownloads(s); renderLibrary(s); renderSearch(s); renderContainers(s);renderExtensions(s);
  const ag=s.agent||{};
  document.getElementById('agentStatus').textContent=ag.status||'';
@@ -791,10 +1008,6 @@ window.mewpawState=s=>{
  document.getElementById('reportDirectNote').style.display=rp.directAvailable?'block':'none';
  if(rp.preparedSeq&&rp.preparedSeq!==window._reportPreparedSeq){window._reportPreparedSeq=rp.preparedSeq;const ta=document.getElementById('reportPrepared');ta.style.display='block';ta.value=rp.prepared||'';copyPreparedReport(ta)}
  document.getElementById('muteBtn').innerHTML=icon(s.muted?'mute':'sound','ic sm')+(s.muted?' Sounds off — tap to unmute':' Sounds on — tap to mute');
- const dockOn=s.dock!==false, dt=document.getElementById('dockToggle');
- dt.setAttribute('aria-pressed',dockOn); dt.innerHTML=icon(dockOn?'chevron-down':'chevron-up');
- dt.title=(dockOn?'Hide':'Show')+' tool dock (Ctrl+Shift+D)';
- document.getElementById('dock').classList.toggle('dockHidden',!dockOn);
 };
 send('ready|'+(reducedMotion()?'reduced':'motion'));
 
@@ -807,13 +1020,13 @@ document.addEventListener('click',e=>{
  if(!el)return;
  if(el.dataset.stop)e.stopPropagation();
  if(el.dataset.send!==undefined){send(el.dataset.send);return;}
- if(el.dataset.copy!==undefined){copyText(el.dataset.copy,el.dataset.copyLabel||'Text');return;}
+ if(el.dataset.copy!==undefined){copyText(el.dataset.copy,el.dataset.copyLabel||'Text',el);return;}
  if(el.dataset.mirror!==undefined){dlMirror(el.dataset.mirror);return;}
  if(el.dataset.sug!==undefined){const it=(window._sug||[])[Number(el.dataset.sug)];if(it)send('navigate|'+it.url);return;}
  if(el.dataset.bmMove!==undefined){send('lib-bookmark-move|'+el.dataset.bmMove+'|'+enc(document.getElementById('libFolder')?.value||'Bookmarks'));return;}
 });
 document.querySelectorAll('.dots button,[data-theme-btn]').forEach(b=>b.addEventListener('click',()=>send('theme|'+(b.dataset.t||b.dataset.themeBtn))));
-const _cu=document.getElementById('copyUrl');if(_cu)_cu.addEventListener('click',()=>{const u=document.getElementById('url');if(u&&u.value)navigator.clipboard&&navigator.clipboard.writeText(u.value);});
+const _cu=document.getElementById('copyUrl');if(_cu)_cu.addEventListener('click',()=>{const u=document.getElementById('url');if(u&&u.value){const done=()=>flashCopied(_cu,'Copy URL');if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(u.value).then(done).catch(()=>fallbackCopy(u.value,done));else fallbackCopy(u.value,done);}});
 const _tl=document.getElementById('tabLayout');
 function applyTabLayout(v){
  const mode=(v==='vertical'||v==='hybrid')?v:'horizontal';
@@ -839,4 +1052,72 @@ const _rt=document.getElementById('railTipOk');if(_rt)_rt.addEventListener('clic
 const _rb=document.getElementById('railToggleBtn');if(_rb)_rb.addEventListener('click',toggleRail);
 const _rc=document.getElementById('railCollapseBtn');if(_rc)_rc.addEventListener('click',toggleRail);
 document.addEventListener('keydown',e=>{if(e.ctrlKey&&!e.shiftKey&&(e.key==='b'||e.key==='B')){e.preventDefault();toggleRail();}});
+
+// PAW-02 panels/menu/popover/settings wiring
+document.body.dataset.mode=q.get('mode')||document.body.dataset.mode||'shield';
+const _shortcuts=[['New tab','Ctrl+T'],['Close tab','Ctrl+W'],['Reopen closed tab','Ctrl+Shift+T'],['Focus address bar','Ctrl+L / Alt+D'],['Reload','Ctrl+R / F5'],['Download Vault','Ctrl+J'],['Bookmark','Ctrl+D'],['Settings','Ctrl+,'],['Find in page','Ctrl+F'],['Toggle tab rail','Ctrl+B'],['Next / previous tab','Ctrl+Tab / Ctrl+Shift+Tab'],['Jump to tab','Ctrl+1..9'],['Back / forward','Alt+Left / Alt+Right'],['New private tab','Ctrl+Shift+N'],['History','Ctrl+H'],['Quit','Ctrl+Q']];
+const _sg=document.getElementById('shortcutGrid');if(_sg)_sg.innerHTML=_shortcuts.map(x=>`<span>${x[0]}</span><kbd>${x[1]}</kbd>`).join('');
+function shellHeight(h){send('shell-height|'+h)}
+function topShellHeight(){const findOn=document.getElementById('findBar')?.classList.contains('on');const toastOn=document.getElementById('shellToast')?.classList.contains('on');return 92+(findOn?52:0)+(toastOn?24:0)}
+function closeOverlays(){document.getElementById('appMenu')?.classList.remove('open');document.getElementById('shieldPopover')?.classList.remove('open');document.getElementById('appMenuBtn')?.setAttribute('aria-expanded','false');if(panel==='top')shellHeight(topShellHeight())}
+function openOverlay(id,h){const el=document.getElementById(id);const was=el.classList.contains('open');closeOverlays();if(!was){el.classList.add('open');if(panel==='top')shellHeight(h);const f=el.querySelector('.menuItem:not([disabled]),button');if(f)f.focus()}}
+document.getElementById('appMenuBtn')?.addEventListener('click',()=>{openOverlay('appMenu',640);document.getElementById('appMenuBtn').setAttribute('aria-expanded',document.getElementById('appMenu').classList.contains('open'))});
+document.getElementById('shieldPill')?.addEventListener('click',()=>openOverlay('shieldPopover',560));
+document.addEventListener('keydown',e=>{
+ const menu=document.getElementById('appMenu');
+ if(e.key==='Escape'){if(document.getElementById('findBar')?.classList.contains('on')){closeFindBar();return}closeOverlays();return}
+ if(menu&&menu.classList.contains('open')&&(e.key==='ArrowDown'||e.key==='ArrowUp')){
+  e.preventDefault();const items=[...menu.querySelectorAll('.menuItem:not([disabled])')];
+  let i=items.indexOf(document.activeElement);i=e.key==='ArrowDown'?(i+1)%items.length:(i-1+items.length)%items.length;items[i].focus();}
+});
+document.addEventListener('click',e=>{
+ const ma=e.target.closest('[data-menu-action]');
+ if(ma){closeOverlays();if(ma.dataset.menuAction==='rail')toggleRail();if(ma.dataset.menuAction==='shield')openOverlay('shieldPopover',560);return}
+ if(e.target.closest('#appMenu .menuItem[data-send]'))closeOverlays();
+ const seg=e.target.closest('[data-dl-seg]');
+ if(seg){document.querySelectorAll('[data-dl-seg]').forEach(b=>b.setAttribute('aria-selected',b===seg));window._dlSeg=seg.dataset.dlSeg||'';const f=document.getElementById('dlFilter');if(f){f.value=window._dlSeg==='active'?'active':window._dlSeg;renderDownloads(window._state||{})}return}
+ const nav=e.target.closest('[data-set-nav]');
+ if(nav){showSettingsSection(nav.dataset.setNav);send('settings-open|'+nav.dataset.setNav);return}
+ const dns=e.target.closest('[data-dns-toggle]');
+ if(dns){const on=dns.getAttribute('aria-checked')!=='true';send('dns-doh|'+(on?'on':'off'));return}
+ const tp=e.target.closest('[data-theme-pick]');if(tp){send('theme|'+tp.dataset.themePick);return}
+ const lp=e.target.closest('[data-layout-pick]');if(lp){document.querySelectorAll('[data-layout-pick]').forEach(b=>b.setAttribute('aria-selected',b===lp));applyTabLayout(lp.dataset.layoutPick);return}
+});
+document.getElementById('copyShieldReport')?.addEventListener('click',e=>{copyText(window._shieldReport||'PawShield report','Shield report',e.currentTarget);const m=document.getElementById('shieldCopyMsg');if(m)m.textContent='Copied shield report.'});
+function showSettingsSection(name){
+ const n=name||'appearance';
+ document.body.dataset.setSection=n;
+ document.querySelectorAll('[data-set-nav]').forEach(b=>b.setAttribute('aria-selected',b.dataset.setNav===n?'true':'false'));
+}
+function mountSettingsBoxes(){
+ const put=(id,section)=>{const el=document.getElementById(id);const host=document.querySelector('.setSection[data-set-section="'+section+'"]');if(el&&host&&el.parentElement!==host)host.appendChild(el)};
+ put('fingerprintBox','privacy');put('searchBox','privacy');put('extensionsBox','extensions');put('containersBox','containers');put('settingsBox','security');
+}
+function openFindBar(){
+ const bar=document.getElementById('findBar');if(!bar)return;
+ bar.classList.add('on');send('find-open');
+ if(panel==='top')shellHeight(topShellHeight());
+ const inp=document.getElementById('findInput');if(inp){inp.focus();inp.select()}
+}
+function closeFindBar(){
+ const bar=document.getElementById('findBar');if(bar)bar.classList.remove('on');
+ send('find-stop');
+ if(panel==='top')shellHeight(topShellHeight());
+}
+window.openFindBar=openFindBar;
+window.showSettingsSection=showSettingsSection;
+mountSettingsBoxes();
+showSettingsSection(q.get('section')||'appearance');
+document.body.dataset.setSection=document.body.dataset.setSection||'appearance';
+const _fi=document.getElementById('findInput');
+if(_fi)_fi.addEventListener('input',()=>send('find|'+enc(_fi.value)));
+if(_fi)_fi.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();send(e.shiftKey?'find-prev':'find-next')}if(e.key==='Escape'){e.preventDefault();closeFindBar()}});
+document.getElementById('findNext')?.addEventListener('click',()=>send('find-next'));
+document.getElementById('findPrev')?.addEventListener('click',()=>send('find-prev'));
+document.getElementById('findClose')?.addEventListener('click',()=>closeFindBar());
+document.addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&!e.shiftKey&&(e.key==='f'||e.key==='F')){e.preventDefault();openFindBar()}});
+if(q.get('open')==='menu')openOverlay('appMenu',640);
+if(q.get('open')==='shield')openOverlay('shieldPopover',560);
+if(q.get('open')==='find')openFindBar();
+if(q.get('mode'))document.body.dataset.mode=q.get('mode');
 </script></body></html>

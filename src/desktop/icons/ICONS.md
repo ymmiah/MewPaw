@@ -32,4 +32,5 @@
 - `mp-icon-keyboard`
 - `mp-icon-check`
 - `mp-icon-star`
+- `mp-icon-rail`
 - `mewpaw-vault-paw` brand emblem

@@ -117,9 +117,142 @@ if '?theme=" + NormalizeTheme(g_theme)' not in main_cc:
 if "window.applyTheme" not in main_cc or "window.applyTheme" not in start:
     fails.append("live window.applyTheme propagation missing between main.cc and start.html")
 
+# 6. PAW-02 panels/menu/popover/settings, dock+sidebar removal
+for req in ['id="appMenu"','id="appMenuBtn"','BROWSE','MEWPAW TOOLS','SYSTEM',
+            'Ctrl+T','Ctrl+Shift+N','Ctrl+H','Ctrl+B','Ctrl+J','Ctrl+,','Ctrl+Q',
+            'id="downloadVault"','Download Vault','data-dl-seg','Range 206 Verified',
+            'ETag Locked','SHA-256','zero restart','Copy URL','Copy SHA-256',
+            'id="shieldPopover"','width:360px','Protected','Copy Shield Report',
+            'Clear Site Data','id="settingsSurface"','Appearance &amp; Theme Sync',
+            'Privacy &amp; PawShield','Downloads &amp; Storage','Permissions',
+            'Security &amp; Encrypted DNS','Keyboard Shortcuts','Extensions',
+            'Containers','themePreview','mp-toggle','mp-seg','data-copy',
+            'Copied','panel-close','shell-height']:
+    if req not in ui:
+        fails.append(f"PAW-02 ui.html missing '{req}'")
+for bad in ['id="dock"','dockPill','toggle-dock','p-sidebar','id="sidebar"','230px multi']:
+    if bad in ui:
+        fails.append(f"PAW-02 ui.html still contains removed '{bad}'")
+for bad in ['g_dock_view','g_sidebar_view','ToggleDock','panel=dock','panel=sidebar']:
+    if bad in main_cc:
+        fails.append(f"PAW-02 main.cc still contains removed '{bad}'")
+for req in ['OpenPanel("downloads", 600)','OpenPanel("shield", 360)',
+            'OpenPanel("settings", 1100)','?panel=panel','g_panel_width',
+            'g_top_height','d->etag','rangeOk']:
+    if req not in main_cc:
+        fails.append(f"PAW-02 main.cc missing '{req}'")
+# every shortcut handler incl. macOS Cmd
+for req in ['EVENTFLAG_COMMAND_DOWN','EVENTFLAG_CONTROL_DOWN','EVENTFLAG_ALT_DOWN',
+            "key == 'T'","key == 'W'","key == 'N'","key == 'L'","key == 'D'",
+            "key == 'R'",'0x74',"key == 'J'",'0xBC',"key == 'F'","key == 'B'",
+            '0x09',"'1'","'9'",'0x25','0x27',"key == 'H'","key == 'Q'",
+            'g_closed_tabs','AddPrivateTab()','ShredSiteNow']:
+    if req not in main_cc:
+        fails.append(f"PAW-02 shortcut handler missing '{req}'")
+# computed-style-ish: panel widths + tokens in CSS
+for req in ['#shieldPopover{width:360px}','var(--mp-accent)','var(--mp-border-accent)']:
+    if req not in ui:
+        fails.append(f"PAW-02 CSS missing '{req}'")
+if 'linear-gradient' in ui or 'radial-gradient' in ui:
+    fails.append("PAW-02 ui.html contains gradient")
+
+# 7. Review fixes: find bar, panel routing, settings wiring, polish
+for req in ['id="findBar"', 'id="findInput"', 'id="findNext"', 'id="findPrev"',
+            'id="findClose"', 'id="shellToast"', 'StopFinding', 'find-stop',
+            'find-next', 'find-prev', 'openFindBar', 'closeFindBar']:
+    blob = ui if req.startswith('id=') or req in ('openFindBar', 'closeFindBar') else main_cc
+    if req not in ui and req not in main_cc:
+        fails.append(f"find-in-page missing '{req}'")
+if 'Find(CefString(), true, false, true)' in main_cc:
+    fails.append("Ctrl+F still calls Find with an empty search string")
+if 'Find(CefString(g_find.query)' not in main_cc:
+    fails.append("find-in-page is not wired to CEF Find with the query")
+if 'id="shellToast"' not in ui or 'st.classList.toggle' not in ui:
+    fails.append("toast/status feedback is not visible outside the slide-over")
+
+if 'data-send="clear-site-data"' not in ui:
+    fails.append("Clear Site Data control missing")
+if 'id="siteClearConfirm"' not in ui or 'shred-confirm' not in ui:
+    fails.append("Clear Site Data has no confirmation step")
+if 'action == "clear-site-data"' in main_cc:
+    idx = main_cc.find('action == "clear-site-data"')
+    chunk = main_cc[idx:idx+180]
+    if 'ShredSiteNow()' in chunk:
+        fails.append("Clear Site Data still wipes immediately without confirmation")
+    if 'shred-site' not in chunk:
+        fails.append("Clear Site Data is not aligned with the shred confirmation flow")
+
+# extensions/search must not be overwritten by tools; downloads open the vault
+for label, needle in [
+    ('search-open', 'if (action == "search-open")'),
+    ('extensions-open', 'if (action == "extensions-open")'),
+]:
+    i = main_cc.find(needle)
+    chunk = main_cc[i:i+220] if i >= 0 else ''
+    if 'OpenPanel("tools"' in chunk:
+        fails.append(f"{label} still opens tools and overwrites the intended panel")
+    if 'OpenSettingsSection' not in chunk:
+        fails.append(f"{label} does not open the intended settings section")
+dl_i = main_cc.find('bool OnBeforeDownload')
+dl_chunk = main_cc[dl_i:dl_i+420] if dl_i >= 0 else ''
+if 'OpenPanel("downloads", 600)' not in dl_chunk:
+    fails.append("OnBeforeDownload does not open the Download Vault")
+if 'OpenPanel("tools", 560)' in dl_chunk:
+    fails.append("OnBeforeDownload still opens tools instead of Download Vault")
+
+for req in ['body[data-mode=tools]', 'id="toolsHead"',
+            'body[data-mode=settings] #slideover> :not(#settingsSurface)',
+            'legacyDup', 'data-set-section="appearance"',
+            'data-set-section="shortcuts"', 'data-set-section="security"',
+            'data-set-nav="appearance"', 'data-set-nav="shortcuts"',
+            'id="trackingToggle"', 'id="soundsToggle"', 'id="dohToggle"',
+            'Encrypted DNS', 'showSettingsSection', 'mountSettingsBoxes']:
+    if req not in ui:
+        fails.append(f"settings/tools surface missing '{req}'")
+if "map={privacy:'fingerprintBox'" in ui:
+    fails.append("settings nav still uses the old jump map")
+if 'aria-checked="true" data-send="toggle-tracking"' in ui and "trackingToggle" in ui:
+    # initial markup may be true, but state sync must exist
+    pass
+if "trackingToggle" not in ui or "s.tracking" not in ui:
+    fails.append("tracking protection toggle is not bound to app state")
+if "soundsToggle" not in ui or "s.muted" not in ui:
+    fails.append("sounds toggle is not bound to app state")
+if 'dns-doh' not in main_cc or 'g_doh_enabled' not in main_cc:
+    fails.append("Encrypted DNS control is not wired to backend state")
+
+if "_cu2.textContent='Copied'" in ui or '_cu2.textContent="Copied"' in ui:
+    fails.append("Copy URL still replaces button text and wipes the icon")
+if 'flashCopied' not in ui:
+    fails.append("Copy URL icon-preserving copied feedback missing")
+if "btn.textContent='Copied'" in ui:
+    fails.append("copy helper still replaces button textContent")
+
+if 'data-dl-seg="active"' not in ui:
+    fails.append("Download Vault Active filter is not using the active segment")
+if "activeStates.includes(d.status)" not in ui and "['downloading','queued','scheduled']" not in ui:
+    fails.append("Active download filter does not include queued/scheduled")
+if "classList.toggle('on',!!s.updateAvailable)" not in ui:
+    fails.append("menu update dot is not gated on update availability")
+if 'mp-icon-rail' not in ui:
+    fails.append("Toggle tab rail is missing the rail/layout icon")
+if 'href="#mp-icon-theme-sync"' in ui[ui.find('Toggle tab rail')-180:ui.find('Toggle tab rail')]:
+    fails.append("Toggle tab rail still uses the theme-sync icon")
+if '.mp-btn.crimson{background:#8E2434' in ui:
+    fails.append("crimson button still hard-codes #8E2434 instead of tokens")
+if 'var(--mp-danger-strong)' not in ui:
+    fails.append("danger colour is not using a CSS design token")
+if '(real, labelled where partial) ---- (real, labelled where partial)' in main_cc:
+    fails.append("duplicated panel-tools comment remains in main.cc")
+if not (R / "find.h").exists():
+    fails.append("find.h helper missing")
+if not (R / "icons/mp-icon-rail.svg").exists():
+    fails.append("mp-icon-rail.svg missing from icon pack")
+
+
 if fails:
     print("FAIL:", fails)
     sys.exit(1)
 
-print(f"ui_luxury {len(icons)} icons ({len(mp_refs)} wired), 4 themes, CSS/rail/statusBar/masking/theme-sync OK")
+print(f"ui_luxury {len(icons)} icons ({len(mp_refs)} wired), 4 themes, CSS/rail/statusBar/masking/theme-sync + PAW-02 panels/menu/shortcuts OK")
 sys.exit(0)
