@@ -36,6 +36,8 @@ jobs:
         run: node app/tests/v1.test.js
       - name: Shell smoke tests
         run: python app/tests/smoke_test.py
+      - name: Desktop luxury UI tests
+        run: python src/desktop/tests/ui_luxury_test.py
 
   android:
     name: Android (shell tests + placeholder, not a native build yet)

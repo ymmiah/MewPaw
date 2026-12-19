@@ -23,3 +23,5 @@ jobs:
         run: node app/tests/v1.test.js
       - name: Shell smoke tests
         run: python3 app/tests/smoke_test.py
+      - name: Desktop luxury UI tests
+        run: python3 src/desktop/tests/ui_luxury_test.py

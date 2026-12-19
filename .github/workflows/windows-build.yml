@@ -136,6 +136,8 @@ jobs:
           }
           New-Item -ItemType Directory -Force stage/lists | Out-Null
           Copy-Item src/desktop/lists/pawshield-list.txt,src/desktop/lists/pawshield-starter.txt stage/lists/
+          Copy-Item src/desktop/icons stage/icons -Recurse -Force
+          Copy-Item src/desktop/themes stage/themes -Recurse -Force
           # Logo (webp): prefer desktop copy, fall back to app/assets.
           if (Test-Path "src/desktop/logo.webp") {
             Copy-Item "src/desktop/logo.webp" stage/

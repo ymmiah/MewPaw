@@ -1,17 +1,125 @@
-import pathlib,re,sys
-R=pathlib.Path(__file__).resolve().parent.parent
-ui=(R/"ui.html").read_text(); start=(R/"start.html").read_text()
-fails=[]
-for name,s in [("ui",ui),("start",start)]:
- for bad in ["silkBar","#splash","radial-gradient","#8B5CF6","Ask AutoMoto"]:
-  if bad in s: fails.append(f"{name} contains {bad}")
- if re.search(r'[\U0001F300-\U0001FAFF☀-➿]',s): fails.append(f"{name} emoji")
-for t in ["obsidian-gold","brushed-titanium","porcelain-pearl","emerald-vault"]:
- if t not in ui or not (R/f"themes/{t}.css").exists(): fails.append(f"theme {t}")
-icons=list((R/"icons").glob("mp-icon-*.svg"))
-if len(icons)<24: fails.append("icon pack")
+import pathlib
+import re
+import sys
+
+R = pathlib.Path(__file__).resolve().parent.parent
+ui = (R / "ui.html").read_text(encoding="utf-8")
+start = (R / "start.html").read_text(encoding="utf-8")
+main_cc = (R / "main.cc").read_text(encoding="utf-8")
+cmake = (R / "CMakeLists.txt").read_text(encoding="utf-8")
+fails = []
+
+
+def check_css_balance(label: str, css_text: str) -> None:
+    # Strip CSS comments
+    clean = re.sub(r"/\*.*?\*/", "", css_text, flags=re.S)
+    depth_b = 0
+    depth_p = 0
+    for ch in clean:
+        if ch == "{":
+            depth_b += 1
+        elif ch == "}":
+            depth_b -= 1
+            if depth_b < 0:
+                fails.append(f"{label} extra '}}' in CSS")
+                return
+        elif ch == "(":
+            depth_p += 1
+        elif ch == ")":
+            depth_p -= 1
+            if depth_p < 0:
+                fails.append(f"{label} extra ')' in CSS")
+                return
+    if depth_b != 0:
+        fails.append(f"{label} unbalanced '{{}}' ({depth_b})")
+    if depth_p != 0:
+        fails.append(f"{label} unbalanced '()' ({depth_p})")
+    if re.search(r"background\s*:\s*var\([^)]+\)\s*,", clean):
+        fails.append(f"{label} malformed comma-separated background var()")
+
+
+# 1. Forbidden strings, purple leftovers, and emoji
+for name, s in [("ui", ui), ("start", start)]:
+    for bad in [
+        "silkBar",
+        "#splash",
+        "radial-gradient",
+        "#8B5CF6",
+        "#8b5cf6",
+        "#7c3aed",
+        "#e9d5ff",
+        "rgba(139,92,246",
+        "Ask AutoMoto",
+        "AutoMoto",
+        "ChatGPT",
+        "logo.webp",
+        "'var(--mp-accent)'",
+    ]:
+        if bad in s:
+            fails.append(f"{name} contains forbidden '{bad}'")
+    if re.search(r"[\U0001F300-\U0001FAFF\u2600-\u27BF]", s):
+        fails.append(f"{name} contains emoji")
+
+# 2. CSS brace & parenthesis balance in ui.html, start.html, and themes/*.css
+for name, s in [("ui.html", ui), ("start.html", start)]:
+    styles = re.findall(r"<style[^>]*>(.*?)</style>", s, flags=re.S)
+    if not styles:
+        fails.append(f"{name} missing <style>")
+    for idx, st in enumerate(styles):
+        check_css_balance(f"{name} style[{idx}]", st)
+
+for theme in ["obsidian-gold", "brushed-titanium", "porcelain-pearl", "emerald-vault"]:
+    tf = R / f"themes/{theme}.css"
+    if theme not in ui or not tf.exists():
+        fails.append(f"theme {theme} missing")
+    else:
+        check_css_balance(tf.name, tf.read_text(encoding="utf-8"))
+
+# 3. Bespoke 1.5px icon pack + active usage in ui.html + CMakeLists asset copy
+icons = list((R / "icons").glob("mp-icon-*.svg"))
+if len(icons) < 24:
+    fails.append("icon pack has fewer than 24 mp-icon-*.svg files")
 for i in icons:
- s=i.read_text()
- if 'stroke-width="1.5"' not in s or "currentColor" not in s: fails.append(i.name)
-print("FAIL",fails) if fails else print(f"ui_luxury {len(icons)} icons 4 themes OK")
-sys.exit(1 if fails else 0)
+    s = i.read_text(encoding="utf-8")
+    if 'stroke-width="1.5"' not in s or "currentColor" not in s:
+        fails.append(f"icon {i.name} missing stroke-width=1.5 or currentColor")
+
+mp_refs = set(re.findall(r"#(mp-icon-[a-z-]+)", ui))
+if len(mp_refs) < 10:
+    fails.append(f"ui.html references too few bespoke mp-icon-* symbols ({len(mp_refs)})")
+if "mewpaw-vault-paw" not in ui or "mewpaw-vault-paw" not in start:
+    fails.append("mewpaw-vault-paw emblem missing from ui.html or start.html")
+if "/icons" not in cmake or "/themes" not in cmake:
+    fails.append("CMakeLists.txt does not copy icons/ and themes/ beside executable")
+
+# 4. Real left tab rail, 3-mode layout, Ctrl+B, #statusBar, file:// masking, safe listeners
+for req in [
+    'id="tabRail"',
+    'id="railTabs"',
+    'id="railTip"',
+    'id="statusBar"',
+    'id="internalBadge"',
+    "isInternalUrl",
+    "data-tab-layout",
+    "toggleRail",
+    "data-send=",
+]:
+    if req not in ui:
+        fails.append(f"ui.html missing required feature '{req}'")
+
+script_part = ui[ui.find("<script>") :] if "<script>" in ui else ""
+if re.search(r'onclick="[^"]*\$\{', script_part):
+    fails.append("ui.html <script> still has interpolated inline onclick handlers")
+
+# 5. main.cc theme propagation to start.html
+if '?theme=" + NormalizeTheme(g_theme)' not in main_cc:
+    fails.append("main.cc missing ?theme= propagation to start.html")
+if "window.applyTheme" not in main_cc or "window.applyTheme" not in start:
+    fails.append("live window.applyTheme propagation missing between main.cc and start.html")
+
+if fails:
+    print("FAIL:", fails)
+    sys.exit(1)
+
+print(f"ui_luxury {len(icons)} icons ({len(mp_refs)} wired), 4 themes, CSS/rail/statusBar/masking/theme-sync OK")
+sys.exit(0)

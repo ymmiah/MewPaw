@@ -139,6 +139,8 @@ jobs:
              "$APP/Contents/Resources/"
           cp src/desktop/lists/pawshield-list.txt src/desktop/lists/pawshield-starter.txt \
              "$APP/Contents/Resources/lists/"
+          cp -R src/desktop/icons "$APP/Contents/Resources/icons"
+          cp -R src/desktop/themes "$APP/Contents/Resources/themes"
           # Logo + sounds: optional, never fail the stage.
           for f in src/desktop/logo.webp src/desktop/logo.png \
                    app/assets/mewpaw-launch.wav \
