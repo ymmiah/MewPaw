@@ -1,5 +1,5 @@
 #import "DlCoreBridge.h"
-#include "../../../core/downloader/mewpaw_dl_core.h"
+#include "../../core/downloader/mewpaw_dl_core.h"
 
 using namespace mewpaw::dl;
 
