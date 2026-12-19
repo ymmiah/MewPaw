@@ -194,7 +194,7 @@ for label, needle in [
     if 'OpenSettingsSection' not in chunk:
         fails.append(f"{label} does not open the intended settings section")
 dl_i = main_cc.find('bool OnBeforeDownload')
-dl_chunk = main_cc[dl_i:dl_i+420] if dl_i >= 0 else ''
+dl_chunk = main_cc[dl_i:dl_i+4000] if dl_i >= 0 else ''
 if 'OpenPanel("downloads", 600)' not in dl_chunk:
     fails.append("OnBeforeDownload does not open the Download Vault")
 if 'OpenPanel("tools", 560)' in dl_chunk:
@@ -250,9 +250,40 @@ if not (R / "icons/mp-icon-rail.svg").exists():
     fails.append("mp-icon-rail.svg missing from icon pack")
 
 
+# --- PAW-03 download core wiring (live UI + backend, not file-exists) ---
+for req in ['data-send="dl-grab-page"', 'id="dlWifiOnly"', 'id="dlParallel"',
+            'data-fresh=', 'data-cap=', 'dlRefreshLink', 'dlCap',
+            'Grab files from page', 'streams']:
+    if req not in ui:
+        fails.append(f"PAW-03 download UI missing '{req}'")
+for req in ['ValidateAppend', 'If-Range', 'ReconcileDone',
+            'AtomicWriteFile', 'SplitSlowest', 'TokenBucket',
+            'IsStalled', 'StreamAssemble', 'MagicByteCheck',
+            'dl-refresh-link', 'dl-grab-page', 'OnDownloadUpdated',
+            'suggested_name', 'ContainerContext(d.container)',
+            'AdaptiveStreamCount']:
+    if req not in main_cc:
+        fails.append(f"PAW-03 backend wiring missing '{req}'")
+if 'window_bytes' in main_cc or 'CefPostDelayedTask(TID_UI, new ResumeTask(id), 900)' in main_cc:
+    fails.append("old cancel-every-900ms throttle still present")
+core = R / "../core/downloader/mewpaw_dl_core.h"
+if not core.exists():
+    fails.append("shared mewpaw_dl_core.h missing")
+else:
+    core_text = core.read_text(encoding="utf-8", errors="ignore")
+    for req in ['ValidateAppend', 'SplitSlowest', 'TokenBucket',
+                'StreamAssemble', 'MagicByteCheck',
+                'ExtractDownloadCandidates', 'QueueMayStart']:
+        if req not in core_text:
+            fails.append(f"shared core missing '{req}'")
+cmake = (R / "CMakeLists.txt").read_text(encoding="utf-8", errors="ignore")
+if 'mewpaw_dl_core' not in cmake or 'dl_core_test' not in cmake:
+    fails.append("CMake does not build/link mewpaw_dl_core + dl_core_test")
+
+
 if fails:
     print("FAIL:", fails)
     sys.exit(1)
 
-print(f"ui_luxury {len(icons)} icons ({len(mp_refs)} wired), 4 themes, CSS/rail/statusBar/masking/theme-sync + PAW-02 panels/menu/shortcuts OK")
+print(f"ui_luxury {len(icons)} icons ({len(mp_refs)} wired), 4 themes, CSS/rail/statusBar/masking/theme-sync + PAW-02 panels + PAW-03 download core OK")
 sys.exit(0)
