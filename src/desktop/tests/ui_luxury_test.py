@@ -156,6 +156,99 @@ for req in ['#shieldPopover{width:360px}','var(--mp-accent)','var(--mp-border-ac
 if 'linear-gradient' in ui or 'radial-gradient' in ui:
     fails.append("PAW-02 ui.html contains gradient")
 
+# 7. Review fixes: find bar, panel routing, settings wiring, polish
+for req in ['id="findBar"', 'id="findInput"', 'id="findNext"', 'id="findPrev"',
+            'id="findClose"', 'id="shellToast"', 'StopFinding', 'find-stop',
+            'find-next', 'find-prev', 'openFindBar', 'closeFindBar']:
+    blob = ui if req.startswith('id=') or req in ('openFindBar', 'closeFindBar') else main_cc
+    if req not in ui and req not in main_cc:
+        fails.append(f"find-in-page missing '{req}'")
+if 'Find(CefString(), true, false, true)' in main_cc:
+    fails.append("Ctrl+F still calls Find with an empty search string")
+if 'Find(CefString(g_find.query)' not in main_cc:
+    fails.append("find-in-page is not wired to CEF Find with the query")
+if 'id="shellToast"' not in ui or 'st.classList.toggle' not in ui:
+    fails.append("toast/status feedback is not visible outside the slide-over")
+
+if 'data-send="clear-site-data"' not in ui:
+    fails.append("Clear Site Data control missing")
+if 'id="siteClearConfirm"' not in ui or 'shred-confirm' not in ui:
+    fails.append("Clear Site Data has no confirmation step")
+if 'action == "clear-site-data"' in main_cc:
+    idx = main_cc.find('action == "clear-site-data"')
+    chunk = main_cc[idx:idx+180]
+    if 'ShredSiteNow()' in chunk:
+        fails.append("Clear Site Data still wipes immediately without confirmation")
+    if 'shred-site' not in chunk:
+        fails.append("Clear Site Data is not aligned with the shred confirmation flow")
+
+# extensions/search must not be overwritten by tools; downloads open the vault
+for label, needle in [
+    ('search-open', 'if (action == "search-open")'),
+    ('extensions-open', 'if (action == "extensions-open")'),
+]:
+    i = main_cc.find(needle)
+    chunk = main_cc[i:i+220] if i >= 0 else ''
+    if 'OpenPanel("tools"' in chunk:
+        fails.append(f"{label} still opens tools and overwrites the intended panel")
+    if 'OpenSettingsSection' not in chunk:
+        fails.append(f"{label} does not open the intended settings section")
+dl_i = main_cc.find('bool OnBeforeDownload')
+dl_chunk = main_cc[dl_i:dl_i+420] if dl_i >= 0 else ''
+if 'OpenPanel("downloads", 600)' not in dl_chunk:
+    fails.append("OnBeforeDownload does not open the Download Vault")
+if 'OpenPanel("tools", 560)' in dl_chunk:
+    fails.append("OnBeforeDownload still opens tools instead of Download Vault")
+
+for req in ['body[data-mode=tools]', 'id="toolsHead"',
+            'body[data-mode=settings] #slideover> :not(#settingsSurface)',
+            'legacyDup', 'data-set-section="appearance"',
+            'data-set-section="shortcuts"', 'data-set-section="security"',
+            'data-set-nav="appearance"', 'data-set-nav="shortcuts"',
+            'id="trackingToggle"', 'id="soundsToggle"', 'id="dohToggle"',
+            'Encrypted DNS', 'showSettingsSection', 'mountSettingsBoxes']:
+    if req not in ui:
+        fails.append(f"settings/tools surface missing '{req}'")
+if "map={privacy:'fingerprintBox'" in ui:
+    fails.append("settings nav still uses the old jump map")
+if 'aria-checked="true" data-send="toggle-tracking"' in ui and "trackingToggle" in ui:
+    # initial markup may be true, but state sync must exist
+    pass
+if "trackingToggle" not in ui or "s.tracking" not in ui:
+    fails.append("tracking protection toggle is not bound to app state")
+if "soundsToggle" not in ui or "s.muted" not in ui:
+    fails.append("sounds toggle is not bound to app state")
+if 'dns-doh' not in main_cc or 'g_doh_enabled' not in main_cc:
+    fails.append("Encrypted DNS control is not wired to backend state")
+
+if "_cu2.textContent='Copied'" in ui or '_cu2.textContent="Copied"' in ui:
+    fails.append("Copy URL still replaces button text and wipes the icon")
+if 'flashCopied' not in ui:
+    fails.append("Copy URL icon-preserving copied feedback missing")
+if "btn.textContent='Copied'" in ui:
+    fails.append("copy helper still replaces button textContent")
+
+if 'data-dl-seg="active"' not in ui:
+    fails.append("Download Vault Active filter is not using the active segment")
+if "activeStates.includes(d.status)" not in ui and "['downloading','queued','scheduled']" not in ui:
+    fails.append("Active download filter does not include queued/scheduled")
+if "classList.toggle('on',!!s.updateAvailable)" not in ui:
+    fails.append("menu update dot is not gated on update availability")
+if 'mp-icon-rail' not in ui:
+    fails.append("Toggle tab rail is missing the rail/layout icon")
+if 'href="#mp-icon-theme-sync"' in ui[ui.find('Toggle tab rail')-180:ui.find('Toggle tab rail')]:
+    fails.append("Toggle tab rail still uses the theme-sync icon")
+if '.mp-btn.crimson{background:#8E2434' in ui:
+    fails.append("crimson button still hard-codes #8E2434 instead of tokens")
+if 'var(--mp-danger-strong)' not in ui:
+    fails.append("danger colour is not using a CSS design token")
+if '(real, labelled where partial) ---- (real, labelled where partial)' in main_cc:
+    fails.append("duplicated panel-tools comment remains in main.cc")
+if not (R / "find.h").exists():
+    fails.append("find.h helper missing")
+if not (R / "icons/mp-icon-rail.svg").exists():
+    fails.append("mp-icon-rail.svg missing from icon pack")
+
 
 if fails:
     print("FAIL:", fails)

@@ -62,6 +62,7 @@
 #include "include/cef_image.h"
 #include "include/cef_life_span_handler.h"
 #include "include/cef_keyboard_handler.h"
+#include "include/cef_find_handler.h"
 #include "include/cef_load_handler.h"
 #include "include/cef_render_process_handler.h"
 #include "include/cef_request_handler.h"
@@ -96,6 +97,7 @@
 #include "uninstall.h"
 #include "extensions.h"
 #include "report.h"
+#include "find.h"
 
 static mewpaw::PawShield g_shield;
 static std::string g_start_url;
@@ -103,11 +105,20 @@ static bool g_selftest = false;
 static std::string g_theme = "obsidian-gold";
 static std::string NormalizeTheme(const std::string& t){if(t=="cloud")return "porcelain-pearl";if(t=="violet")return "emerald-vault";if(t=="midnight")return "obsidian-gold";if(t=="obsidian-gold"||t=="brushed-titanium"||t=="porcelain-pearl"||t=="emerald-vault")return t;return "obsidian-gold";}
 static bool g_muted = false;
+static bool g_doh_enabled = true;  // settings doh=off disables encrypted DNS
+static mewpaw::FindSession g_find;
+static std::string g_settings_section = "appearance";
+static std::string g_tools_view;  // library|report|tool
 static std::string g_panel_mode;  // "" hidden | downloads|settings|shield|tools
 static int g_panel_width = 0;
 static int g_top_height = 92;
 static void OpenPanel(const std::string& mode, int width);
 static void ClosePanel();
+static void OpenSettingsSection(const std::string& section,
+                                const std::string& scroll_id);
+static void OpenToolsView(const std::string& view, const std::string& scroll_id);
+static void FindRun(bool forward, bool find_next);
+static void FindStop();
 static bool g_reduced_motion = false;
 static std::string g_toast;
 static CefRefPtr<CefWindow> g_window;
@@ -300,6 +311,7 @@ static void SaveSettings() {
     for (auto& c : *v) if (c=='\n'||c=='\r') c='_';
   std::ofstream f(SettingsPath());
   f << "theme=" << g_theme << "\nmuted=" << (g_muted ? 1 : 0)
+    << "\ndoh=" << (g_doh_enabled ? "on" : "off")
     << "\nfilter_url=" << g_filter_url
     << "\nupdate_url=" << g_update_url
     << "\nskipped_version=" << g_skipped_version
@@ -331,6 +343,7 @@ static void LoadSettings() {
   while (std::getline(f, line)) {
     if (line.rfind("theme=", 0) == 0) g_theme = line.substr(6);
     if (line.rfind("muted=", 0) == 0) g_muted = line.substr(6) == "1";
+    if (line.rfind("doh=", 0) == 0) g_doh_enabled = line.substr(4) != "off";
     if (line.rfind("filter_url=", 0) == 0) g_filter_url = line.substr(11);
     if (line.rfind("update_url=", 0) == 0) g_update_url = line.substr(11);
     // update_pubkey in old settings is ignored: the key is pinned
@@ -769,7 +782,7 @@ static void ExtStageInstall(const std::string& path) {
   g_ext_pending.files = files;
   g_ext_pending.origin = path;
   g_ext_msg = "Review permissions, then confirm install.";
-  OpenPanel("settings", 1100); g_scroll_to = "extensionsBox";
+  OpenSettingsSection("extensions", "extensionsBox");
   PlaySoundFile("mewpaw-update-ready.wav");
 }
 static void ExtConfirmInstall() {
@@ -921,7 +934,14 @@ static void Broadcast() {
      << ",fpMsg:\"" << JsonEscape(g_fp_msg) << "\""
      << ",tracking:" << (g_shield.TrackingEnabledFor(ActiveHost()) ? "true" : "false")
      << ",muted:" << (g_muted ? "true" : "false")
+     << ",doh:" << (g_doh_enabled ? "true" : "false")
      << ",panelMode:" << JsString(g_panel_mode)
+     << ",settingsSection:" << JsString(g_settings_section)
+     << ",toolsView:" << JsString(g_tools_view)
+     << ",findOpen:" << (g_find.open ? "true" : "false")
+     << ",findQuery:" << JsString(g_find.query)
+     << ",findCount:" << g_find.match_count
+     << ",findActive:" << g_find.active_match
      << ",verdict:\"" << (Score() >= 85 ? "Excellent" : Score() >= 60 ? "Good" : "At risk")
      << "\",toast:\"" << JsonEscape(g_toast) << "\",toolTitle:\"" << JsonEscape(g_tool_title) << "\",toolBody:\"" << JsonEscape(g_tool_body) << "\",filterSource:\"" << JsonEscape(g_shield.filter_source) << "\",domainAge:\"" << JsonEscape(g_domain_age_label) << "\",filterRules:" << (int)g_shield.filters.rules.size() << ",active:" << g_active
      << ",vaultExists:" << (g_vault.exists ? "true" : "false")
@@ -1197,9 +1217,35 @@ static void ClosePanel() {
   if (g_window) g_window->Layout();
 }
 
-// ---- Panel tools (real, labelled where partial) ---- (real, labelled where partial) ----
+// ---- Panel tools (real, labelled where partial) ----
+static void OpenSettingsSection(const std::string& section,
+                                const std::string& scroll_id) {
+  g_settings_section = section.empty() ? "appearance" : section;
+  OpenPanel("settings", 1100);
+  if (!scroll_id.empty()) g_scroll_to = scroll_id;
+}
+static void OpenToolsView(const std::string& view, const std::string& scroll_id) {
+  g_tools_view = view;
+  OpenPanel("tools", 560);
+  if (!scroll_id.empty()) g_scroll_to = scroll_id;
+}
+static void FindRun(bool forward, bool find_next) {
+  auto b = ActiveBrowser();
+  if (!b) return;
+  if (g_find.query.empty()) {
+    b->GetHost()->StopFinding(true);
+    mewpaw::FindClearResults(&g_find);
+    return;
+  }
+  b->GetHost()->Find(CefString(g_find.query), forward, false, find_next);
+}
+static void FindStop() {
+  auto b = ActiveBrowser();
+  if (b) b->GetHost()->StopFinding(true);
+  mewpaw::FindClose(&g_find);
+}
 static void SetTool(const std::string& title, const std::string& body) {
-  g_tool_title = title; g_tool_body = body; OpenPanel("tools", 560);
+  g_tool_title = title; g_tool_body = body; OpenToolsView("tool", "toolPanel");
   printf("TOOL %s: %.120s\n", title.c_str(), body.c_str()); fflush(stdout);
   
   if (g_window) g_window->Layout();
@@ -1609,7 +1655,7 @@ static void ReportAction(const std::string& action,
   auto f = SplitFields(arg);
   auto field = [&](size_t i) { return i < f.size() ? f[i] : std::string(); };
   if (action == "report-open" || action == "report-refresh") {
-    OpenPanel("tools", 560);
+    OpenToolsView("report", "reportBox");
     if (action == "report-open") {
       g_report_want_screenshot = false;
       g_report_screenshot_path.clear();
@@ -1620,7 +1666,7 @@ static void ReportAction(const std::string& action,
                      "Your description was kept.";
     }
     RefreshReportPreview();
-    OpenPanel("tools", 560); g_scroll_to = "reportBox";
+    OpenToolsView("report", "reportBox");
     return;
   }
   if (action == "report-screenshot") {
@@ -3517,8 +3563,7 @@ static void HandleNavigate(const std::string& arg,
 static void SearchAction(const std::string& action,
                          const std::string& arg) {
   if (action == "search-open") {
-    OpenPanel("settings", 1100); g_scroll_to = "searchBox";
-    OpenPanel("tools", 560);
+    OpenSettingsSection("privacy", "searchBox");
     return;
   }
   if (action == "search-set" || action == "search-private") {
@@ -3663,8 +3708,7 @@ static void LibraryAction(const std::string& action,
 static void ExtAction(const std::string& action,
                       const std::string& arg) {
   if (action == "extensions-open") {
-    OpenPanel("settings", 1100); g_scroll_to = "extensionsBox";
-    OpenPanel("tools", 560);
+    OpenSettingsSection("extensions", "extensionsBox");
     return;
   }
   if (action == "ext-install") {
@@ -3775,7 +3819,7 @@ class ShellHandler : public CefMessageRouterBrowserSide::Handler {
     else if (action.rfind("lib-", 0) == 0 ||
              action.rfind("sync-", 0) == 0)
       LibraryAction(action, arg);
-    else if (action == "library-open") { OpenPanel("tools", 560); g_scroll_to = "libraryBox"; }
+    else if (action == "library-open") { OpenToolsView("library", "libraryBox"); }
     else if (action.rfind("search-", 0) == 0) SearchAction(action, arg);
     else if (action == "tab") ShowTab(atoi(arg.c_str()));
     else if (action == "closetab") {
@@ -3801,7 +3845,26 @@ class ShellHandler : public CefMessageRouterBrowserSide::Handler {
     } else if (action == "quit") {
       if (g_window) g_window->Close(); else CefQuitMessageLoop();
     } else if (action == "clear-site-data") {
-      ShredSiteNow();
+      ContainerAction("shred-site", "");
+    } else if (action == "find-open") {
+      mewpaw::FindOpen(&g_find);
+      g_toast.clear();
+    } else if (action == "find") {
+      mewpaw::FindOpen(&g_find);
+      mewpaw::FindSetQuery(&g_find, UrlDecode(arg));
+      FindRun(true, false);
+    } else if (action == "find-next") {
+      FindRun(true, true);
+    } else if (action == "find-prev") {
+      FindRun(false, true);
+    } else if (action == "find-stop") {
+      FindStop();
+    } else if (action == "dns-doh") {
+      g_doh_enabled = arg != "off" && arg != "0";
+      SaveSettings();
+      g_toast = g_doh_enabled
+          ? "Encrypted DNS on. Restart MewPaw to apply."
+          : "Encrypted DNS off. Restart MewPaw to apply.";
     } else if (action == "shield") {
       if (g_panel_mode == "shield") ClosePanel();
       else OpenPanel("shield", 360);
@@ -3843,7 +3906,7 @@ class ShellHandler : public CefMessageRouterBrowserSide::Handler {
       if (b) AddTabJs(b->GetMainFrame()->GetURL().ToString(), off);
     } else if (action == "fp-test") {
       AddTab(FileUrl(FindAsset("fingerprint-test.html")));
-      OpenPanel("settings", 1100); g_scroll_to = "fingerprintBox";
+      OpenSettingsSection("privacy", "fingerprintBox");
     } else if (action == "toggle-tracking") {
       std::string host = ActiveHost();
       bool on = !g_shield.TrackingEnabledFor(host);
@@ -3891,7 +3954,7 @@ class ShellHandler : public CefMessageRouterBrowserSide::Handler {
     } else if (action.rfind("report-", 0) == 0) {
       ReportAction(action, arg);
     } else if (action == "settings-open") {
-      OpenPanel("settings", 1100); g_scroll_to = "settingsSurface";
+      OpenSettingsSection(arg.empty() ? "appearance" : arg, "settingsSurface");
     } else if (action == "downloads-open") {
       OpenPanel("downloads", 600); g_scroll_to = "downloadVault";
     } else if (action.rfind("dl-", 0) == 0) {
@@ -3902,7 +3965,7 @@ class ShellHandler : public CefMessageRouterBrowserSide::Handler {
       StartFilterUpdate();
     } else if (action == "tool") {
       if (arg == "menu") {
-        OpenPanel("settings", 1100); g_scroll_to = "settingsBox";
+        OpenSettingsSection("appearance", "settingsSurface");
       } else {
         RunTool(arg);
       }
@@ -3999,7 +4062,7 @@ class Client : public CefClient, public CefLifeSpanHandler,
                public CefLoadHandler, public CefDisplayHandler,
                public CefKeyboardHandler, public CefRequestHandler,
                public CefDownloadHandler, public CefPermissionHandler,
-               public CefContextMenuHandler {
+               public CefContextMenuHandler, public CefFindHandler {
  public:
   CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler() override { return this; }
   CefRefPtr<CefContextMenuHandler> GetContextMenuHandler() override {
@@ -4040,10 +4103,7 @@ class Client : public CefClient, public CefLifeSpanHandler,
     }
     if (command_id == 26550) {
       ContainerAction("shred-site", "");
-      OpenPanel("tools", 560);
-      
-      if (g_window) g_window->Layout();
-      OpenPanel("settings", 1100); g_scroll_to = "containersBox";
+      OpenSettingsSection("containers", "containersBox");
       Broadcast();
       return true;
     }
@@ -4055,6 +4115,13 @@ class Client : public CefClient, public CefLifeSpanHandler,
   CefRefPtr<CefKeyboardHandler> GetKeyboardHandler() override { return this; }
   CefRefPtr<CefDownloadHandler> GetDownloadHandler() override { return this; }
   CefRefPtr<CefPermissionHandler> GetPermissionHandler() override { return this; }
+  CefRefPtr<CefFindHandler> GetFindHandler() override { return this; }
+  void OnFindResult(CefRefPtr<CefBrowser>, int, int count,
+                    const CefRect&, int activeMatchOrdinal,
+                    bool) override {
+    mewpaw::FindSetResults(&g_find, count, activeMatchOrdinal);
+    Broadcast();
+  }
   // Deny-by-default permissions: camera/mic/location/notifications
   // etc. are refused explicitly (no silent default, no prompt yet).
   bool OnRequestMediaAccessPermission(
@@ -4148,7 +4215,8 @@ class Client : public CefClient, public CefLifeSpanHandler,
       CefRefPtr<CefBeforeDownloadCallback>) override {
     // Route browser downloads into the MewPaw manager + quarantine.
     AddDownload(item->GetURL().ToString());
-    OpenPanel("tools", 560);
+    OpenPanel("downloads", 600);
+    g_scroll_to = "downloadVault";
     return false;  // cancel the engine's own download
   }
   bool OnPreKeyEvent(CefRefPtr<CefBrowser> browser, const CefKeyEvent& e,
@@ -4210,12 +4278,21 @@ class Client : public CefClient, public CefLifeSpanHandler,
       return done();
     }
     if (mod && (key == 0xBC || key == ',')) {  // Ctrl+, (VK_OEM_COMMA)
-      OpenPanel("settings", 1100); g_scroll_to = "settingsSurface";
+      OpenSettingsSection("appearance", "settingsSurface");
       return done();
     }
     if (mod && key == 'F') {  // Ctrl+F find in page
-      if (b) b->GetHost()->Find(CefString(), true, false, true);
-      g_toast = "Find: type to search this page (Esc closes).";
+      mewpaw::FindOpen(&g_find);
+      g_toast.clear();
+      for (auto& sb : g_shell_browsers)
+        if (sb && sb->GetMainFrame())
+          sb->GetMainFrame()->ExecuteJavaScript(
+              "window.openFindBar&&window.openFindBar();",
+              sb->GetMainFrame()->GetURL(), 0);
+      return done();
+    }
+    if (key == 0x1B && g_find.open) {  // Esc closes find
+      FindStop();
       return done();
     }
     if (mod && key == 'B') {  // Ctrl+B toggle tab rail (shell JS owns layout)
@@ -4247,7 +4324,7 @@ class Client : public CefClient, public CefLifeSpanHandler,
       return done();
     }
     if (mod && key == 'H') {  // Ctrl+H history
-      OpenPanel("tools", 560); g_scroll_to = "libraryBox";
+      OpenToolsView("library", "libraryBox");
       return done();
     }
     if (mod && key == 'Q') {  // Ctrl+Q quit
@@ -4484,7 +4561,8 @@ class Client : public CefClient, public CefLifeSpanHandler,
       if (g_shell_ids.count(b->GetIdentifier()) ||
           IsAgentBrowserId(b->GetIdentifier())) return;
       VideoFound(UrlDecode(t.substr(TitlePrefix("VIDEODL").size())), false);
-      OpenPanel("tools", 560);
+      OpenPanel("downloads", 600);
+      g_scroll_to = "downloadVault";
       
       if (g_window) g_window->Layout();
       Broadcast();
@@ -5039,9 +5117,10 @@ static void ContainerAction(const std::string& action,
                         "bad colour/icon, or 12-container limit).";
   } else if (action == "shred-site") {
     g_shred_pending = "site";
-    g_cont_msg = "Shred " + host +
-        "? Cookies, storage, cache and history for this site in " +
-        "this identity are wiped and you are signed out here.";
+    g_cont_msg = "Clear site data for " + host +
+        "? Cookies, storage and history for this site in this identity "
+        "are wiped, and the HTTP cache for this container is cleared. "
+        "You are signed out here.";
   } else if (action == "shred-container" && !f.empty()) {
     g_shred_pending = "container:" + f[0];
     g_cont_msg = "Shred the whole " + f[0] +
@@ -5064,7 +5143,7 @@ static void ContainerAction(const std::string& action,
     else if (pending == "identity") NewIdentityNow();
     else g_cont_msg = "Nothing to shred.";
   } else if (action == "containers-open") {
-    OpenPanel("settings", 1100); g_scroll_to = "containersBox";
+    OpenSettingsSection("containers", "containersBox");
   }
   Broadcast();
 }
@@ -5157,10 +5236,14 @@ class App : public CefApp, public CefBrowserProcessHandler,
     // Encrypted DNS (automatic: DoH when the resolver supports it,
     // plain fallback so networks never break). Without this the
     // local resolver sees every hostname (DNS leak tests).
-    command_line->AppendSwitchWithValue("dns-over-https-mode", "automatic");
-    command_line->AppendSwitchWithValue(
-        "dns-over-https-templates",
-        "https://cloudflare-dns.com/dns-query{?dns}");
+    if (g_doh_enabled) {
+      command_line->AppendSwitchWithValue("dns-over-https-mode", "automatic");
+      command_line->AppendSwitchWithValue(
+          "dns-over-https-templates",
+          "https://cloudflare-dns.com/dns-query{?dns}");
+    } else {
+      command_line->AppendSwitchWithValue("dns-over-https-mode", "off");
+    }
     if (g_sandbox_namespace)
       command_line->AppendSwitch("disable-setuid-sandbox");
   }
