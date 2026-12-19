@@ -81,8 +81,14 @@ target_link_libraries(mewpaw_crypto_lib PUBLIC Threads::Threads)
 if(WIN32)
   target_link_libraries(mewpaw_crypto_lib PUBLIC advapi32)
 endif()
+# PAW-03 shared download core: one portable C++17 library linked by
+# the desktop shell (Android via NDK/JNI, iOS as static code).
+add_library(mewpaw_dl_core INTERFACE)
+target_include_directories(mewpaw_dl_core INTERFACE
+  ${CMAKE_CURRENT_SOURCE_DIR}/../core/downloader)
+target_compile_features(mewpaw_dl_core INTERFACE cxx_std_17)
 add_executable(mewpaw main.cc)
-target_link_libraries(mewpaw mewpaw_crypto_lib)
+target_link_libraries(mewpaw mewpaw_crypto_lib mewpaw_dl_core)
 target_include_directories(mewpaw PRIVATE ${CEF_ROOT})
 target_compile_definitions(mewpaw PRIVATE ${CEF_COMPILER_DEFINES})
 target_compile_options(mewpaw PRIVATE ${CEF_COMPILER_FLAGS}
@@ -244,4 +250,20 @@ if(_MEWPAW_OPTIONAL_ASSETS)
       ${_MEWPAW_OPTIONAL_ASSETS}
       $<TARGET_FILE_DIR:mewpaw>
     COMMENT "Copying MewPaw logo/sounds beside the executable")
+endif()
+
+# PAW-03 download-core tests in ctest: real local HTTP server
+# (206/200/ETag/drop/expired/crash-reconcile/SHA-256/work-stealing).
+enable_testing()
+add_executable(dl_core_test
+  ${CMAKE_CURRENT_SOURCE_DIR}/../core/downloader/tests/dl_core_test.cc)
+target_link_libraries(dl_core_test mewpaw_dl_core)
+if(WIN32)
+  target_link_libraries(dl_core_test ws2_32)
+endif()
+find_package(Python3 COMPONENTS Interpreter)
+if(Python3_FOUND)
+  add_test(NAME dl_core_http
+    COMMAND Python3::Interpreter
+      ${CMAKE_CURRENT_SOURCE_DIR}/../core/downloader/tests/dl_core_http_test.py)
 endif()

@@ -182,6 +182,8 @@ static bool g_selftest_tool_ran = false;
 static int g_dl_speed_kbps;
 static std::string g_dl_cat_rules, g_dl_export;
 static int g_dl_sched_start, g_dl_sched_end;
+static bool g_dl_wifi_only = false;
+static int g_dl_max_parallel = 2;
 static bool g_video_popup;
 static std::set<std::string> g_video_off_hosts;
 // AutoMoto agent tunnel state.
@@ -319,6 +321,8 @@ static void SaveSettings() {
     << "\ndl_cat_rules=" << g_dl_cat_rules
     << "\ndl_sched_start=" << g_dl_sched_start
     << "\ndl_sched_end=" << g_dl_sched_end
+    << "\ndl_wifi_only=" << (g_dl_wifi_only ? 1 : 0)
+    << "\ndl_max_parallel=" << g_dl_max_parallel
     << "\nvideo_popup=" << (g_video_popup ? 1 : 0) << "\nvideo_off=";
   bool first_off = true;
   for (auto& h : g_video_off_hosts) { if (!first_off) f << ","; first_off = false; f << h; }
@@ -353,6 +357,8 @@ static void LoadSettings() {
     if (line.rfind("dl_cat_rules=", 0) == 0) g_dl_cat_rules = line.substr(13);
     if (line.rfind("dl_sched_start=", 0) == 0) g_dl_sched_start = atoi(line.substr(15).c_str());
     if (line.rfind("dl_sched_end=", 0) == 0) g_dl_sched_end = atoi(line.substr(13).c_str());
+    if (line.rfind("dl_wifi_only=", 0) == 0) g_dl_wifi_only = line.substr(13) == "1";
+    if (line.rfind("dl_max_parallel=", 0) == 0) g_dl_max_parallel = atoi(line.substr(16).c_str());
     if (line.rfind("video_popup=", 0) == 0) g_video_popup = line.substr(12) == "1";
     if (line.rfind("agent_endpoint=", 0) == 0) g_agent_endpoint = line.substr(15);
     if (line.rfind("agent_kill=", 0) == 0) g_broker.kill_switch = line.substr(11) == "1";
@@ -897,6 +903,10 @@ struct DlItem {
   size_t seg_index = 0;
   int attempts = 0;
   std::string sha256, verdict, findings, final_path, error, etag;
+  std::string last_modified, container;  // If-Range validator + auth context
+  int64_t speed_cap_kbps = 0;            // per-download cap (0 = global only)
+  int64_t last_flush_ms = 0, bytes_since_flush = 0;
+  bool expired_link = false;
   std::vector<double> speed_hist;      // bytes/sec samples for graph
   int64_t last_done = 0; double last_tick = 0, speed = 0;
   bool probed = false, range_ok = false;
@@ -904,6 +914,8 @@ struct DlItem {
   int64_t added_at = 0;
 };
 static std::vector<DlItem> g_downloads;
+static std::map<uint32_t, std::pair<std::string, std::string>> g_native_dl;
+static std::map<int, std::string> g_recent_post;  // browser id -> POST url
 static int g_dl_seq = 0;
 static std::string g_dl_msg;
 static bool g_selftest_dl = false;
@@ -915,7 +927,7 @@ struct VideoState {
 static VideoState g_video;
 static int64_t DlDone(const DlItem& d) {
   if (d.kind == "stream") return d.segments.empty() ? 0 : d.segments[0].done;
-  return mewpaw::SegmentsDone(d.segments);
+  return mewpaw::dl::SegmentsDone(d.segments);
 }
 static void Broadcast() {
   std::ostringstream js;
@@ -970,6 +982,8 @@ static void Broadcast() {
      << "\",dlSpeedKbps:" << g_dl_speed_kbps
      << ",dlSchedStart:" << g_dl_sched_start
      << ",dlSchedEnd:" << g_dl_sched_end
+     << ",dlWifiOnly:" << (g_dl_wifi_only ? "true" : "false")
+     << ",dlMaxParallel:" << g_dl_max_parallel
      << ",videoPopup:" << (g_video_popup ? "true" : "false")
      << ",video:{host:\"" << JsonEscape(g_video.host)
      << "\",kind:\"" << JsonEscape(g_video.kind)
@@ -994,7 +1008,12 @@ static void Broadcast() {
        << "\",sha256:\"" << JsonEscape(d.sha256)
        << "\",rangeOk:" << (d.range_ok ? "true" : "false")
        << ",etag:\"" << JsonEscape(d.etag)
-       << "\",error:\"" << JsonEscape(d.error)
+       << "\",url:\"" << JsonEscape(d.url)
+       << "\",expired:" << (d.expired_link ? "true" : "false")
+       << ",streams:" << d.segments.size()
+       << ",capKbps:" << d.speed_cap_kbps
+       << ",mirrors:" << d.mirrors.size()
+       << ",error:\"" << JsonEscape(d.error)
        << "\",path:\"" << JsonEscape(d.final_path) << "\",hist:[";
     for (size_t j = 0; j < d.speed_hist.size(); j++) {
       if (j) js << ",";
@@ -2000,30 +2019,37 @@ static DlItem* FindDl(const std::string& id) {
 }
 static void SaveDownloads() {
   EnsureDir(DownloadsDir());
-  std::ofstream f(DownloadsDir() + "/state.txt");
+  std::ostringstream out;
   for (auto& d : g_downloads) {
     if (d.status == "done") continue;
-    f << UrlEncode(d.id) << "\t" << UrlEncode(d.url) << "\t"
+    out << UrlEncode(d.id) << "\t" << UrlEncode(d.url) << "\t"
       << UrlEncode(d.name) << "\t" << d.kind << "\t" << d.total << "\t"
       << (d.status == "downloading" ? "paused" : d.status) << "\t"
       << d.seg_index << "\t";
     for (size_t i = 0; i < d.segments.size(); i++) {
-      if (i) f << ",";
-      f << d.segments[i].start << ":" << d.segments[i].end << ":"
+      if (i) out << ",";
+      out << d.segments[i].start << ":" << d.segments[i].end << ":"
         << d.segments[i].done;
     }
-    f << "\t";
+    out << "\t";
     for (size_t i = 0; i < d.seg_urls.size(); i++) {
-      if (i) f << ",";
-      f << UrlEncode(d.seg_urls[i]);
+      if (i) out << ",";
+      out << UrlEncode(d.seg_urls[i]);
     }
-    f << "\t" << d.added_at << "\t";
+    out << "\t" << d.added_at << "\t";
     for (size_t i = 0; i < d.mirrors.size(); i++) {
-      if (i) f << ",";
-      f << UrlEncode(d.mirrors[i]);
+      if (i) out << ",";
+      out << UrlEncode(d.mirrors[i]);
     }
-    f << "\n";
+    // PAW-03 manifest fields: validators + range_ok survive restart so
+    // resume can send If-Range and never splice a changed file.
+    out << "\t" << UrlEncode(d.etag) << "\t"
+        << UrlEncode(d.last_modified) << "\t" << (d.range_ok ? 1 : 0)
+        << "\t" << UrlEncode(d.container) << "\t" << d.speed_cap_kbps
+        << "\n";
   }
+  // Atomic replace: a crash mid-save never leaves a torn manifest.
+  mewpaw::dl::AtomicWriteFile(DownloadsDir() + "/state.txt", out.str());
 }
 static void LoadDownloads() {
   std::ifstream f(DownloadsDir() + "/state.txt");
@@ -2057,7 +2083,8 @@ static void LoadDownloads() {
                                               ? std::string::npos : c - sp);
         long long a = 0, b = -1, dn = 0;
         sscanf(one.c_str(), "%lld:%lld:%lld", &a, &b, &dn);
-        d.segments.push_back({a, b, dn});
+        mewpaw::Segment sg; sg.start = a; sg.end = b; sg.done = dn;
+        d.segments.push_back(sg);
         if (c == std::string::npos) break;
         sp = c + 1;
       }
@@ -2073,6 +2100,23 @@ static void LoadDownloads() {
       }
     }
     if (p.size() > 9) d.added_at = atoll(p[9].c_str());
+    if (p.size() > 11) d.etag = UrlDecode(p[11]);
+    if (p.size() > 12) d.last_modified = UrlDecode(p[12]);
+    if (p.size() > 13) d.range_ok = p[13] == "1";
+    if (p.size() > 14) d.container = UrlDecode(p[14]);
+    if (p.size() > 15) d.speed_cap_kbps = atoll(p[15].c_str());
+    if (!d.etag.empty() || d.range_ok) d.probed = d.total > 0;
+    // Crash recovery: disk is truth. Reconcile every segment against
+    // its actual .part size so resume starts at the flushed offset.
+    for (size_t i = 0; i < d.segments.size(); i++) {
+      std::string part = DownloadsDir() + "/" + d.category + "/" + d.name +
+          ".part" + std::to_string(d.kind == "stream" ? 0 : i) + "-" + d.id;
+      auto& s = d.segments[i];
+      s.done = mewpaw::dl::ReconcileDone(
+          s.done, mewpaw::dl::DiskFileSize(part), s.Length());
+      s.state = s.Complete() ? mewpaw::dl::SegState::Done
+                             : mewpaw::dl::SegState::Idle;
+    }
     if (p.size() > 10 && !p[10].empty()) {
       size_t sp = 0;
       while (true) {
@@ -2102,12 +2146,31 @@ static void StartDownload(DlItem& d);
 static void FinishDownload(DlItem& d);
 static void MaybeStartQueue();
 
+static std::map<std::string, CefRefPtr<CefURLRequest>> g_dl_requests;
+// Global + per-download token buckets (PAW-03): exact long-run rate
+// without the old cancel-every-900ms throttle.
+static mewpaw::dl::TokenBucket g_dl_bucket;
+static std::map<std::string, mewpaw::dl::TokenBucket> g_dl_buckets;
+static int64_t NowMs() { return (int64_t)time(nullptr) * 1000; }
+
 struct SegFetch : CefURLRequestClient {
   std::string id; size_t seg; bool probe = false;
   CefRefPtr<CefURLRequest> req;
   int64_t probe_bytes = 0;
+  int64_t expect_from = 0, expect_to = -1;
+  bool validated = false, rejected = false, restart_single = false;
+  bool throttled = false;
+  std::ofstream part;  // per-segment handle, kept open for the transfer
   SegFetch(std::string i, size_t s, bool p = false)
       : id(std::move(i)), seg(s), probe(p) {}
+  std::string Header(CefRefPtr<CefURLRequest> r, const std::string& name) {
+    if (!r->GetResponse()) return "";
+    CefResponse::HeaderMap h;
+    r->GetResponse()->GetHeaderMap(h);
+    for (auto& [k, v] : h)
+      if (mewpaw::FLow(k.ToString()) == name) return v.ToString();
+    return "";
+  }
   void OnDownloadData(CefRefPtr<CefURLRequest> r, const void* data,
                       size_t n) override {
     DlItem* d = FindDl(id);
@@ -2117,22 +2180,64 @@ struct SegFetch : CefURLRequestClient {
       if (probe_bytes > 65536) r->Cancel();  // headers are enough
       return;
     }
-    // Speed limit: cancel + range-resume after a pause (data kept).
-    static int64_t window_bytes = 0; static double window_start = 0;
-    double now = NowSec();
-    if (now - window_start >= 1.0) { window_start = now; window_bytes = 0; }
-    window_bytes += (int64_t)n;
-    std::string path = PartPath(*d, d->kind == "stream" ? 0 : seg);
-    std::ofstream f(path, std::ios::binary | std::ios::app);
-    f.write((const char*)data, (std::streamsize)n);
+    if (!validated) {
+      validated = true;
+      int status = r->GetResponse() ? r->GetResponse()->GetStatus() : 0;
+      auto verdict = mewpaw::dl::ValidateAppend(
+          status, Header(r, "content-range"), expect_from, expect_to);
+      if (verdict == mewpaw::dl::AppendVerdict::Reject ||
+          verdict == mewpaw::dl::AppendVerdict::ExpiredLink) {
+        rejected = true;  // error/expired body is NEVER written to .part
+        r->Cancel();
+        return;
+      }
+      if (verdict == mewpaw::dl::AppendVerdict::RestartSingle) {
+        // Server ignored Range (or If-Range validator changed):
+        // truncate every part and restart cleanly single-stream.
+        restart_single = true;
+        r->Cancel();
+        return;
+      }
+      std::string etag = Header(r, "etag");
+      if (!etag.empty()) d->etag = etag;
+      std::string lm = Header(r, "last-modified");
+      if (!lm.empty()) d->last_modified = lm;
+      if (status == 206) d->range_ok = true;
+    }
+    if (rejected || restart_single) return;
+    if (!part.is_open()) {
+      std::string path = PartPath(*d, d->kind == "stream" ? 0 : seg);
+      part.open(path, std::ios::binary | std::ios::app);
+      if (!part) { r->Cancel(); return; }
+    }
+    part.write((const char*)data, (std::streamsize)n);
+    part.flush();
+    int64_t now = NowMs();
     if (d->kind == "stream") {
-      if (d->segments.empty()) d->segments.push_back({0, -1, 0});
+      if (d->segments.empty()) d->segments.push_back(mewpaw::Segment());
       d->segments[0].done += (int64_t)n;
+      d->segments[0].last_data_ms = now;
     } else if (seg < d->segments.size()) {
       d->segments[seg].done += (int64_t)n;
+      d->segments[seg].last_data_ms = now;
+      d->segments[seg].state = mewpaw::dl::SegState::Active;
     }
-    if (g_dl_speed_kbps > 0 &&
-        window_bytes > (int64_t)g_dl_speed_kbps * 1024) {
+    d->bytes_since_flush += (int64_t)n;
+    if (mewpaw::dl::ShouldFlushManifest(now, d->last_flush_ms,
+                                        d->bytes_since_flush)) {
+      d->last_flush_ms = now;
+      d->bytes_since_flush = 0;
+      SaveDownloads();  // periodic manifest flush (2s / 1MiB)
+    }
+    // Token-bucket speed cap: global and per-download, wait is the
+    // exact debt, then resume from the disk offset.
+    g_dl_bucket.rate_bps = (int64_t)g_dl_speed_kbps * 1024;
+    auto& mine = g_dl_buckets[id];
+    mine.rate_bps = d->speed_cap_kbps * 1024;
+    int64_t wait = std::max(g_dl_bucket.Consume((int64_t)n, now),
+                            mine.Consume((int64_t)n, now));
+    if (wait > 0 && !throttled) {
+      throttled = true;
       r->Cancel();
       struct ResumeTask : CefTask {
         std::string id;
@@ -2143,12 +2248,13 @@ struct SegFetch : CefURLRequestClient {
         }
         IMPLEMENT_REFCOUNTING(ResumeTask);
       };
-      CefPostDelayedTask(TID_UI, new ResumeTask(id), 900);
+      CefPostDelayedTask(TID_UI, new ResumeTask(id), (int64_t)wait);
     }
   }
   void OnRequestComplete(CefRefPtr<CefURLRequest> r) override {
     DlItem* d = FindDl(id);
     if (!d) return;
+    if (part.is_open()) part.close();
     int status = r->GetResponse() ? r->GetResponse()->GetStatus() : 0;
     if (probe) {
       if (d->status != "downloading") return;
@@ -2158,33 +2264,78 @@ struct SegFetch : CefURLRequestClient {
         std::string key = mewpaw::FLow(k.ToString());
         std::string val = v.ToString();
         if (key == "content-range") {
-          auto slash = val.find_last_of('/');
-          if (slash != std::string::npos)
-            d->total = atoll(val.substr(slash + 1).c_str());
-          d->range_ok = status == 206;
+          auto cr = mewpaw::dl::ParseContentRange(val);
+          if (cr.valid && cr.total > 0) d->total = cr.total;
+          d->range_ok = status == 206 && cr.valid;
         } else if (key == "content-length" && d->total <= 0) {
           d->total = atoll(val.c_str());
         } else if (key == "etag") {
           d->etag = val;
+        } else if (key == "last-modified") {
+          d->last_modified = val;
         } else if (key == "accept-ranges" &&
                    mewpaw::FLow(val).find("bytes") != std::string::npos) {
           d->range_ok = true;
         }
       }
+      if (mewpaw::dl::IsExpiredLinkStatus(status)) {
+        d->expired_link = true;
+        d->status = "paused";
+        d->error = "Link expired - re-open the source page, then resume. "
+                   "Downloaded bytes are kept.";
+        SaveDownloads(); Broadcast(); return;
+      }
       d->probed = true;
-      if (d->segments.empty())
-        d->segments = mewpaw::PlanSegments(d->range_ok ? d->total : -1, 8);
+      if (d->segments.empty()) {
+        int streams = mewpaw::dl::AdaptiveStreamCount(
+            d->total, d->range_ok, 0, 0);
+        d->segments = mewpaw::PlanSegments(
+            d->range_ok ? d->total : -1, streams);
+      }
       printf("DOWNLOAD probe %s total=%lld range=%d segments=%d\n",
              d->name.c_str(), (long long)d->total, d->range_ok ? 1 : 0,
              (int)d->segments.size());
       fflush(stdout);
+      SaveDownloads();
       StartDownload(*d);
       return;
     }
+    if (seg < d->segments.size() &&
+        d->segments[seg].state == mewpaw::dl::SegState::Active)
+      d->segments[seg].state = mewpaw::dl::SegState::Idle;
     if (d->status != "downloading") { SaveDownloads(); Broadcast(); return; }
+    if (throttled) return;  // token-bucket resume already scheduled
+    if (restart_single) {
+      // Clean single-stream restart: drop every part, one segment.
+      for (size_t i = 0; i < d->segments.size(); i++)
+        remove(PartPath(*d, i).c_str());
+      d->segments.clear();
+      mewpaw::Segment one; one.start = 0; one.end = -1; one.done = 0;
+      d->segments.push_back(one);
+      d->range_ok = false;
+      d->error = "Server does not support resume ranges - "
+                 "restarted as a single stream.";
+      SaveDownloads();
+      StartDownload(*d);
+      return;
+    }
+    if (rejected || mewpaw::dl::IsExpiredLinkStatus(status)) {
+      if (mewpaw::dl::IsExpiredLinkStatus(status)) {
+        // Keep every .part byte; user refreshes the link and resumes.
+        d->expired_link = true;
+        d->status = "paused";
+        d->error = "Link expired (HTTP " + std::to_string(status) +
+                   ") - re-open the source page to capture a fresh "
+                   "link, then resume. Downloaded bytes are kept.";
+        SaveDownloads(); Broadcast(); MaybeStartQueue();
+        return;
+      }
+      // 4xx/5xx: fall through to bounded retry of this segment only.
+    }
     bool seg_complete = false;
     if (d->kind == "stream") {
-      seg_complete = r->GetRequestStatus() == UR_SUCCESS && status < 400;
+      seg_complete = r->GetRequestStatus() == UR_SUCCESS && status < 400 &&
+                     !rejected;
       if (seg_complete) {
         d->seg_index++;
         if (d->seg_index < d->seg_urls.size()) { StartDownload(*d); return; }
@@ -2192,30 +2343,53 @@ struct SegFetch : CefURLRequestClient {
       }
     } else if (seg < d->segments.size()) {
       auto& s = d->segments[seg];
-      seg_complete = s.end >= 0 && s.start + s.done > s.end;
+      seg_complete = s.Complete();
       if (!seg_complete && s.end < 0 &&
-          r->GetRequestStatus() == UR_SUCCESS && status < 400)
+          r->GetRequestStatus() == UR_SUCCESS && status < 400 && !rejected)
         seg_complete = true;  // single-stream unknown length
+      if (seg_complete) s.state = mewpaw::dl::SegState::Done;
     }
     if (seg_complete) {
-      bool all = true;
-      for (auto& s : d->segments)
-        if (s.end >= 0 && s.start + s.done <= s.end) all = false;
+      // Work-stealing: a finished stream splits the slowest segment.
+      if (d->kind != "stream" && d->range_ok &&
+          !mewpaw::dl::AllComplete(d->segments)) {
+        int tail = mewpaw::dl::SplitSlowest(d->segments);
+        if (tail >= 0) {
+          // Donor range shrank; cancel its in-flight request so it
+          // relaunches against the new end (no duplicate appends).
+          for (size_t i = 0; i < d->segments.size(); i++) {
+            auto it = g_dl_requests.find(
+                d->id + ":" + std::to_string(i));
+            if (it != g_dl_requests.end() && it->second &&
+                d->segments[i].state == mewpaw::dl::SegState::Active) {
+              it->second->Cancel();
+              d->segments[i].state = mewpaw::dl::SegState::Idle;
+            }
+          }
+          SaveDownloads();
+          StartDownload(*d);
+          return;
+        }
+      }
       SaveDownloads();
-      if (all) FinishDownload(*d); else Broadcast();
+      if (mewpaw::dl::AllComplete(d->segments) || d->kind == "stream")
+        FinishDownload(*d);
+      else { Broadcast(); StartDownload(*d); }
       return;
     }
-    // Failure: retry with backoff, then error.
-    if (r->GetRequestStatus() == UR_CANCELED && g_dl_speed_kbps > 0)
-      return;  // throttle resume already scheduled
+    // Failure: retry ONLY this segment with backoff, then error.
+    if (seg < d->segments.size()) {
+      d->segments[seg].state = mewpaw::dl::SegState::Error;
+      d->segments[seg].attempts++;
+    }
     d->attempts++;
     if (d->attempts <= 5) {
-      int delay = mewpaw::RetryDelaySeconds(d->attempts);
+      int delay = mewpaw::dl::RetryDelaySeconds(d->attempts);
       d->error = "Connection problem - retry " +
                  std::to_string(d->attempts) + " in " +
                  std::to_string(delay) + "s";
-      printf("DOWNLOAD retry %s attempt=%d delay=%ds status=%d\n",
-             d->name.c_str(), d->attempts, delay, status);
+      printf("DOWNLOAD retry %s seg=%d attempt=%d delay=%ds status=%d\n",
+             d->name.c_str(), (int)seg, d->attempts, delay, status);
       fflush(stdout);
       struct RetryTask : CefTask {
         std::string id;
@@ -2245,7 +2419,6 @@ struct SegFetch : CefURLRequestClient {
   }
   IMPLEMENT_REFCOUNTING(SegFetch);
 };
-static std::map<std::string, CefRefPtr<CefURLRequest>> g_dl_requests;
 static void FetchRange(DlItem& d, size_t seg, const std::string& url,
                        int64_t from, int64_t to, bool probe = false) {
   auto req = CefRequest::Create();
@@ -2254,25 +2427,45 @@ static void FetchRange(DlItem& d, size_t seg, const std::string& url,
   std::string range = "bytes=" + std::to_string(from) + "-";
   if (to >= 0) range += std::to_string(to);
   headers.insert(std::make_pair("Range", range));
+  mewpaw::dl::Validators v;
+  v.etag = d.etag; v.last_modified = d.last_modified;
+  v.range_ok = d.range_ok;
+  if (!probe && !v.IfRangeValue().empty())
+    headers.insert(std::make_pair("If-Range", v.IfRangeValue()));
   req->SetHeaderMap(headers);
   auto client = new SegFetch(d.id, seg, probe);
-  client->req = CefURLRequest::Create(req, client, IsolatedContext());
+  client->expect_from = from;
+  client->expect_to = to;
+  // Authenticated downloads keep the originating tab's container
+  // context (cookies/auth); everything else stays isolated.
+  CefRefPtr<CefRequestContext> ctx =
+      d.container.empty() ? IsolatedContext()
+                          : ContainerContext(d.container);
+  client->req = CefURLRequest::Create(req, client, ctx);
   g_dl_requests[d.id + ":" + std::to_string(seg) + (probe ? "p" : "")] =
       client->req;
+  if (!probe && seg < d.segments.size()) {
+    d.segments[seg].state = mewpaw::dl::SegState::Active;
+    d.segments[seg].last_data_ms = NowMs();
+  }
 }
 static void StartDownload(DlItem& d) {
   if (d.status == "paused" || d.status == "quarantine" ||
       d.status == "done") return;
   time_t t = time(nullptr);
   int hour = localtime(&t)->tm_hour;
-  if (!mewpaw::InScheduleWindow(hour, g_dl_sched_start, g_dl_sched_end)) {
+  mewpaw::dl::QueuePolicy policy;
+  policy.sched_start_hour = g_dl_sched_start;
+  policy.sched_end_hour = g_dl_sched_end;
+  if (!mewpaw::dl::InScheduleWindow(hour, policy.sched_start_hour,
+                                    policy.sched_end_hour)) {
     d.status = "scheduled";
     d.error = "Waiting for schedule window (" +
               std::to_string(g_dl_sched_start) + ":00-" +
               std::to_string(g_dl_sched_end) + ":00)";
     SaveDownloads(); Broadcast(); return;
   }
-  d.status = "downloading"; d.error.clear();
+  d.status = "downloading"; d.error.clear(); d.expired_link = false;
   if (d.kind == "stream") {
     if (d.seg_index < d.seg_urls.size())
       FetchRange(d, d.seg_index, d.seg_urls[d.seg_index], 0, -1);
@@ -2280,18 +2473,36 @@ static void StartDownload(DlItem& d) {
   }
   std::string cur = mewpaw::MirrorUrl(d.url, d.mirrors, d.attempts);
   if (!d.probed) { FetchRange(d, 0, cur, 0, 0, true); Broadcast(); return; }
+  // Reconcile from disk before every (re)launch, then launch only
+  // idle/error segments: active segments are never duplicated.
   for (size_t i = 0; i < d.segments.size(); i++) {
     auto& s = d.segments[i];
-    if (s.end >= 0 && s.start + s.done > s.end) continue;
-    FetchRange(d, i, cur, s.start + s.done, s.end);
+    if (s.state != mewpaw::dl::SegState::Active)
+      s.done = mewpaw::dl::ReconcileDone(
+          s.done, mewpaw::dl::DiskFileSize(PartPath(d, i)), s.Length());
+    if (s.Complete()) { s.state = mewpaw::dl::SegState::Done; continue; }
+    if (!mewpaw::dl::CanLaunch(s)) continue;
+    FetchRange(d, i, cur, s.ResumeOffset(), s.end);
   }
   Broadcast();
 }
 static void MaybeStartQueue() {
   int active = 0;
   for (auto& d : g_downloads) if (d.status == "downloading") active++;
+  time_t tt = time(nullptr);
+  int hour = localtime(&tt)->tm_hour;
+  mewpaw::dl::QueuePolicy policy;
+  policy.max_parallel = g_dl_max_parallel;
+  policy.sched_start_hour = g_dl_sched_start;
+  policy.sched_end_hour = g_dl_sched_end;
+  policy.wifi_only = g_dl_wifi_only;
   for (auto& d : g_downloads) {
-    if (active >= 2) break;
+    // on_wifi=true here: desktop link-type detection is platform
+    // specific; wifi-only is enforced by the mobile services and,
+    // on desktop, acts as a manual hold toggled in settings.
+    if (!mewpaw::dl::QueueMayStart(policy, active, hour,
+                                   !g_dl_wifi_only))
+      break;
     if (d.status == "queued" || d.status == "scheduled") {
       StartDownload(d);
       if (d.status == "downloading") active++;
@@ -2301,46 +2512,64 @@ static void MaybeStartQueue() {
 static void FinishDownload(DlItem& d) {
   EnsureDir(QuarantineDir());
   std::string assembled = QuarantineDir() + "/" + d.name + "-" + d.id;
-  {
-    std::ofstream out(assembled, std::ios::binary);
-    size_t parts = d.kind == "stream" ? 1 : d.segments.size();
-    for (size_t i = 0; i < parts; i++) {
-      std::string data = ReadFile(PartPath(d, i));
-      out.write(data.data(), (std::streamsize)data.size());
-    }
+  std::vector<std::string> parts;
+  size_t nparts = d.kind == "stream" ? 1 : d.segments.size();
+  for (size_t i = 0; i < nparts; i++) parts.push_back(PartPath(d, i));
+  int64_t bytes = 0;
+  // Streaming assembly (256 KiB chunks) + incremental SHA-256 +
+  // atomic rename; .part files deleted on success. No whole-file RAM.
+  std::string sha = mewpaw::dl::StreamAssemble(parts, assembled, &bytes);
+  if (sha.empty()) {
+    d.status = "error";
+    d.error = "Could not assemble the downloaded parts (disk full?). "
+              "Parts are kept - resume to retry.";
+    SaveDownloads(); Broadcast(); MaybeStartQueue();
+    return;
   }
-  std::string data = ReadFile(assembled);
-  auto q = mewpaw::QuarantineCheck(d.name, data, "");
-  d.sha256 = q.sha256; d.verdict = q.verdict;
+  std::string head;
+  int64_t check_bytes = 0;
+  std::string verify =
+      mewpaw::dl::StreamSha256File(assembled, &head, &check_bytes);
+  auto magic = mewpaw::dl::MagicByteCheck(d.name, head);
+  auto q = mewpaw::QuarantineCheck(d.name, head, "");
+  d.sha256 = verify.empty() ? sha : verify;
+  d.verdict = q.verdict;
   d.findings.clear();
   for (size_t i = 0; i < q.findings.size(); i++) {
     if (i) d.findings += " ";
     d.findings += q.findings[i];
   }
+  if (magic.mismatch) {
+    if (!d.findings.empty()) d.findings += " ";
+    d.findings += magic.finding + ".";
+    if (d.verdict == "clean") d.verdict = "caution";
+    if (magic.executable) d.verdict = "danger";
+  }
   d.status = "quarantine";
   d.final_path = assembled;
-  if (d.total <= 0) d.total = (int64_t)data.size();
-  printf("DOWNLOAD quarantine %s bytes=%d verdict=%s sha256=%s\n",
-         d.name.c_str(), (int)data.size(), d.verdict.c_str(),
+  if (d.total <= 0) d.total = bytes;
+  printf("DOWNLOAD quarantine %s bytes=%lld verdict=%s sha256=%s\n",
+         d.name.c_str(), (long long)bytes, d.verdict.c_str(),
          d.sha256.c_str());
   fflush(stdout);
-  if (q.verdict == "danger") {
+  if (d.verdict == "danger") {
     LogError("download", "verdict-danger");
     PlaySoundFile("mewpaw-security-alert.wav");
   }
   else PlaySoundFile("mewpaw-update-ready.wav");  // completion chime
-  g_toast = "Download complete: " + d.name + " (" + q.verdict + ")";
-  g_dl_msg = d.name + " downloaded - PawShield verdict: " + q.verdict +
+  g_toast = "Download complete: " + d.name + " (" + d.verdict + ")";
+  g_dl_msg = d.name + " downloaded - PawShield verdict: " + d.verdict +
              ". Review, then release.";
   SaveDownloads(); Broadcast(); MaybeStartQueue();
   if (g_selftest_dl) {
-    printf("SELFTEST download done verdict=%s\n", q.verdict.c_str());
+    printf("SELFTEST download done verdict=%s\n", d.verdict.c_str());
     fflush(stdout);
   }
 }
 static std::string AddDownload(const std::string& url,
                                const std::string& name_override = "",
-                               const std::vector<std::string>& seg_urls = {}) {
+                               const std::vector<std::string>& seg_urls = {},
+                               const std::string& container = "") {
   if (url.rfind("https://",0)!=0 && url.rfind("http://",0)!=0) { g_dl_msg="Download refused: only http/https addresses."; Broadcast(); return ""; }
   if (mewpaw::UrlHostIsPrivate(url) && !g_selftest_dl) {
     g_dl_msg = "Download refused: private/local address (" +
@@ -2369,10 +2598,13 @@ static std::string AddDownload(const std::string& url,
   for (auto& x : g_downloads) existing.push_back(x.name);
   d.name = mewpaw::DedupeName(d.name, existing);
   d.category = mewpaw::CategoryWithRules(d.name, g_dl_cat_rules);
+  if (d.category.empty() || d.category == "Other")
+    d.category = mewpaw::dl::CategoryRoute(d.name);
+  d.container = container;
   d.added_at = (int64_t)time(nullptr);
   if (!seg_urls.empty()) {
     d.kind = "stream"; d.seg_urls = seg_urls; d.probed = true;
-    d.segments.push_back({0, -1, 0});
+    d.segments.push_back(mewpaw::Segment());
   }
   g_downloads.push_back(d);
   printf("DOWNLOAD added %s %s category=%s\n", d.id.c_str(),
@@ -2416,8 +2648,11 @@ static void DownloadAction(const std::string& action,
     if (DlItem* d = FindDl(f[0]); d && d->status == "quarantine") {
       // Re-hash + re-verdict at release time: the quarantined file
       // may have been swapped since the original verdict.
-      std::string qdata = ReadFile(d->final_path);
-      auto rq = mewpaw::QuarantineCheck(d->name, qdata, d->sha256);
+      std::string head;
+      std::string now_sha =
+          mewpaw::dl::StreamSha256File(d->final_path, &head);
+      auto rq = mewpaw::QuarantineCheck(d->name, head, d->sha256);
+      rq.sha256 = now_sha;
       if (!d->sha256.empty() && rq.sha256 != d->sha256) {
         LogError("download", "verdict-danger");
         d->verdict = "danger";
@@ -2453,8 +2688,16 @@ static void DownloadAction(const std::string& action,
         Broadcast(); return;
       }
       if (rename(d->final_path.c_str(), dest.c_str()) != 0) {
-        WritePrivateFile(dest, qdata);
-        remove(d->final_path.c_str());
+        // Cross-volume: stream-copy, never load the whole file.
+        std::ifstream in(d->final_path, std::ios::binary);
+        std::ofstream out(dest, std::ios::binary);
+        std::vector<char> chunk(256 * 1024);
+        while (in) {
+          in.read(chunk.data(), (std::streamsize)chunk.size());
+          if (in.gcount() > 0) out.write(chunk.data(), in.gcount());
+        }
+        out.flush();
+        if (out) remove(d->final_path.c_str());
       }
       size_t parts = d->kind == "stream" ? 1 : d->segments.size();
       for (size_t i = 0; i < parts; i++) remove(PartPath(*d, i).c_str());
@@ -2492,6 +2735,68 @@ static void DownloadAction(const std::string& action,
     }
     g_dl_msg = "Bulk " + f[0] + ": " + std::to_string(n) + " download(s).";
     SaveDownloads(); MaybeStartQueue();
+  } else if (action == "dl-refresh-link" && f.size() >= 2) {
+    // Expired signed link: swap in a fresh URL, keep every .part
+    // byte and validator, resume from the exact disk offset.
+    if (DlItem* d = FindDl(f[0])) {
+      std::string fresh = mewpaw::NormalizeUrl(f[1]);
+      if ((fresh.rfind("https://", 0) != 0 &&
+           fresh.rfind("http://", 0) != 0) ||
+          (mewpaw::UrlHostIsPrivate(fresh) && !g_selftest_dl)) {
+        g_dl_msg = "Fresh link refused: only public http/https.";
+        PlaySoundFile("mewpaw-security-alert.wav");
+      } else {
+        d->url = fresh;
+        d->expired_link = false;
+        d->attempts = 0;
+        d->status = "queued";
+        g_dl_msg = "Fresh link saved - resuming " + d->name +
+                   " from downloaded bytes.";
+        SaveDownloads(); MaybeStartQueue();
+      }
+    }
+  } else if (action == "dl-cap" && f.size() >= 2) {
+    if (DlItem* d = FindDl(f[0])) {
+      d->speed_cap_kbps = atoll(f[1].c_str());
+      g_dl_msg = d->speed_cap_kbps > 0
+          ? "Speed cap for " + d->name + ": " + f[1] + " KB/s."
+          : "Speed cap removed for " + d->name + ".";
+      SaveDownloads();
+    }
+  } else if (action == "dl-grab-page") {
+    // 1-click Page-to-Downloader: collect direct file links from the
+    // active page DOM; native side re-checks every candidate with
+    // the shared core (non-DRM only, protected pages offer nothing).
+    auto b = ActiveBrowser();
+    if (!b) { g_dl_msg = "No active page to grab from."; }
+    else {
+      std::string js =
+          "(function(){try{var h=document.documentElement.innerHTML"
+          ".toLowerCase();if(h.indexOf('widevine')>=0||"
+          "h.indexOf('fairplay')>=0||h.indexOf('contentprotection')>=0)"
+          "{document.title=" + JsString(TitlePrefix("GRAB")) +
+          "+'PROTECTED';return;}"
+          "var out=[];var seen={};"
+          "document.querySelectorAll('a[href],source[src],video[src],"
+          "audio[src]').forEach(function(el){var u=el.href||el.src;"
+          "if(u&&!seen[u]){seen[u]=1;out.push(u)}});"
+          "document.title=" + JsString(TitlePrefix("GRAB")) +
+          "+encodeURIComponent(out.join('\\n'));}catch(e){}})();";
+      b->GetMainFrame()->ExecuteJavaScript(
+          js, b->GetMainFrame()->GetURL(), 0);
+      g_dl_msg = "Scanning page for direct downloadable files...";
+    }
+  } else if (action == "dl-grab" && !f.empty()) {
+    // 1-click Page-to-Downloader: candidates were extracted from the
+    // page DOM by the UI (core grabber rules, non-DRM only).
+    int added = 0;
+    for (auto& u : f) {
+      if (!mewpaw::dl::IsGrabbableUrl(u)) continue;
+      if (!AddDownload(mewpaw::NormalizeUrl(u)).empty()) added++;
+    }
+    g_dl_msg = added ? "Grabbed " + std::to_string(added) +
+                           " file(s) from this page."
+                     : "No direct downloadable files found on this page.";
   } else if (action == "dl-mirror" && f.size() >= 2) {
     if (DlItem* d = FindDl(f[0])) {
       std::string m = mewpaw::NormalizeUrl(f[1]);
@@ -2553,6 +2858,8 @@ static void DownloadAction(const std::string& action,
     g_dl_speed_kbps = atoi(f[0].c_str());
     g_dl_sched_start = atoi(f[1].c_str());
     g_dl_sched_end = atoi(f[2].c_str());
+    if (f.size() >= 4) g_dl_wifi_only = f[3] == "1";
+    if (f.size() >= 5) g_dl_max_parallel = std::max(1, atoi(f[4].c_str()));
     SaveSettings(); MaybeStartQueue();
     g_dl_msg = "Download settings saved.";
   }
@@ -2571,8 +2878,22 @@ struct DlTickTask : CefTask {
       Broadcast();
     }
     bool any = false;
+    int64_t now_ms = (int64_t)time(nullptr) * 1000;
     for (auto& d : g_downloads) {
       if (d.status == "downloading") {
+        // Stall watchdog: >15s with zero bytes on a segment cancels
+        // only that segment; backoff retry resumes from disk offset.
+        for (size_t i = 0; i < d.segments.size(); i++) {
+          if (!mewpaw::dl::IsStalled(d.segments[i], now_ms)) continue;
+          auto it = g_dl_requests.find(d.id + ":" + std::to_string(i));
+          if (it != g_dl_requests.end() && it->second) it->second->Cancel();
+          d.segments[i].state = mewpaw::dl::SegState::Error;
+          d.segments[i].attempts++;
+          d.error = "Connection stalled - resuming segment " +
+                    std::to_string(i + 1) + " from downloaded bytes.";
+          printf("DOWNLOAD stall %s seg=%d\n", d.name.c_str(), (int)i);
+          fflush(stdout);
+        }
         any = true;
         int64_t done = DlDone(d);
         double now = NowSec();
@@ -4210,14 +4531,99 @@ class Client : public CefClient, public CefLifeSpanHandler,
     if (web && user_gesture) { AddTab(url); return true; }
     return !web;  // non-web schemes refused; web loads in place
   }
-  bool OnBeforeDownload(CefRefPtr<CefBrowser>,
-      CefRefPtr<CefDownloadItem> item, const CefString&,
-      CefRefPtr<CefBeforeDownloadCallback>) override {
-    // Route browser downloads into the MewPaw manager + quarantine.
-    AddDownload(item->GetURL().ToString());
+  bool OnBeforeDownload(CefRefPtr<CefBrowser> browser,
+      CefRefPtr<CefDownloadItem> item, const CefString& suggested_name,
+      CefRefPtr<CefBeforeDownloadCallback> callback) override {
+    std::string url = item->GetURL().ToString();
+    std::string name = suggested_name.ToString();
+    if (name.empty()) name = item->GetSuggestedFileName().ToString();
+    // blob:/data: and POST-generated downloads cannot be re-fetched
+    // by URL, so CEF saves them natively into quarantine; the
+    // manager then hashes + verdicts the finished file.
+    // CEF exposes no request method on the item; POST downloads are
+    // recognised from the matching recent POST navigation.
+    bool post_download = browser &&
+        g_recent_post[browser->GetIdentifier()] == url;
+    bool native_only = url.rfind("blob:", 0) == 0 ||
+                       url.rfind("data:", 0) == 0 || post_download;
+    if (native_only && callback) {
+      EnsureDir(QuarantineDir());
+      std::string safe = name.empty() ? "download.bin" : name;
+      for (auto& c : safe)
+        if (c=='/'||c=='\\'||c==':'||c=='*'||c=='?'||c=='"'||c=='<'||c=='>'||c=='|')
+          c = '_';
+      std::string dest = QuarantineDir() + "/" + safe;
+      g_native_dl[item->GetId()] = {safe, dest};
+      callback->Continue(dest, false);
+      OpenPanel("downloads", 600);
+      g_scroll_to = "downloadVault";
+      g_dl_msg = "Saving " + safe + " into quarantine for checks.";
+      Broadcast();
+      return true;
+    }
+    // Route browser downloads into the MewPaw manager + quarantine,
+    // preserving the suggested name and the tab container so
+    // authenticated downloads keep their cookies/auth context.
+    std::string container;
+    if (browser) {
+      for (auto& tab : g_tabs)
+        if (tab.view && tab.view->GetBrowser() &&
+            tab.view->GetBrowser()->GetIdentifier() ==
+                browser->GetIdentifier())
+          container = tab.container;
+    }
+    AddDownload(url, name, {}, container);
     OpenPanel("downloads", 600);
     g_scroll_to = "downloadVault";
     return false;  // cancel the engine's own download
+  }
+  void OnDownloadUpdated(CefRefPtr<CefBrowser>,
+      CefRefPtr<CefDownloadItem> item,
+      CefRefPtr<CefDownloadItemCallback>) override {
+    auto it = g_native_dl.find(item->GetId());
+    if (it == g_native_dl.end()) return;
+    if (item->IsCanceled() || item->IsInterrupted()) {
+      g_dl_msg = "Download interrupted: " + it->second.first;
+      g_native_dl.erase(it);
+      Broadcast();
+      return;
+    }
+    if (!item->IsComplete()) return;
+    std::string name = it->second.first;
+    std::string path = item->GetFullPath().ToString();
+    if (path.empty()) path = it->second.second;
+    g_native_dl.erase(it);
+    // Same quarantine gate as manager downloads: streaming hash +
+    // magic-byte check before the file can be released.
+    DlItem d;
+    d.id = "dl" + std::to_string(g_dl_seq++);
+    d.name = name;
+    d.category = mewpaw::dl::CategoryRoute(name);
+    d.status = "quarantine";
+    d.final_path = path;
+    d.added_at = (int64_t)time(nullptr);
+    std::string head;
+    int64_t bytes = 0;
+    d.sha256 = mewpaw::dl::StreamSha256File(path, &head, &bytes);
+    d.total = bytes;
+    auto magic = mewpaw::dl::MagicByteCheck(name, head);
+    auto q = mewpaw::QuarantineCheck(name, head, "");
+    d.verdict = q.verdict;
+    for (size_t i = 0; i < q.findings.size(); i++) {
+      if (i) d.findings += " ";
+      d.findings += q.findings[i];
+    }
+    if (magic.mismatch) {
+      if (!d.findings.empty()) d.findings += " ";
+      d.findings += magic.finding + ".";
+      if (d.verdict == "clean") d.verdict = "caution";
+      if (magic.executable) d.verdict = "danger";
+    }
+    g_downloads.push_back(d);
+    g_dl_msg = name + " saved - PawShield verdict: " + d.verdict +
+               ". Review, then release.";
+    if (d.verdict == "danger") PlaySoundFile("mewpaw-security-alert.wav");
+    SaveDownloads(); Broadcast();
   }
   bool OnPreKeyEvent(CefRefPtr<CefBrowser> browser, const CefKeyEvent& e,
                      CefEventHandle, bool* is_keyboard_shortcut) override {
@@ -4345,6 +4751,8 @@ class Client : public CefClient, public CefLifeSpanHandler,
     if (!frame->IsMain() || g_shell_ids.count(browser->GetIdentifier()))
       return false;
     std::string url = request->GetURL().ToString();
+    if (request->GetMethod() == "POST")
+      g_recent_post[browser->GetIdentifier()] = url;
     if (url.rfind("mewpaw://proceed", 0) == 0 &&
         IsInterstitialUrl(browser->GetMainFrame()->GetURL().ToString())) {
       auto q = url.find("url=");
@@ -4528,6 +4936,40 @@ class Client : public CefClient, public CefLifeSpanHandler,
       printf("AGENT click %s\n",
              t.substr(TitlePrefix("AGENTCLICK").size()).c_str());
       fflush(stdout);
+      return;
+    }
+    if (t.rfind(TitlePrefix("GRAB"), 0) == 0) {
+      if (g_shell_ids.count(b->GetIdentifier())) return;
+      std::string payload = t.substr(TitlePrefix("GRAB").size());
+      if (payload == "PROTECTED") {
+        g_dl_msg = "This page declares protected content - "
+                   "nothing was grabbed.";
+        PlaySoundFile("mewpaw-security-alert.wav");
+        Broadcast();
+        return;
+      }
+      std::string joined = UrlDecode(payload);
+      int added = 0;
+      size_t pos = 0;
+      while (pos < joined.size()) {
+        size_t nl = joined.find('\n', pos);
+        std::string u = joined.substr(
+            pos, nl == std::string::npos ? std::string::npos : nl - pos);
+        pos = nl == std::string::npos ? joined.size() : nl + 1;
+        if (u.empty() || !mewpaw::dl::IsGrabbableUrl(u)) continue;
+        std::string container;
+        for (auto& tab : g_tabs)
+          if (tab.view && tab.view->GetBrowser() &&
+              tab.view->GetBrowser()->GetIdentifier() ==
+                  b->GetIdentifier())
+            container = tab.container;
+        if (!AddDownload(u, "", {}, container).empty()) added++;
+      }
+      g_dl_msg = added ? "Grabbed " + std::to_string(added) +
+                             " file(s) from this page."
+                       : "No direct downloadable files found on this page.";
+      OpenPanel("downloads", 600);
+      Broadcast();
       return;
     }
     if (t.rfind(TitlePrefix("PASSKEY"), 0) == 0) {

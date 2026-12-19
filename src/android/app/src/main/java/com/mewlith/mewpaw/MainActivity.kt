@@ -540,7 +540,15 @@ class MainActivity : Activity() {
         w.webChromeClient = object : WebChromeClient() {
             override fun onPermissionRequest(request: PermissionRequest) = request.deny()
         }
-        w.setDownloadListener { downloadUrl, _, _, mime, _ -> downloadToQuarantine(downloadUrl, mime) }
+        w.setDownloadListener { downloadUrl, _, contentDisposition, mime, _ ->
+                // PAW-03: resumable foreground service + WorkManager
+                // re-queue; shared core validates every append.
+                val name = android.webkit.URLUtil.guessFileName(
+                    downloadUrl, contentDisposition, mime)
+                DownloadWorker.enqueue(this, downloadUrl, name, wifiOnly = false)
+                DownloadService.start(this, downloadUrl, name)
+                toast("Downloading $name — pause/resume from the notification")
+            }
         applySilk(w)
         tabs.add(Tab(w, isPrivate, containerId))
         current = tabs.lastIndex

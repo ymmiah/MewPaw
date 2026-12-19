@@ -13,24 +13,17 @@
 #include <string>
 #include <vector>
 #include "filterlist.h"  // Sha256Hex, FLow
+#include "../core/downloader/mewpaw_dl_core.h"  // shared PAW-03 core
 
 namespace mewpaw {
 
-struct Segment { int64_t start = 0, end = -1, done = 0; };  // end inclusive
+// Segment state (idle|active|done|error) lives in the shared core so
+// desktop/Android/iOS agree on launch/retry/steal rules.
+using Segment = dl::Segment;
 
 inline std::vector<Segment> PlanSegments(int64_t total, int want) {
-  std::vector<Segment> out;
-  if (total <= 0) { out.push_back({0, -1, 0}); return out; }
-  int n = want < 1 ? 1 : want > 8 ? 8 : want;
-  if (total < 1024 * 1024) n = 1;               // small file: one stream
-  else if (total < 8 * 1024 * 1024 && n > 4) n = 4;
-  int64_t chunk = (total + n - 1) / n;
-  for (int i = 0; i < n; i++) {
-    int64_t s = i * chunk, e = std::min(total - 1, s + chunk - 1);
-    if (s > e) break;
-    out.push_back({s, e, 0});
-  }
-  return out;
+  // Turbo adaptive segmentation from the shared core (4-16 streams).
+  return dl::PlanSegments(total, want);
 }
 inline int64_t SegmentsDone(const std::vector<Segment>& segs) {
   int64_t d = 0; for (auto& s : segs) d += s.done; return d;
