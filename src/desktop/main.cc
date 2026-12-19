@@ -106,6 +106,8 @@ static bool g_muted = false;
 static std::string g_panel_mode;  // "" hidden | downloads|settings|shield|tools
 static int g_panel_width = 0;
 static int g_top_height = 92;
+static void OpenPanel(const std::string& mode, int width);
+static void ClosePanel();
 static bool g_reduced_motion = false;
 static std::string g_toast;
 static CefRefPtr<CefWindow> g_window;
