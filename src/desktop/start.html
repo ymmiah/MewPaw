@@ -1,114 +1,26 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><title>MewPaw</title>
-<style>*{box-sizing:border-box}body{margin:0;min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;background:radial-gradient(900px 500px at 70% 20%,#2e1c5c,#0D1117 65%);color:#F3F4F6;font-family:Inter,system-ui,sans-serif;text-align:center;padding:30px}
-img{width:110px;height:110px;border-radius:28px;box-shadow:0 18px 60px rgba(139,92,246,.45)}
-h1{font-size:54px;margin:0;letter-spacing:-.03em}h1 i{color:#8B5CF6;font-style:normal}
-p{color:#9aa7bd;font-size:17px;margin:0}.pill{border:1.5px solid #8B5CF6;border-radius:999px;padding:9px 18px;font-weight:700;background:rgba(139,92,246,.14)}
-small{color:#9aa7bd}:root{--violet:#8B5CF6;--violet2:#a78bfa}body{padding-right:48px}
+<!doctype html><html lang="en" data-theme="obsidian-gold"><head><meta charset="utf-8"><title>MewPaw</title><style>
+[data-theme=obsidian-gold]{--mp-surface-0:#090A0D;--mp-surface-1:#111318;--mp-surface-2:#171A21;--mp-raised:#1E222B;--mp-border:#262A35;--mp-border-accent:#D4AF6A;--mp-accent:#D4AF6A;--mp-accent-hi:#E5C787;--mp-logo-fill:#D4AF6A;--mp-icon-stroke:#D4AF6A;--mp-text:#F5F4F0;--mp-text-muted:#9A9DA6;--mp-input:#0D0F13;--bg:#090A0D;--panel:#111318;--panel2:#171A21;--text:#F5F4F0;--muted:#9A9DA6;--violet:#D4AF6A;--violet2:#E5C787;--border:#262A35;--input:#0D0F13;--good:#27C281}
+[data-theme=brushed-titanium]{--mp-surface-0:#0E1013;--mp-surface-1:#15181D;--mp-surface-2:#1C2027;--mp-raised:#242932;--mp-border:#2E333E;--mp-border-accent:#C9CDD4;--mp-accent:#C9CDD4;--mp-accent-hi:#E8EBEF;--mp-logo-fill:#C9CDD4;--mp-icon-stroke:#C9CDD4;--mp-text:#F4F4F6;--mp-text-muted:#A7ADB8;--mp-input:#101318;--bg:#0E1013;--panel:#15181D;--panel2:#1C2027;--text:#F4F4F6;--muted:#A7ADB8;--violet:#C9CDD4;--violet2:#E8EBEF;--border:#2E333E;--input:#101318;--good:#27C281}
+[data-theme=porcelain-pearl]{--mp-surface-0:#F4F1EA;--mp-surface-1:#FBF9F4;--mp-surface-2:#EFE9DC;--mp-raised:#FFFFFF;--mp-border:#D8CFBB;--mp-border-accent:#9A7B3C;--mp-accent:#9A7B3C;--mp-accent-hi:#7C6128;--mp-logo-fill:#9A7B3C;--mp-icon-stroke:#9A7B3C;--mp-text:#211D14;--mp-text-muted:#6E6759;--mp-input:#FFFFFF;--bg:#F4F1EA;--panel:#FBF9F4;--panel2:#EFE9DC;--text:#211D14;--muted:#6E6759;--violet:#9A7B3C;--violet2:#7C6128;--border:#D8CFBB;--input:#FFFFFF;--good:#27C281}
+[data-theme=emerald-vault]{--mp-surface-0:#07110D;--mp-surface-1:#0D1A14;--mp-surface-2:#12241B;--mp-raised:#183024;--mp-border:#234434;--mp-border-accent:#3FBF8A;--mp-accent:#3FBF8A;--mp-accent-hi:#7FE3B5;--mp-logo-fill:#3FBF8A;--mp-icon-stroke:#3FBF8A;--mp-text:#F0F7F2;--mp-text-muted:#9DB8AA;--mp-input:#0A1711;--bg:#07110D;--panel:#0D1A14;--panel2:#12241B;--text:#F0F7F2;--muted:#9DB8AA;--violet:#3FBF8A;--violet2:#7FE3B5;--border:#234434;--input:#0A1711;--good:#27C281}
 
-/* silk scroller v2 — custom overlay glass pill. Native bars are hidden:
-   scrollbar-width/color would disable ::-webkit-scrollbar in Chromium and
-   CEF fell back to the old white native bar, and --violet is identical in
-   every theme, so v1 could never show a theme colour. */
-:root,[data-theme=midnight]{--silk-a:#f5f3ff;--silk-b:#a78bfa;--silk-c:#6d28d9;--silk-track:rgba(167,139,250,.18);--silk-edge:rgba(233,213,255,.70);--silk-glow:rgba(139,92,246,.80)}
-[data-theme=cloud]{--silk-a:#c4b5fd;--silk-b:#7c3aed;--silk-c:#2e1065;--silk-track:rgba(76,29,149,.24);--silk-edge:rgba(76,29,149,.65);--silk-glow:rgba(124,58,237,.50)}
-[data-theme=violet]{--silk-a:#ffffff;--silk-b:#f5d0fe;--silk-c:#c084fc;--silk-track:rgba(255,255,255,.24);--silk-edge:rgba(255,255,255,.85);--silk-glow:rgba(255,255,255,.70)}
-.silk,#sidebar,#toolBody,#agentAudit,html{scrollbar-width:none!important;-ms-overflow-style:none;overscroll-behavior:contain}
-.silk::-webkit-scrollbar,#sidebar::-webkit-scrollbar,#toolBody::-webkit-scrollbar,#agentAudit::-webkit-scrollbar,html::-webkit-scrollbar{display:none!important;width:0!important;height:0!important}
-#sidebar{height:100%;padding-right:30px}
-#toolBody,#agentAudit{padding-right:24px}
-.silkBar{position:absolute;width:18px;border-radius:99px;z-index:90;cursor:pointer;touch-action:none;
- background:linear-gradient(180deg,var(--silk-track),transparent 55%,var(--silk-track));
- border:1px solid var(--silk-edge);box-shadow:inset 0 0 0 1px rgba(255,255,255,.10),0 4px 18px rgba(0,0,0,.25);
- -webkit-backdrop-filter:blur(10px) saturate(1.5);backdrop-filter:blur(10px) saturate(1.5);
- opacity:.78;transition:opacity .35s ease,width .18s ease}
-.silkBar.on,.silkBar:hover,.silkBar.drag{opacity:1}
-.silkBar:hover,.silkBar.drag{width:22px}
-.silkThumb{position:absolute;left:2px;right:2px;border-radius:99px;cursor:grab;
- background:linear-gradient(180deg,var(--silk-a) 0%,var(--silk-b) 42%,var(--silk-c) 100%);
- border:1px solid var(--silk-edge);
- box-shadow:0 3px 14px var(--silk-glow),inset 0 1px 0 rgba(255,255,255,.85),inset 0 -6px 10px rgba(0,0,0,.18);
- transition:left .18s ease,right .18s ease}
-.silkThumb::after{content:"";position:absolute;left:2px;top:6px;bottom:6px;width:3px;border-radius:99px;background:linear-gradient(180deg,rgba(255,255,255,.95),rgba(255,255,255,.05))}
-.silkBar:hover .silkThumb,.silkBar.drag .silkThumb{left:1.5px;right:1.5px}
-.silkBar.drag .silkThumb{cursor:grabbing}
-.silk:focus-visible,#sidebar:focus-visible,#toolBody:focus-visible,#agentAudit:focus-visible{outline:2px solid var(--silk-b);outline-offset:-2px}
-@media(prefers-reduced-motion:reduce){.silkBar,.silkThumb{transition:none}}
-</style></head><body data-silk-root>
-<img src="logo.webp" onerror="this.onerror=null;this.src='../../app/assets/logo.webp'" alt="MewPaw">
-<h1>MewPaw<i>.</i></h1><p>Browse safe. Stay private.</p>
-<div class="pill"><svg class="ic" style="width:16px;height:16px;fill:none;stroke:#a78bfa;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;vertical-align:-3px" viewBox="0 0 24 24"><path d="M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6zM9 12l2 2 4-4"/></svg> PawShield is on</div>
-<small>Type an address above to start browsing.</small>
-<script>const _t=new URLSearchParams(location.search).get('theme');if(['midnight','cloud','violet'].includes(_t))document.documentElement.dataset.theme=_t;
-/* silk overlay scrollbar: floating glass pill, drag + track-click + idle fade */
-(function(){
- const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
- function attach(el,root){
-  if(!el||el.dataset.silk)return; el.dataset.silk='on';
-  if(!root){if(!el.hasAttribute('tabindex'))el.tabIndex=0;
-   if(!el.getAttribute('aria-label'))el.setAttribute('aria-label','Scrollable panel');}
-  const bar=document.createElement('div');bar.className='silkBar';bar.setAttribute('aria-hidden','true');
-  const thumb=document.createElement('div');thumb.className='silkThumb';bar.appendChild(thumb);
-  let host=document.body;
-  if(root){bar.style.position='fixed';}
-  else{host=el.parentElement||document.body;
-   if(getComputedStyle(host).position==='static')host.style.position='relative';}
-  host.appendChild(bar);
-  let timer=0,raf=0,target=null;
-  const wake=()=>{bar.classList.add('on');clearTimeout(timer);
-   timer=setTimeout(()=>{if(!bar.classList.contains('drag'))bar.classList.remove('on')},1500)};
-  function place(){
-   const max=el.scrollHeight-el.clientHeight;
-   if(max<=4||el.clientHeight<60){bar.style.display='none';return}
-   bar.style.display='block';
-   let top,height,right;
-   if(root){top=10;height=innerHeight-20;right=8;}
-   else{top=el.offsetTop+8;height=el.clientHeight-16;
-    right=host.clientWidth-(el.offsetLeft+el.offsetWidth)+6;}
-   bar.style.top=top+'px';bar.style.height=height+'px';bar.style.right=right+'px';
-   const th=Math.max(56,Math.round(height*el.clientHeight/el.scrollHeight));
-   const tt=Math.round((height-th)*(el.scrollTop/max));
-   thumb.style.height=th+'px';thumb.style.top=tt+'px';
-  }
-  const queue=()=>{if(!raf)raf=requestAnimationFrame(()=>{raf=0;place()})};
-  el.addEventListener('scroll',()=>{wake();queue()},{passive:true});
-  el.addEventListener('mouseenter',wake);bar.addEventListener('mouseenter',wake);
-  addEventListener('resize',queue);
-  if(window.ResizeObserver)new ResizeObserver(queue).observe(el);
-  if(window.MutationObserver)new MutationObserver(queue).observe(el,{childList:true,subtree:true,characterData:true});
-  setInterval(place,900);place();wake();
-  /* drag thumb / click track */
-  bar.addEventListener('pointerdown',e=>{
-   e.preventDefault();wake();bar.classList.add('drag');
-   const max=el.scrollHeight-el.clientHeight;if(max<=0)return;
-   const rect=bar.getBoundingClientRect(),th=thumb.offsetHeight;
-   const jump=y=>{const r=Math.max(0,Math.min(1,(y-rect.top-th/2)/(rect.height-th)));
-    el.scrollTop=r*max;place()};
-   if(e.target!==thumb)jump(e.clientY);
-   const startY=e.clientY,startTop=el.scrollTop,span=rect.height-th;
-   const move=ev=>{el.scrollTop=startTop+(ev.clientY-startY)/span*max;place();wake()};
-   const up=()=>{bar.classList.remove('drag');wake();
-    removeEventListener('pointermove',move);removeEventListener('pointerup',up)};
-   addEventListener('pointermove',move);addEventListener('pointerup',up);
-  });
-  /* wheel inertia glide, edge chaining, ctrl-zoom untouched */
-  if(!reduce)el.addEventListener('wheel',e=>{
-   if(e.ctrlKey||e.metaKey||Math.abs(e.deltaY)<=Math.abs(e.deltaX))return;
-   const max=el.scrollHeight-el.clientHeight;if(max<=0)return;
-   const unit=e.deltaMode===1?16:e.deltaMode===2?el.clientHeight:1;
-   const from=target===null?el.scrollTop:target;
-   const next=Math.max(0,Math.min(max,from+e.deltaY*unit));
-   if(next===from&&(el.scrollTop<=0||el.scrollTop>=max))return;
-   e.preventDefault();target=next;wake();
-   const step=()=>{if(target===null)return;const d=target-el.scrollTop;
-    if(Math.abs(d)<.5){el.scrollTop=target;target=null;place();return}
-    el.scrollTop+=d*.18;place();requestAnimationFrame(step)};
-   requestAnimationFrame(step);
-  },{passive:false});
-  ['touchstart','keydown'].forEach(t=>el.addEventListener(t,()=>{target=null;wake()},{passive:true}));
- }
- window.__silkAttach=attach;
- document.querySelectorAll('#sidebar,#toolBody,#agentAudit,.silk').forEach(el=>attach(el,false));
- if(document.body&&document.body.dataset.silkRoot!==undefined)
-  attach(document.scrollingElement||document.documentElement,true);
-})();
+*{box-sizing:border-box}body{margin:0;min-height:100vh;background:var(--mp-surface-0);color:var(--mp-text);font-family:Inter,system-ui,sans-serif;padding:48px 24px}
+main{max-width:880px;margin:0 auto;text-align:center}svg.emblem{width:84px;height:84px;color:var(--mp-logo-fill)}
+.eyebrow{letter-spacing:.28em;color:var(--mp-accent);font-size:12px;font-weight:700}h1{font-size:44px;margin:10px 0 6px;letter-spacing:-.02em}p{color:var(--mp-text-muted)}
+form{display:flex;gap:8px;margin:26px auto;max-width:640px}input{flex:1;padding:14px 16px;border:1px solid var(--mp-border);border-radius:10px;background:var(--mp-input);color:var(--mp-text);font-size:16px}
+button{padding:14px 22px;border:0;border-radius:10px;background:var(--mp-accent);color:#141005;font-weight:800;cursor:pointer}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin:22px 0}.tile,.card{background:var(--mp-surface-1);border:1px solid var(--mp-border);border-radius:12px;padding:16px;text-align:left}
+.tile b{display:block;font-size:22px;font-variant-numeric:tabular-nums}.tile span,.card span{color:var(--mp-text-muted);font-size:13px}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px}.card{color:var(--mp-text);text-decoration:none}
+</style></head><body><main>
+<svg class="emblem" viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M32 4l22 8v18c0 14-9 24-22 30C19 54 10 44 10 30V12z"/><ellipse cx="32" cy="40" rx="9" ry="7"/><circle cx="20" cy="30" r="3.2"/><circle cx="27" cy="24" r="3.4"/><circle cx="37" cy="24" r="3.4"/><circle cx="44" cy="30" r="3.2"/></svg>
+<div class="eyebrow">PRIVATE · SECURE · ENDURING</div><h1>MewPaw</h1><p>Browse safe. Stay private.</p>
+<form id="search"><input id="q" placeholder="Search or enter address  (Ctrl+L)" aria-label="Search"><button type="submit">Search</button></form>
+<section class="tiles"><div class="tile"><b id="tBlocked">—</b><span>Trackers Blocked</span></div><div class="tile"><b>On</b><span>HTTPS Upgrades</span></div><div class="tile"><b>Ready</b><span>Resumable Downloads</span></div><div class="tile"><b id="tTheme">Obsidian Gold</b><span>Active Theme</span></div></section>
+<section class="cards"><a class="card" href="https://example.com"><b>Example</b><br><span>Pinned</span></a><a class="card" href="https://en.wikipedia.org"><b>Wikipedia</b><br><span>Pinned</span></a><a class="card" href="https://github.com/ymmiah/MewPaw"><b>MewPaw</b><br><span>Pinned</span></a></section>
+</main><script>
+const names={'obsidian-gold':'Obsidian Gold','brushed-titanium':'Brushed Titanium','porcelain-pearl':'Porcelain Pearl','emerald-vault':'Emerald Vault'};
+const t=new URLSearchParams(location.search).get('theme');if(names[t]){document.documentElement.dataset.theme=t;document.getElementById('tTheme').textContent=names[t];}
+document.getElementById('search').addEventListener('submit',e=>{e.preventDefault();const q=document.getElementById('q').value.trim();if(!q)return;
+ location.href=/^[\w-]+(\.[\w-]+)+/.test(q)?'https://'+q:'https://html.duckduckgo.com/html/?q='+encodeURIComponent(q);});
 </script></body></html>
