@@ -1,6 +1,6 @@
 // MewPaw desktop: branded HTML shell (ui.html) in CEF browser views around
 // real content browser views. Obsidian Gold/Brushed Titanium/Porcelain Pearl/Emerald Vault themes,
-// PawShield sidebar + tool dock, sounds, launch animation (in ui.html).
+// PawShield slide-over panels + app menu, sounds (in ui.html).
 // Original code. Tagline: Browse safe. Stay private.
 #include <algorithm>
 #include <cctype>
@@ -103,11 +103,10 @@ static bool g_selftest = false;
 static std::string g_theme = "obsidian-gold";
 static std::string NormalizeTheme(const std::string& t){if(t=="cloud")return "porcelain-pearl";if(t=="violet")return "emerald-vault";if(t=="midnight")return "obsidian-gold";if(t=="obsidian-gold"||t=="brushed-titanium"||t=="porcelain-pearl"||t=="emerald-vault")return t;return "obsidian-gold";}
 static bool g_muted = false;
-static bool g_sidebar = true;
-static bool g_dock_visible = true;
+static std::string g_panel_mode;  // "" hidden | downloads|settings|shield|tools
+static int g_panel_width = 0;
+static int g_top_height = 92;
 static bool g_reduced_motion = false;
-static int g_dock_height = 72;
-static const int kDockHeight = 72;
 static std::string g_toast;
 static CefRefPtr<CefWindow> g_window;
 static CefRefPtr<CefMessageRouterBrowserSide> g_router;
@@ -135,7 +134,7 @@ static uint32_t g_fp_salt = 0;
 static std::string g_fp_msg;
 static std::string g_domain_age_label = "Domain age: not checked yet";
 static std::string g_rdap_demo_domain;  // --rdap-demo=<domain>
-static std::string g_tool_title, g_tool_body;  // sidebar tool output
+static std::string g_tool_title, g_tool_body;  // panel tool output
 struct NetEntry { std::string url, host, type; bool blocked=false; int status=0; };
 static std::vector<NetEntry> g_net_log;
 static std::map<std::string,std::string> g_main_headers;
@@ -152,7 +151,7 @@ static bool g_sandbox_namespace = false;  // Linux userns mode
 static mewpaw::UpdateManifest g_pending_update;
 static bool g_update_available = false;
 static bool g_scroll_vault = false;
-static std::string g_scroll_to;  // sidebar section id to reveal
+static std::string g_scroll_to;  // panel section id to reveal
 static std::string g_update_msg;
 // Quick error report state (report.h). The preview is regenerated
 // only on open/refresh (seq bump) so Broadcast never overwrites the
@@ -299,7 +298,6 @@ static void SaveSettings() {
     for (auto& c : *v) if (c=='\n'||c=='\r') c='_';
   std::ofstream f(SettingsPath());
   f << "theme=" << g_theme << "\nmuted=" << (g_muted ? 1 : 0)
-    << "\ndock=" << (g_dock_visible ? 1 : 0)
     << "\nfilter_url=" << g_filter_url
     << "\nupdate_url=" << g_update_url
     << "\nskipped_version=" << g_skipped_version
@@ -331,7 +329,6 @@ static void LoadSettings() {
   while (std::getline(f, line)) {
     if (line.rfind("theme=", 0) == 0) g_theme = line.substr(6);
     if (line.rfind("muted=", 0) == 0) g_muted = line.substr(6) == "1";
-    if (line.rfind("dock=", 0) == 0) g_dock_visible = line.substr(5) == "1";
     if (line.rfind("filter_url=", 0) == 0) g_filter_url = line.substr(11);
     if (line.rfind("update_url=", 0) == 0) g_update_url = line.substr(11);
     // update_pubkey in old settings is ignored: the key is pinned
@@ -623,6 +620,7 @@ struct Tab {
 };
 static std::vector<Tab> g_tabs;
 static int g_active = 0;
+static std::vector<std::string> g_closed_tabs;
 static mewpaw::Library g_library;
 static std::string g_lib_msg, g_sync_msg;
 static std::vector<mewpaw::Suggestion> g_suggestions;
@@ -731,7 +729,7 @@ static std::string ExtBaseUrl(const mewpaw::ExtRecord& e) {
   return FileUrl(ExtDir() + "/" + e.source) + "/";
 }
 // Stage an install: parse + permission prompt first, nothing is
-// installed until the user confirms in the sidebar.
+// installed until the user confirms in the panel.
 static void ExtStageInstall(const std::string& path) {
   g_ext_pending = ExtPending();
   std::error_code ec;
@@ -769,7 +767,7 @@ static void ExtStageInstall(const std::string& path) {
   g_ext_pending.files = files;
   g_ext_pending.origin = path;
   g_ext_msg = "Review permissions, then confirm install.";
-  g_scroll_to = "extensionsBox";
+  OpenPanel("settings", 1100); g_scroll_to = "extensionsBox";
   PlaySoundFile("mewpaw-update-ready.wav");
 }
 static void ExtConfirmInstall() {
@@ -854,8 +852,11 @@ static void ExtAction(const std::string& action,
                       const std::string& arg);
 
 static CefRefPtr<CefPanel> g_content;
-static CefRefPtr<CefBrowserView> g_sidebar_view;
-static CefRefPtr<CefBrowserView> g_dock_view;
+static CefRefPtr<CefBrowserView> g_panel_view;
+static void OpenPanel(const std::string& mode, int width);
+static void ClosePanel();
+static void ShredSiteNow();
+void AddPrivateTab();
 static std::vector<CefRefPtr<CefBrowser>> g_shell_browsers;
 static CefRefPtr<CefBrowser> ActiveBrowser() {
   if (g_tabs.empty() || !g_tabs[g_active].view) return nullptr;
@@ -880,7 +881,7 @@ struct DlItem {
   std::vector<std::string> seg_urls;   // stream kind
   size_t seg_index = 0;
   int attempts = 0;
-  std::string sha256, verdict, findings, final_path, error;
+  std::string sha256, verdict, findings, final_path, error, etag;
   std::vector<double> speed_hist;      // bytes/sec samples for graph
   int64_t last_done = 0; double last_tick = 0, speed = 0;
   bool probed = false, range_ok = false;
@@ -918,7 +919,7 @@ static void Broadcast() {
      << ",fpMsg:\"" << JsonEscape(g_fp_msg) << "\""
      << ",tracking:" << (g_shield.TrackingEnabledFor(ActiveHost()) ? "true" : "false")
      << ",muted:" << (g_muted ? "true" : "false")
-     << ",dock:" << (g_dock_visible ? "true" : "false")
+     << ",panelMode:" << JsString(g_panel_mode)
      << ",verdict:\"" << (Score() >= 85 ? "Excellent" : Score() >= 60 ? "Good" : "At risk")
      << "\",toast:\"" << JsonEscape(g_toast) << "\",toolTitle:\"" << JsonEscape(g_tool_title) << "\",toolBody:\"" << JsonEscape(g_tool_body) << "\",filterSource:\"" << JsonEscape(g_shield.filter_source) << "\",domainAge:\"" << JsonEscape(g_domain_age_label) << "\",filterRules:" << (int)g_shield.filters.rules.size() << ",active:" << g_active
      << ",vaultExists:" << (g_vault.exists ? "true" : "false")
@@ -969,6 +970,8 @@ static void Broadcast() {
        << ",verdict:\"" << JsonEscape(d.verdict)
        << "\",findings:\"" << JsonEscape(d.findings)
        << "\",sha256:\"" << JsonEscape(d.sha256)
+       << "\",rangeOk:" << (d.range_ok ? "true" : "false")
+       << ",etag:\"" << JsonEscape(d.etag)
        << "\",error:\"" << JsonEscape(d.error)
        << "\",path:\"" << JsonEscape(d.final_path) << "\",hist:[";
     for (size_t j = 0; j < d.speed_hist.size(); j++) {
@@ -1181,43 +1184,22 @@ struct FuncTask : CefTask {
   void Execute() override { fn(); }
   IMPLEMENT_REFCOUNTING(FuncTask);
 };
-struct DockAnimTask : CefTask {
-  int target, step;
-  DockAnimTask(int t, int st) : target(t), step(st) {}
-  void Execute() override {
-    g_dock_height += step;
-    if ((step > 0 && g_dock_height >= target) ||
-        (step < 0 && g_dock_height <= target)) {
-      g_dock_height = target;
-      if (target == 0 && g_dock_view) g_dock_view->SetVisible(false);
-    } else {
-      CefPostDelayedTask(TID_UI, new DockAnimTask(target, step), 16);
-    }
-    if (g_window) g_window->Layout();
-  }
-  IMPLEMENT_REFCOUNTING(DockAnimTask);
-};
-static void ToggleDock() {
-  g_dock_visible = !g_dock_visible;
-  SaveSettings();
-  int target = g_dock_visible ? kDockHeight : 0;
-  if (g_reduced_motion || !g_dock_view) {
-    g_dock_height = target;
-    if (g_dock_view) g_dock_view->SetVisible(g_dock_visible);
-    if (g_window) g_window->Layout();
-  } else {
-    if (g_dock_visible) g_dock_view->SetVisible(true);
-    int step = (target > g_dock_height) ? 8 : -8;  // ~144ms slide
-    CefPostDelayedTask(TID_UI, new DockAnimTask(target, step), 16);
-  }
-  Broadcast();
+static void OpenPanel(const std::string& mode, int width) {
+  g_panel_mode = mode; g_panel_width = width;
+  if (g_panel_view) g_panel_view->SetVisible(true);
+  if (g_window) g_window->Layout();
+}
+static void ClosePanel() {
+  g_panel_mode.clear(); g_panel_width = 0;
+  if (g_panel_view) g_panel_view->SetVisible(false);
+  if (g_window) g_window->Layout();
 }
 
-// ---- Dock tools (real, labelled where partial) ----
+// ---- Panel tools (real, labelled where partial) ---- (real, labelled where partial) ----
 static void SetTool(const std::string& title, const std::string& body) {
-  g_tool_title = title; g_tool_body = body; g_sidebar = true;
+  g_tool_title = title; g_tool_body = body; OpenPanel("tools", 560);
   printf("TOOL %s: %.120s\n", title.c_str(), body.c_str()); fflush(stdout);
-  if (g_sidebar_view) g_sidebar_view->SetVisible(true);
+  
   if (g_window) g_window->Layout();
   Broadcast();
 }
@@ -1625,9 +1607,7 @@ static void ReportAction(const std::string& action,
   auto f = SplitFields(arg);
   auto field = [&](size_t i) { return i < f.size() ? f[i] : std::string(); };
   if (action == "report-open" || action == "report-refresh") {
-    g_sidebar = true;
-    if (g_sidebar_view) g_sidebar_view->SetVisible(true);
-    if (g_window) g_window->Layout();
+    OpenPanel("tools", 560);
     if (action == "report-open") {
       g_report_want_screenshot = false;
       g_report_screenshot_path.clear();
@@ -1638,7 +1618,7 @@ static void ReportAction(const std::string& action,
                      "Your description was kept.";
     }
     RefreshReportPreview();
-    g_scroll_to = "reportBox";
+    OpenPanel("tools", 560); g_scroll_to = "reportBox";
     return;
   }
   if (action == "report-screenshot") {
@@ -1807,7 +1787,7 @@ static void VaultAction(const std::string& action, const std::string& arg) {
     printf("VAULT imported entries=%d\n", (int)g_vault.entries.size());
     fflush(stdout);
   } else if (action == "vault-fill" && !f.empty()) {
-    // Explicit approval tap in the sidebar is the consent gate. The
+    // Explicit approval tap in the panel is the consent gate. The
     // secret goes native -> page field only; it is never in shell
     // state, tool output, or anything the AI can read. Note honestly:
     // after filling, the page itself can read its own field.
@@ -2136,6 +2116,8 @@ struct SegFetch : CefURLRequestClient {
           d->range_ok = status == 206;
         } else if (key == "content-length" && d->total <= 0) {
           d->total = atoll(val.c_str());
+        } else if (key == "etag") {
+          d->etag = val;
         } else if (key == "accept-ranges" &&
                    mewpaw::FLow(val).find("bytes") != std::string::npos) {
           d->range_ok = true;
@@ -3237,8 +3219,7 @@ static void AgentAction(const std::string& action, const std::string& arg) {
 // ---- Advanced uninstaller: PIN + Chromium-importable backup ----
 static std::string SettingsJson() {
   return "{\"theme\":\"" + g_theme + "\",\"muted\":" +
-         (g_muted ? "true" : "false") + ",\"dock\":" +
-         (g_dock_visible ? "true" : "false") +
+         (g_muted ? "true" : "false") +
          ",\"fingerprintLevel\":\"" +
          mewpaw::FpLevelName(g_fp.global) +
          "\",\"uninstallPinSet\":" +
@@ -3534,10 +3515,8 @@ static void HandleNavigate(const std::string& arg,
 static void SearchAction(const std::string& action,
                          const std::string& arg) {
   if (action == "search-open") {
-    g_scroll_to = "searchBox";
-    g_sidebar = true;
-    if (g_sidebar_view) g_sidebar_view->SetVisible(true);
-    if (g_window) g_window->Layout();
+    OpenPanel("settings", 1100); g_scroll_to = "searchBox";
+    OpenPanel("tools", 560);
     return;
   }
   if (action == "search-set" || action == "search-private") {
@@ -3682,10 +3661,8 @@ static void LibraryAction(const std::string& action,
 static void ExtAction(const std::string& action,
                       const std::string& arg) {
   if (action == "extensions-open") {
-    g_scroll_to = "extensionsBox";
-    g_sidebar = true;
-    if (g_sidebar_view) g_sidebar_view->SetVisible(true);
-    if (g_window) g_window->Layout();
+    OpenPanel("settings", 1100); g_scroll_to = "extensionsBox";
+    OpenPanel("tools", 560);
     return;
   }
   if (action == "ext-install") {
@@ -3796,12 +3773,14 @@ class ShellHandler : public CefMessageRouterBrowserSide::Handler {
     else if (action.rfind("lib-", 0) == 0 ||
              action.rfind("sync-", 0) == 0)
       LibraryAction(action, arg);
-    else if (action == "library-open") g_scroll_to = "libraryBox";
+    else if (action == "library-open") { OpenPanel("tools", 560); g_scroll_to = "libraryBox"; }
     else if (action.rfind("search-", 0) == 0) SearchAction(action, arg);
     else if (action == "tab") ShowTab(atoi(arg.c_str()));
     else if (action == "closetab") {
       int i = atoi(arg.c_str());
       if ((int)g_tabs.size() > 1 && i >= 0 && i < (int)g_tabs.size()) {
+        if (!g_tabs[i].is_private && !g_tabs[i].agent)
+          g_closed_tabs.push_back(g_tabs[i].url);
         g_content->RemoveChildView(g_tabs[i].view);
         if (i == g_agent_tab) g_agent_tab = -1;
         else if (i < g_agent_tab) g_agent_tab--;
@@ -3811,13 +3790,19 @@ class ShellHandler : public CefMessageRouterBrowserSide::Handler {
       }
     } else if (action == "ready") {
       g_reduced_motion = arg == "reduced";
-    } else if (action == "toggle-dock") {
-      g_reduced_motion = arg == "reduced";
-      ToggleDock();
-    } else if (action == "shield") {
-      g_sidebar = !g_sidebar;
-      if (g_sidebar_view) g_sidebar_view->SetVisible(g_sidebar);
+    } else if (action == "panel-close") {
+      ClosePanel();
+    } else if (action == "shell-height") {
+      int h = atoi(arg.c_str());
+      g_top_height = h < 92 ? 92 : h > 720 ? 720 : h;
       if (g_window) g_window->Layout();
+    } else if (action == "quit") {
+      if (g_window) g_window->Close(); else CefQuitMessageLoop();
+    } else if (action == "clear-site-data") {
+      ShredSiteNow();
+    } else if (action == "shield") {
+      if (g_panel_mode == "shield") ClosePanel();
+      else OpenPanel("shield", 360);
     } else if (action == "fp-level" || action == "fp-global") {
       mewpaw::FpLevel lvl;
       if (mewpaw::FpParseLevel(arg, &lvl)) {
@@ -3856,7 +3841,7 @@ class ShellHandler : public CefMessageRouterBrowserSide::Handler {
       if (b) AddTabJs(b->GetMainFrame()->GetURL().ToString(), off);
     } else if (action == "fp-test") {
       AddTab(FileUrl(FindAsset("fingerprint-test.html")));
-      g_scroll_to = "fingerprintBox";
+      OpenPanel("settings", 1100); g_scroll_to = "fingerprintBox";
     } else if (action == "toggle-tracking") {
       std::string host = ActiveHost();
       bool on = !g_shield.TrackingEnabledFor(host);
@@ -3904,9 +3889,9 @@ class ShellHandler : public CefMessageRouterBrowserSide::Handler {
     } else if (action.rfind("report-", 0) == 0) {
       ReportAction(action, arg);
     } else if (action == "settings-open") {
-      g_scroll_to = "settingsBox";
+      OpenPanel("settings", 1100); g_scroll_to = "settingsSurface";
     } else if (action == "downloads-open") {
-      g_scroll_to = "downloadsBox";
+      OpenPanel("downloads", 600); g_scroll_to = "downloadVault";
     } else if (action.rfind("dl-", 0) == 0) {
       DownloadAction(action, arg);
     } else if (action.rfind("video-", 0) == 0) {
@@ -3915,7 +3900,7 @@ class ShellHandler : public CefMessageRouterBrowserSide::Handler {
       StartFilterUpdate();
     } else if (action == "tool") {
       if (arg == "menu") {
-        g_scroll_to = "settingsBox";
+        OpenPanel("settings", 1100); g_scroll_to = "settingsBox";
       } else {
         RunTool(arg);
       }
@@ -4053,10 +4038,10 @@ class Client : public CefClient, public CefLifeSpanHandler,
     }
     if (command_id == 26550) {
       ContainerAction("shred-site", "");
-      g_sidebar = true;
-      if (g_sidebar_view) g_sidebar_view->SetVisible(true);
+      OpenPanel("tools", 560);
+      
       if (g_window) g_window->Layout();
-      g_scroll_to = "containersBox";
+      OpenPanel("settings", 1100); g_scroll_to = "containersBox";
       Broadcast();
       return true;
     }
@@ -4161,22 +4146,113 @@ class Client : public CefClient, public CefLifeSpanHandler,
       CefRefPtr<CefBeforeDownloadCallback>) override {
     // Route browser downloads into the MewPaw manager + quarantine.
     AddDownload(item->GetURL().ToString());
-    g_sidebar = true;
-    if (g_sidebar_view) g_sidebar_view->SetVisible(true);
-    if (g_window) g_window->Layout();
+    OpenPanel("tools", 560);
     return false;  // cancel the engine's own download
   }
-  bool OnPreKeyEvent(CefRefPtr<CefBrowser>, const CefKeyEvent& e,
+  bool OnPreKeyEvent(CefRefPtr<CefBrowser> browser, const CefKeyEvent& e,
                      CefEventHandle, bool* is_keyboard_shortcut) override {
-    // Ctrl+Shift+D toggles the tool dock from any view (shell or content).
-    if (e.type == KEYEVENT_RAWKEYDOWN &&
-        (e.modifiers & EVENTFLAG_CONTROL_DOWN) &&
-        (e.modifiers & EVENTFLAG_SHIFT_DOWN) &&
-        (e.windows_key_code == 'D' || e.windows_key_code == 'd')) {
+    if (e.type != KEYEVENT_RAWKEYDOWN) return false;
+    const bool ctrl = (e.modifiers & EVENTFLAG_CONTROL_DOWN) != 0;
+    const bool cmd = (e.modifiers & EVENTFLAG_COMMAND_DOWN) != 0;
+    const bool mod = ctrl || cmd;  // Ctrl+ Win/Linux, Cmd+ macOS
+    const bool shift = (e.modifiers & EVENTFLAG_SHIFT_DOWN) != 0;
+    const bool alt = (e.modifiers & EVENTFLAG_ALT_DOWN) != 0;
+    int key = e.windows_key_code;
+    if (key >= 'a' && key <= 'z') key -= 32;
+    auto done = [&]() {
       if (is_keyboard_shortcut) *is_keyboard_shortcut = true;
-      ToggleDock();
-      return true;
+      Broadcast(); return true;
+    };
+    auto b = ActiveBrowser();
+    if (mod && shift && key == 'T') {  // Ctrl+Shift+T reopen closed tab
+      if (!g_closed_tabs.empty()) {
+        std::string u = g_closed_tabs.back(); g_closed_tabs.pop_back();
+        AddTab(u);
+      }
+      return done();
     }
+    if (mod && shift && key == 'N') { AddPrivateTab(); return done(); }  // Ctrl+Shift+N
+    if (mod && !shift && key == 'T') { AddTab(StartPageUrl()); return done(); }  // Ctrl+T
+    if (mod && !shift && key == 'W') {  // Ctrl+W close tab
+      if ((int)g_tabs.size() > 1 && g_active >= 0 &&
+          g_active < (int)g_tabs.size()) {
+        int i = g_active;
+        if (!g_tabs[i].is_private && !g_tabs[i].agent)
+          g_closed_tabs.push_back(g_tabs[i].url);
+        g_content->RemoveChildView(g_tabs[i].view);
+        if (i == g_agent_tab) g_agent_tab = -1;
+        else if (i < g_agent_tab) g_agent_tab--;
+        g_tabs.erase(g_tabs.begin() + i);
+        ShowTab(g_active >= (int)g_tabs.size()
+                    ? (int)g_tabs.size() - 1 : g_active);
+        SaveLibrary();
+      }
+      return done();
+    }
+    if ((mod && key == 'L') || (alt && key == 'D')) {  // Ctrl+L / Alt+D
+      for (auto& sb : g_shell_browsers)
+        if (sb && sb->GetMainFrame())
+          sb->GetMainFrame()->ExecuteJavaScript(
+              "document.getElementById('url')?.focus();"
+              "document.getElementById('url')?.select();",
+              sb->GetMainFrame()->GetURL(), 0);
+      return done();
+    }
+    if ((mod && key == 'R') || key == 0x74) {  // Ctrl+R / F5 (VK_F5)
+      if (b) b->Reload();
+      return done();
+    }
+    if (mod && key == 'J') { OpenPanel("downloads", 600); return done(); }  // Ctrl+J
+    if (mod && key == 'D') {  // Ctrl+D bookmark
+      LibraryAction("lib-bookmark-toggle", "Bookmarks");
+      return done();
+    }
+    if (mod && (key == 0xBC || key == ',')) {  // Ctrl+, (VK_OEM_COMMA)
+      OpenPanel("settings", 1100); g_scroll_to = "settingsSurface";
+      return done();
+    }
+    if (mod && key == 'F') {  // Ctrl+F find in page
+      if (b) b->GetHost()->Find(CefString(), true, false, true);
+      g_toast = "Find: type to search this page (Esc closes).";
+      return done();
+    }
+    if (mod && key == 'B') {  // Ctrl+B toggle tab rail (shell JS owns layout)
+      for (auto& sb : g_shell_browsers)
+        if (sb && sb->GetMainFrame())
+          sb->GetMainFrame()->ExecuteJavaScript(
+              "window.toggleRail&&window.toggleRail();",
+              sb->GetMainFrame()->GetURL(), 0);
+      return done();
+    }
+    if (mod && key == 0x09) {  // Ctrl+Tab / Ctrl+Shift+Tab
+      if (!g_tabs.empty()) {
+        int n = (int)g_tabs.size();
+        ShowTab((g_active + (shift ? n - 1 : 1)) % n);
+      }
+      return done();
+    }
+    if (mod && key >= '1' && key <= '9') {  // Ctrl+1..9 jump to tab
+      int idx = key == '9' ? (int)g_tabs.size() - 1 : key - '1';
+      if (idx >= 0 && idx < (int)g_tabs.size()) ShowTab(idx);
+      return done();
+    }
+    if (alt && key == 0x25) {  // Alt+Left back (VK_LEFT)
+      if (b && b->CanGoBack()) b->GoBack();
+      return done();
+    }
+    if (alt && key == 0x27) {  // Alt+Right forward (VK_RIGHT)
+      if (b && b->CanGoForward()) b->GoForward();
+      return done();
+    }
+    if (mod && key == 'H') {  // Ctrl+H history
+      OpenPanel("tools", 560); g_scroll_to = "libraryBox";
+      return done();
+    }
+    if (mod && key == 'Q') {  // Ctrl+Q quit
+      if (g_window) g_window->Close(); else CefQuitMessageLoop();
+      return done();
+    }
+    (void)browser;
     return false;
   }
   bool OnProcessMessageReceived(CefRefPtr<CefBrowser> browser,
@@ -4406,8 +4482,8 @@ class Client : public CefClient, public CefLifeSpanHandler,
       if (g_shell_ids.count(b->GetIdentifier()) ||
           IsAgentBrowserId(b->GetIdentifier())) return;
       VideoFound(UrlDecode(t.substr(TitlePrefix("VIDEODL").size())), false);
-      g_sidebar = true;
-      if (g_sidebar_view) g_sidebar_view->SetVisible(true);
+      OpenPanel("tools", 560);
+      
       if (g_window) g_window->Layout();
       Broadcast();
       return;
@@ -4681,10 +4757,12 @@ class Client : public CefClient, public CefLifeSpanHandler,
 
 class SizedDelegate : public CefBrowserViewDelegate {
  public:
-  explicit SizedDelegate(CefSize size, int* height = nullptr)
-      : size_(size), height_(height) {}
+  explicit SizedDelegate(CefSize size, int* height = nullptr,
+                         int* width = nullptr)
+      : size_(size), height_(height), width_(width) {}
   CefSize GetPreferredSize(CefRefPtr<CefView>) override {
-    return height_ ? CefSize(size_.width, *height_) : size_;
+    return CefSize(width_ ? *width_ : size_.width,
+                   height_ ? *height_ : size_.height);
   }
   cef_runtime_style_t GetBrowserRuntimeStyle() override { return CEF_RUNTIME_STYLE_ALLOY; }
   void OnBrowserCreated(CefRefPtr<CefBrowserView>,
@@ -4696,6 +4774,7 @@ class SizedDelegate : public CefBrowserViewDelegate {
  private:
   CefSize size_;
   int* height_;
+  int* width_;
 };
 
 void AddTabInContainer(const std::string& url, const std::string& cid) {
@@ -4983,7 +5062,7 @@ static void ContainerAction(const std::string& action,
     else if (pending == "identity") NewIdentityNow();
     else g_cont_msg = "Nothing to shred.";
   } else if (action == "containers-open") {
-    g_scroll_to = "containersBox";
+    OpenPanel("settings", 1100); g_scroll_to = "containersBox";
   }
   Broadcast();
 }
@@ -5012,7 +5091,7 @@ class WindowDelegate : public CefWindowDelegate {
     CefBrowserSettings settings;
     auto top = CefBrowserView::CreateBrowserView(
         g_client, ui + "?panel=top", settings, nullptr, nullptr,
-        new SizedDelegate(CefSize(1280, 92)));
+        new SizedDelegate(CefSize(1280, 92), &g_top_height));
     window->AddChildView(top);
 
     auto mid = CefPanel::CreatePanel(nullptr);
@@ -5023,19 +5102,13 @@ class WindowDelegate : public CefWindowDelegate {
     g_content->SetToBoxLayout(cv);
     mid->AddChildView(g_content);
     mid->GetLayout()->AsBoxLayout()->SetFlexForView(g_content, 1);
-    g_sidebar_view = CefBrowserView::CreateBrowserView(
-        g_client, ui + "?panel=sidebar", settings, nullptr, nullptr,
-        new SizedDelegate(CefSize(308, 600)));
-    mid->AddChildView(g_sidebar_view);
+    g_panel_view = CefBrowserView::CreateBrowserView(
+        g_client, ui + "?panel=panel", settings, nullptr, nullptr,
+        new SizedDelegate(CefSize(0, 600), nullptr, &g_panel_width));
+    g_panel_view->SetVisible(false);
+    mid->AddChildView(g_panel_view);
     window->AddChildView(mid);
     window->GetLayout()->AsBoxLayout()->SetFlexForView(mid, 1);
-
-    g_dock_height = g_dock_visible ? kDockHeight : 0;
-    g_dock_view = CefBrowserView::CreateBrowserView(
-        g_client, ui + "?panel=dock", settings, nullptr, nullptr,
-        new SizedDelegate(CefSize(1280, kDockHeight), &g_dock_height));
-    g_dock_view->SetVisible(g_dock_visible);
-    window->AddChildView(g_dock_view);
 
     if (!g_start_url.empty()) {
       AddTab(g_start_url);
@@ -5506,8 +5579,6 @@ int main(int argc, char* argv[]) {
     else if (a.rfind("--url=", 0) == 0) g_start_url = a.substr(6);
     else if (a.rfind("--theme=", 0) == 0) g_theme = a.substr(8);
     else if (a == "--mute") g_muted = true;
-    else if (a == "--dock=hidden") g_dock_visible = false;
-    else if (a == "--dock=shown") g_dock_visible = true;
     else if (a.rfind("--tool=", 0) == 0) g_selftest_tool = a.substr(7);
     else if (a.rfind("--filter-url=", 0) == 0) g_filter_url = a.substr(13);
     else if (a.rfind("--rdap-demo=", 0) == 0)
