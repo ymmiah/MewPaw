@@ -6,6 +6,7 @@ reconcile and streaming SHA-256. No mocks: real sockets, real files.
 """
 import http.server
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -106,10 +107,15 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         exe = os.path.join(tmp, "dl_core_test" +
                            (".exe" if os.name == "nt" else ""))
-        cxx = os.environ.get("CXX", "c++")
-        build = subprocess.run(
-            [cxx, "-std=c++17", "-O1", "-o", exe, src],
-            capture_output=True, text=True)
+        cxx = os.environ.get("CXX") or next(
+            (c for c in ("c++", "g++", "clang++") if shutil.which(c)), None)
+        if not cxx:
+            print("no C++ compiler found (c++/g++/clang++)", file=sys.stderr)
+            return 1
+        cmd = [cxx, "-std=c++17", "-O1", "-o", exe, src]
+        if os.name == "nt":
+            cmd.append("-lws2_32")
+        build = subprocess.run(cmd, capture_output=True, text=True)
         if build.returncode != 0:
             print(build.stdout)
             print(build.stderr, file=sys.stderr)
