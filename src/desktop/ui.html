@@ -243,6 +243,27 @@ body[data-set-section=extensions] [data-set-section=extensions],
 body[data-set-section=containers] [data-set-section=containers]{display:block}
 #settingsBox .legacyDup{display:none}
 .dlBadges{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0}.resumeLine{color:var(--mp-accent-hi);font-size:12px;font-weight:600}
+/* PAW-04 download drawer: Figma Frame 2, tabular live figures, no row clutter */
+#downloadsBox .dlItem{padding:14px 16px;border-radius:14px;background:var(--mp-surface-2);border-color:var(--mp-border);font-variant-numeric:tabular-nums}
+.dlHead{display:flex;align-items:flex-start;gap:10px}.dlHead b{flex:1;min-width:0}
+.dlMeta{font-variant-numeric:tabular-nums}
+.dlStatus{flex:none;display:inline-flex;align-items:center;gap:6px;border:1px solid var(--mp-border-accent);color:var(--mp-accent-hi);border-radius:999px;padding:2px 9px;font-size:10.5px;font-weight:700;letter-spacing:.04em}
+.dlStatus i{width:6px;height:6px;border-radius:50%;background:var(--mp-accent);display:inline-block}
+.dlStatus.done{color:var(--good);border-color:var(--good)}.dlStatus.done i{background:var(--good)}
+.dlStatus.quarantine,.dlStatus.error{color:var(--mp-danger);border-color:var(--mp-danger)}.dlStatus.quarantine i,.dlStatus.error i{background:var(--mp-danger)}
+#downloadsBox .dlBar{height:6px;background:var(--mp-surface-0)}
+#downloadsBox .dlBar i{transition:width .35s linear}
+.dlDetails{margin-top:8px;border-top:1px solid var(--mp-border);padding-top:8px}
+.dlDetails summary{cursor:pointer;color:var(--mp-text-muted);font-size:12px;font-weight:700;list-style:none}
+.dlDetails summary:focus-visible{outline:1px solid var(--mp-accent);outline-offset:2px}
+.dlDetails .row input{flex:1;min-width:0}
+.quarantineBox{border:1px solid var(--mp-border-accent);border-radius:12px;padding:10px 12px;margin:8px 0;background:var(--mp-surface-1)}
+.quarantineBox.danger{border-color:var(--mp-danger)}
+.quarantineBox b{display:block;white-space:normal}
+#dlFooter{display:flex;align-items:center;gap:10px;justify-content:space-between;color:var(--mp-text-muted);font-size:11.5px;margin:10px 2px}
+#dlFooter button{color:var(--mp-accent-hi);font-weight:700}
+#dlGraph{width:100%;height:54px;display:block}
+.dlEmpty{color:var(--mp-text-muted);padding:18px 4px;text-align:center}
 body[data-mode=downloads] #slideover{width:600px;max-width:100%;margin-left:auto}
 body[data-mode=settings] #slideover{width:1100px;max-width:100%;margin-left:auto}
 body[data-mode=shield] #slideover{width:360px;max-width:100%;margin-left:auto}
@@ -342,10 +363,10 @@ body[data-mode=tools] #slideover{width:560px;max-width:100%;margin-left:auto}
 <section class="panel" id="p-panel"><div id="slideover">
  
 <div id="downloadVault">
- <div class="menuHead"><svg class="emblem" viewBox="0 0 64 64" aria-hidden="true"><use href="#mewpaw-vault-paw"/></svg><div><b>Download Vault</b><small>Resumable, verified, quarantined until clean</small></div>
- <button class="mp-btn" data-send="panel-close" style="margin-left:auto"><svg class="ic sm" aria-hidden="true"><use href="#mp-icon-close"/></svg>Close</button></div>
+ <div class="menuHead"><svg class="emblem" viewBox="0 0 64 64" aria-hidden="true"><use href="#mewpaw-vault-paw"/></svg><div><b>Download Vault</b><small>Resumable · Crash-safe · SHA-256 verified</small></div>
+ <button class="mp-btn" data-send="dl-bulk|pause" style="margin-left:auto"><svg class="ic sm" aria-hidden="true"><use href="#mp-icon-pause"/></svg>Pause all</button><button class="mp-btn" data-send="panel-close"><svg class="ic sm" aria-hidden="true"><use href="#mp-icon-close"/></svg>Close</button></div>
  <div class="mp-seg" role="tablist" aria-label="Download filter" style="margin:14px 0">
-  <button role="tab" aria-selected="true" data-dl-seg="">All</button><button role="tab" aria-selected="false" data-dl-seg="active">Active</button><button role="tab" aria-selected="false" data-dl-seg="paused">Paused</button><button role="tab" aria-selected="false" data-dl-seg="done">Completed</button></div>
+  <button role="tab" aria-selected="true" data-dl-seg="">All <span id="dlCountAll"></span></button><button role="tab" aria-selected="false" data-dl-seg="active">Active <span id="dlCountActive"></span></button><button role="tab" aria-selected="false" data-dl-seg="paused">Paused <span id="dlCountPaused"></span></button><button role="tab" aria-selected="false" data-dl-seg="done">Completed <span id="dlCountDone"></span></button></div>
 </div>
 <div class="menuHead" id="toolsHead"><svg class="emblem" viewBox="0 0 64 64" aria-hidden="true"><use href="#mewpaw-vault-paw"/></svg><div><b id="toolsHeadTitle">Tools</b><small>History, library, reports and tool output</small></div>
  <button class="mp-btn" data-send="panel-close" style="margin-left:auto"><svg class="ic sm" aria-hidden="true"><use href="#mp-icon-close"/></svg>Close</button></div>
@@ -505,6 +526,7 @@ body[data-mode=tools] #slideover{width:560px;max-width:100%;margin-left:auto}
    <button class="act" onclick="dlCatRules()"><svg class="ic sm" aria-hidden="true"><use href="#i-filter"/></svg> Save rules</button></div>
   </div>  <canvas id="dlGraph" width="260" height="54"></canvas>
   <div id="dlList"></div>
+  <div id="dlFooter"><span>All files checked in quarantine before release</span><button data-send="dl-bulk|clear-done">Clear completed</button></div>
   <p id="dlMsg"></p>
   <h3>Speed &amp; schedule</h3>
   <div class="row"><input id="dlSpeed" type="number" min="0" placeholder="Limit KB/s (0 = none)">
@@ -728,8 +750,13 @@ function dlImport(){const t=document.getElementById('dlImport').value.trim();if(
 function dlCatRules(){send('dl-category-rules|'+enc(document.getElementById('dlCatRules').value))}
 function dlMirror(id){const el=document.getElementById('mirror-'+id);if(el&&el.value.trim())send('dl-mirror|'+enc(id)+'|'+enc(el.value.trim()))}
 const catIcon=c=>({Programs:'program',Media:'media',Documents:'document',Archives:'archive',Images:'image'}[c]||'other');
-const fmtEta=d=>{if(!d.speed||d.total<=d.done)return '';const sec=Math.ceil((d.total-d.done)/d.speed);
- return sec<60?sec+'s left':sec<3600?Math.ceil(sec/60)+'m left':(sec/3600).toFixed(1)+'h left'};
+const dlSpeedSmooth=d=>{window._dlSpeed=window._dlSpeed||{};const raw=d.speed||0;
+ if(!raw||d.status!=='downloading'){delete window._dlSpeed[d.id];return raw}
+ const prev=window._dlSpeed[d.id];const v=prev?prev*0.65+raw*0.35:raw;window._dlSpeed[d.id]=v;return v};
+const fmtEta=(d,speed)=>{if(!speed||d.total<=d.done)return '';const sec=Math.ceil((d.total-d.done)/speed);
+ if(sec<60)return 'ETA '+sec+'s';if(sec<3600)return 'ETA '+Math.floor(sec/60)+'m '+String(sec%60).padStart(2,'0')+'s';
+ return 'ETA '+Math.floor(sec/3600)+'h '+String(Math.floor(sec%3600/60)).padStart(2,'0')+'m'};
+const dlStatusLabel=d=>({downloading:'Downloading',queued:'Queued',scheduled:'Scheduled',paused:'Paused',quarantine:'In quarantine',done:'Completed',error:'Needs attention'}[d.status]||d.status);
 function dlAdd(){const u=document.getElementById('dlUrl').value.trim();if(u)send('dl-add|'+enc(u));document.getElementById('dlUrl').value=''}
 function dlSettings(){const g=id=>enc(document.getElementById(id).value||'-1');
  send('dl-settings|'+[enc(document.getElementById('dlSpeed').value||'0'),g('dlFrom'),g('dlTo')].join('|'))}
@@ -756,7 +783,18 @@ function renderDownloads(s){
  list.sort((a,b)=>sort==='name'?a.name.localeCompare(b.name):sort==='size'?(b.total-a.total):
   sort==='category'?a.category.localeCompare(b.category)||a.name.localeCompare(b.name):
   sort==='progress'?((b.total>0?b.done/b.total:0)-(a.total>0?a.done/a.total:0)):(b.added-a.added));
- document.getElementById('dlList').innerHTML=list.length?list.map(d=>{
+ const _all=s.downloads||[];
+ const _setCount=(id,n)=>{const e=document.getElementById(id);if(e)e.textContent=n};
+ _setCount('dlCountAll',_all.length);
+ _setCount('dlCountActive',_all.filter(d=>activeStates.includes(d.status)).length);
+ _setCount('dlCountPaused',_all.filter(d=>d.status==='paused').length);
+ _setCount('dlCountDone',_all.filter(d=>d.status==='done').length);
+ const _dlEl=document.getElementById('dlList');
+ const _saved={};_dlEl.querySelectorAll('input[id]').forEach(i=>{_saved[i.id]=i.value});
+ const _open=new Set([..._dlEl.querySelectorAll('details[data-dl-details][open]')].map(x=>x.dataset.dlDetails));
+ const _focusId=document.activeElement&&_dlEl.contains(document.activeElement)?document.activeElement.id:'';
+ const _sel=_focusId&&document.activeElement.selectionStart;
+ _dlEl.innerHTML=list.length?list.map(d=>{
   const pct=d.total>0?Math.min(100,Math.round(d.done/d.total*100)):0;
   let btns='';
   if(['downloading','queued','scheduled'].includes(d.status))
@@ -771,20 +809,29 @@ function renderDownloads(s){
   btns+=`<button data-copy="${esc(d.url||'')}" data-copy-label="URL">${icon('copy','ic sm')}Copy URL</button>`;
   if(d.sha256)btns+=`<button data-copy="${esc(d.sha256)}" data-copy-label="SHA-256">${icon('copy','ic sm')}Copy SHA-256</button>`;
   btns+=`<button class="del" data-send="dl-cancel|${esc(enc(d.id))}">${icon('close','ic sm')}Cancel</button>`;
-  const eta=fmtEta(d);
-  return `<div class="dlItem"><b>${icon(catIcon(d.category),'ic sm')}${esc(d.name)}</b>
-   <small>${esc(d.category)} · ${esc(d.status)} · ${fmtB(d.done)}${d.total>0?' / '+fmtB(d.total)+' ('+pct+'%)':''}${d.speed?' · '+fmtB(d.speed)+'/s':''}${eta?' · <span class="eta">'+eta+'</span>':''}${d.mirrors?' · '+d.mirrors+' mirror'+(d.mirrors>1?'s':''):''}</small>
-   <div class="dlBar"><i style="width:${pct}%"></i></div>
+  const speed=dlSpeedSmooth(d);const eta=fmtEta(d,speed);
+  return `<div class="dlItem"><div class="dlHead"><b title="${esc(d.name)}">${icon(catIcon(d.category),'ic sm')}${esc(d.name)}</b><span class="dlStatus ${esc(d.status)}"><i></i>${esc(dlStatusLabel(d))}</span></div>
+   <small class="dlMeta">${fmtB(d.done)}${d.total>0?' / '+fmtB(d.total)+' · '+pct+'%':''}${speed?' · '+fmtB(Math.round(speed))+'/s':''}${eta?' · <span class="eta">'+eta+'</span>':''}${d.streams>1?' · '+d.streams+' parallel segments':''}</small>
+   <div class="dlBar" role="progressbar" aria-label="Download progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><i style="width:${pct}%"></i></div>
    <div class="dlBadges">${d.rangeOk?'<span class="mp-badge">Range 206 Verified</span>':''}${d.etag?'<span class="mp-badge">ETag Locked</span>':''}${d.sha256?'<span class="mp-badge">SHA-256</span>':''}</div>
-   ${d.status!=='done'?`<div class="resumeLine">Resumes from ${fmtB(d.done)} — zero restart</div>`:''}
-   ${d.verdict?`<small class="verdict-${esc(d.verdict)}">${icon(d.verdict==='clean'?'shield':'alert','ic sm')}PawShield: ${esc(d.verdict)}</small><small>${esc(d.findings)}</small><small>SHA-256 ${esc((d.sha256||'').slice(0,16))}…</small>`:''}
+   ${['paused','error'].includes(d.status)?`<div class="resumeLine">Resumes from ${fmtB(d.done)} — zero restart</div>`:''}
+   ${d.status==='quarantine'||d.verdict?`<div class="quarantineBox ${d.verdict==='danger'?'danger':''}"><b>${icon(d.verdict==='clean'?'shield':'alert','ic sm')}PawShield quarantine: ${d.verdict==='clean'?'Clean · Safe to open':d.verdict==='danger'?'Danger · Do not open':'Check before opening'}</b>${d.findings?`<small>${esc(d.findings)}</small>`:''}${d.sha256?`<small>SHA-256 ${esc(d.sha256.slice(0,8))}…${esc(d.sha256.slice(-4))}</small>`:''}</div>`:''}
    ${d.error?`<small>${esc(d.error)}</small><button data-copy="${esc(d.error)}" data-copy-label="Error">${icon('copy','ic sm')}Copy error</button>`:''}
    ${d.status==='done'?`<small>Saved: ${esc(d.path)}</small>`:''}
-   ${d.status!=='done'?`<div class="row"><input id="mirror-${esc(d.id)}" placeholder="Mirror address (fallback)" style="flex:1;min-width:0;background:var(--input);border:1px solid var(--border);border-radius:999px;padding:5px 10px;color:var(--text);font-size:11.5px"><button data-mirror="${esc(d.id)}">${icon('mirror','ic sm')}Add mirror</button></div>`:''}
+   <details class="dlDetails" data-dl-details="${esc(d.id)}"><summary>Details / Mirrors</summary>
+    <small>${esc(d.category)}${d.mirrors?' · '+d.mirrors+' mirror'+(d.mirrors>1?'s':''):''} · exact resume offset ${Number(d.done||0).toLocaleString('en-GB')} bytes</small>
+    <small title="${esc(d.url||'')}">${esc(d.url||'')}</small>
+    ${d.expired?`<div class="row"><input id="fresh-${esc(d.id)}" placeholder="Paste a fresh link — downloaded bytes are kept"><button data-fresh="${esc(d.id)}">${icon('resume','ic sm')}Resume with fresh link</button></div>`:''}
+    ${d.status!=='done'?`<div class="row"><input id="mirror-${esc(d.id)}" placeholder="Mirror address (fallback)"><button data-mirror="${esc(d.id)}">${icon('mirror','ic sm')}Add mirror</button></div>`:''}
+    ${d.status!=='done'&&d.capKbps!==undefined?`<div class="row"><input id="cap-${esc(d.id)}" type="number" min="0" placeholder="Speed cap KB/s (0 = none)"><button data-cap="${esc(d.id)}">${icon('check','ic sm')}Set cap</button></div>`:''}
+   </details>
    <div class="row">${btns}</div></div>`}).join('')
-  :'<p>No downloads match.</p>';
+  :'<p class="dlEmpty">No downloads here yet. Paste an address above, or downloads you start will appear in this drawer.</p>';
+ _dlEl.querySelectorAll('input[id]').forEach(i=>{if(_saved[i.id]!==undefined)i.value=_saved[i.id]});
+ _dlEl.querySelectorAll('details[data-dl-details]').forEach(x=>{if(_open.has(x.dataset.dlDetails))x.open=true});
+ if(_focusId){const fe=document.getElementById(_focusId);if(fe){fe.focus();try{fe.setSelectionRange(_sel,_sel)}catch(e){}}}
  // Aggregate bandwidth graph: all active downloads, filled area + peak/avg.
- const cv=document.getElementById('dlGraph'),ctx=cv.getContext('2d');
+ const cv=document.getElementById('dlGraph');if(cv.clientWidth&&cv.width!==cv.clientWidth)cv.width=cv.clientWidth;const ctx=cv.getContext('2d');
  const cs=getComputedStyle(document.documentElement);
  ctx.clearRect(0,0,cv.width,cv.height);
  ctx.strokeStyle=cs.getPropertyValue('--border');ctx.lineWidth=1;
@@ -1016,12 +1063,14 @@ send('ready|'+(reducedMotion()?'reduced':'motion'));
 </script>
 <script>
 document.addEventListener('click',e=>{
- const el=e.target.closest('[data-send],[data-copy],[data-mirror],[data-sug],[data-bm-move]');
+ const el=e.target.closest('[data-send],[data-copy],[data-mirror],[data-fresh],[data-cap],[data-sug],[data-bm-move]');
  if(!el)return;
  if(el.dataset.stop)e.stopPropagation();
  if(el.dataset.send!==undefined){send(el.dataset.send);return;}
  if(el.dataset.copy!==undefined){copyText(el.dataset.copy,el.dataset.copyLabel||'Text',el);return;}
  if(el.dataset.mirror!==undefined){dlMirror(el.dataset.mirror);return;}
+ if(el.dataset.fresh!==undefined){const i=document.getElementById('fresh-'+el.dataset.fresh);if(i&&i.value.trim())send('dl-refresh-link|'+enc(el.dataset.fresh)+'|'+enc(i.value.trim()));return;}
+ if(el.dataset.cap!==undefined){const i=document.getElementById('cap-'+el.dataset.cap);if(i)send('dl-cap|'+enc(el.dataset.cap)+'|'+enc(i.value||'0'));return;}
  if(el.dataset.sug!==undefined){const it=(window._sug||[])[Number(el.dataset.sug)];if(it)send('navigate|'+it.url);return;}
  if(el.dataset.bmMove!==undefined){send('lib-bookmark-move|'+el.dataset.bmMove+'|'+enc(document.getElementById('libFolder')?.value||'Bookmarks'));return;}
 });
