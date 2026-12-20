@@ -1,0 +1,15 @@
+# MewPaw network allowlist (zero telemetry)
+
+MewPaw sends no telemetry, analytics or crash reports. CI
+(`src/desktop/tests/ci_gate_test.py`) fails if a phone-home endpoint
+appears or a new hardcoded host is added without updating this list.
+
+User-initiated / user-configured only:
+- Filter-list updates (signed, hash-verified; can be turned off)
+- Signed update manifest check (never silent install, never forced restart)
+- Search engine the user picks; suggestions off by default
+- Encrypted DNS provider the user picks
+- Sites the user visits, downloads the user starts, agent endpoints the user pairs
+
+Hardcoded hosts in the desktop shell are limited to the examples and
+the user-initiated services above; see the gate test for the exact set.

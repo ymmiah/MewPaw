@@ -125,7 +125,7 @@ jobs:
           cmake --build build/desktop --config Release --parallel
           if ($LASTEXITCODE -ne 0) { throw "CMake build failed ($LASTEXITCODE)" }
 
-      - name: Run download-core ctest
+      - name: Run ctest gate (13 C++ suites + downloader E2E)
         shell: pwsh
         run: |
           ctest --test-dir build/desktop -C Release --output-on-failure
