@@ -294,3 +294,8 @@ add_test(NAME security_core COMMAND security_core_test)
 add_executable(accessibility_test
   ${CMAKE_CURRENT_SOURCE_DIR}/../core/tts/tests/accessibility_test.cc)
 add_test(NAME accessibility COMMAND accessibility_test)
+
+# PAW-10 document + print studio core tests in ctest
+add_executable(document_test
+  ${CMAKE_CURRENT_SOURCE_DIR}/../core/document/tests/document_test.cc)
+add_test(NAME document COMMAND document_test)

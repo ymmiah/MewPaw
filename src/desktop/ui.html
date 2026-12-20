@@ -274,6 +274,12 @@ body[data-mode=shield] #slideover{width:360px;max-width:100%;margin-left:auto}
 body[data-mode=tools] #slideover{width:560px;max-width:100%;margin-left:auto}
 body[data-mode=listen] #slideover{width:460px;max-width:100%;margin-left:auto}
 body[data-mode=listen] #slideover> :not(#listenPanel){display:none}
+body[data-mode=document] #slideover{width:640px;max-width:100%;margin-left:auto}
+body[data-mode=document] #slideover> :not(#docPanel){display:none}
+#docPanel .row input{flex:1;min-width:0;background:var(--mp-input);color:var(--mp-text);border:1px solid var(--mp-border);border-radius:9px;padding:8px}
+#docText{width:100%;min-height:150px;background:var(--mp-input);color:var(--mp-text);border:1px solid var(--mp-border);border-radius:12px;padding:12px;font:13.5px/1.6 inherit}
+.docGrid{display:grid;grid-template-columns:1fr 1fr;gap:8px}.docGrid input,.docGrid select{width:100%;background:var(--mp-input);color:var(--mp-text);border:1px solid var(--mp-border);border-radius:9px;padding:8px}
+.pageThumbs{display:flex;gap:7px;flex-wrap:wrap}.pageThumbs button{border:1px solid var(--mp-border-accent);border-radius:10px;padding:12px 10px;background:var(--mp-surface-2);color:var(--mp-text);font-weight:800}.pageThumbs button[aria-pressed=false]{opacity:.35}
 body[data-set-section=accessibility] [data-set-section=accessibility]{display:block}
 .a11yGrid{display:grid;grid-template-columns:1fr 1fr;gap:4px 22px}
 .chipRow{display:flex;flex-wrap:wrap;gap:7px;margin:10px 0}
@@ -347,6 +353,8 @@ body.a11y-motion *{animation:none!important;transition:none!important;scroll-beh
  <div class="menuSep"></div><div class="menuLabel">MEWPAW TOOLS</div>
  <button class="menuItem" role="menuitem" data-send="downloads-open"><span class="iconTile"><svg class="ic" aria-hidden="true"><use href="#mp-icon-download"/></svg></span>Download Vault<kbd>Ctrl+J</kbd></button>
  <button class="menuItem" role="menuitem" data-menu-action="shield"><span class="iconTile"><svg class="ic" aria-hidden="true"><use href="#mp-icon-shield"/></svg></span>PawShield</button>
+ <button class="menuItem" role="menuitem" data-send="doc-open"><span class="iconTile"><svg class="ic" aria-hidden="true"><use href="#mp-icon-download"/></svg></span>Document Studio</button>
+ <button class="menuItem" role="menuitem" data-send="print-open"><span class="iconTile"><svg class="ic" aria-hidden="true"><use href="#mp-icon-download"/></svg></span>Print Studio<kbd>Ctrl+P</kbd></button>
  <button class="menuItem" role="menuitem" data-send="listen-open"><span class="iconTile"><svg class="ic" aria-hidden="true"><use href="#mp-icon-shield"/></svg></span>Smart Listen<kbd>Alt+R</kbd></button>
  <button class="menuItem" role="menuitem" data-send="extensions-open"><span class="iconTile"><svg class="ic" aria-hidden="true"><use href="#mp-icon-extensions"/></svg></span>Extensions</button>
  <button class="menuItem" role="menuitem" data-send="containers-open"><span class="iconTile"><svg class="ic" aria-hidden="true"><use href="#mp-icon-containers"/></svg></span>Containers</button>
@@ -460,6 +468,44 @@ body.a11y-motion *{animation:none!important;transition:none!important;scroll-beh
  <button class="mp-btn" data-send="listen-read">Re-read page</button></div>
  <p id="listenMsg" style="color:var(--mp-text-muted);font-size:12.5px;margin-top:8px"></p>
  <p style="color:var(--mp-text-muted);font-size:12px">Documents PDF/DOCX/XLSX/PPTX/MD/TXT: open the file in a tab, then Alt+R. Image and chart descriptions use alt text; unlabelled images need the opt-in local vision bridge.</p>
+</div>
+<div id="docPanel" role="region" aria-label="Document and Print Studio">
+ <div class="menuHead"><svg class="emblem" viewBox="0 0 64 64" aria-hidden="true"><use href="#mewpaw-vault-paw"/></svg><div><b>Document &amp; Print Studio</b><small>Offline · no cloud upload · Ctrl+P</small></div>
+ <button class="mp-btn" data-send="panel-close" style="margin-left:auto"><svg class="ic sm" aria-hidden="true"><use href="#mp-icon-close"/></svg>Close</button></div>
+ <p id="docMsg" style="color:var(--mp-text-muted);font-size:12.5px">Open PDF, DOCX, XLSX, PPTX, MD or TXT fully locally.</p>
+ <div class="row"><input type="file" id="docFile" accept=".pdf,.docx,.xlsx,.pptx,.md,.txt" aria-label="Open document">
+ <button class="mp-btn" id="docCopy"><svg class="ic sm" aria-hidden="true"><use href="#mp-icon-copy"/></svg>Copy clean text</button>
+ <button class="mp-btn" data-send="listen-open">Smart Listen</button></div>
+ <div class="docGrid" style="margin-top:10px">
+  <label>Search <input id="docSearch" placeholder="Find in document"></label>
+  <label>Pages <input id="docPages" type="number" min="1" value="1"></label>
+  <label>Annotate page <input id="docNotePage" type="number" min="1" value="1"></label>
+  <label>Kind <select id="docNoteKind"><option>highlight</option><option>note</option><option>redaction</option><option>form</option></select></label>
+ </div>
+ <div class="row" style="margin-top:8px"><input id="docNoteText" placeholder="Highlight, margin note, form value or redaction" style="flex:1">
+ <button class="mp-btn" id="docAnnotate">Save annotation</button>
+ <button class="mp-btn" id="docExportNotes">Copy highlights</button></div>
+ <div class="row"><input id="docSignature" placeholder="Saved signature (local only)" style="flex:1">
+ <button class="mp-btn" id="docSign">Save signature</button></div>
+ <h3>Outline</h3><div id="docOutline" style="font-size:12.5px;color:var(--mp-text-muted)">No document loaded.</div>
+ <label for="docText" style="font-weight:700;font-size:12.5px">Document text (clean copy / table text)</label>
+ <textarea id="docText" aria-label="Document text"></textarea>
+ <h3>Print Studio</h3>
+ <p style="font-size:12.5px;color:var(--mp-text-muted)">Click a block type to remove it from the preview. Uncheck pages, reorder with exact page ranges.</p>
+ <div class="chipRow"><button class="mp-chip" data-print-remove="ad">Remove ads</button><button class="mp-chip" data-print-remove="sidebar">Remove sidebar</button><button class="mp-chip" data-print-remove="header">Remove header</button><button class="mp-chip" data-print-remove="comments">Remove comments</button><button class="mp-chip" data-print-remove="blank">Remove blank pages</button></div>
+ <div class="pageThumbs" id="pageThumbs" aria-label="Page thumbnails"></div>
+ <div class="docGrid" style="margin-top:10px">
+  <label>Exact pages <input id="printPages" value="1" placeholder="1,3-5"></label>
+  <label>Margins mm <input id="printMargin" type="number" min="0" max="50" value="10"></label>
+  <label>Watermark <input id="printWatermark" placeholder="Optional"></label>
+  <label>Layout <select id="printNup"><option value="1">1-up</option><option value="2">2-up</option><option value="4">4-up</option><option value="0">Booklet</option></select></label>
+ </div>
+ <div class="chipRow"><button class="mp-chip" data-print-toggle="ink">Ink-Saver B&amp;W</button><button class="mp-chip" data-print-toggle="headers">Strip URL/date</button><button class="mp-chip" data-print-toggle="numbers">Page numbers</button><button class="mp-chip" data-print-toggle="password">Password PDF</button></div>
+ <p id="printSummary" aria-live="polite" style="font-weight:700"></p>
+ <div class="row"><button class="mp-btn primary" id="printHardware">Print</button>
+ <button class="mp-btn" id="printPdf">Save searchable PDF</button>
+ <button class="mp-btn" id="docCleanPdf">Export to Clean PDF</button></div>
+ <p style="font-size:12px;color:var(--mp-text-muted)">Large PDFs stream in 256 KiB chunks. Page reorder/delete/split/merge use the exact-pages plan; permanent redaction is applied on export.</p>
 </div>
 <div id="settingsSurface">
  <nav class="setNav" aria-label="Settings">
@@ -1212,7 +1258,7 @@ window.mewpawState=s=>{
  const pt=document.getElementById('popTracking');if(pt)pt.textContent=s.tracking?'On':'Off';
  window._shieldReport='PawShield report\nSite: '+(s.host||'-')+'\nScore: '+s.score+'/100\nTrackers blocked: '+(s.blocked||0)+'\nFilter rules: '+(s.filterRules||0)+'\nTracking protection: '+(s.tracking?'on':'off');
  renderDownloads(s); renderLibrary(s); renderSearch(s); renderContainers(s);renderExtensions(s);
- if(s.a11y)renderA11y(s.a11y);
+ if(s.a11y)renderA11y(s.a11y); if(s.doc)renderDoc(s.doc);
  if(s.pro){const pl=document.getElementById('popLink');if(pl)pl.textContent=s.pro.linkLabel||'Hover a link';
  const pc=document.getElementById('popCookie');if(pc)pc.textContent=s.pro.cookieRejected||0;
  const pm=document.getElementById('proMsg');if(pm)pm.textContent=s.pro.msg||'';
@@ -1355,12 +1401,60 @@ document.addEventListener('click',e=>{
  const r=e.target.closest('[data-listen-rate]');if(r){send('listen-rate|'+r.dataset.listenRate);return}
  const l=e.target.closest('[data-listen-lang]');if(l){send('listen-lang|'+l.dataset.listenLang);return}
 });
+
+function renderDoc(d){window._doc=d;const m=document.getElementById('docMsg');if(m&&d.msg)m.textContent=d.msg;
+ const ps=document.getElementById('printSummary');if(ps)ps.textContent=d.printSummary||'';
+ const th=document.getElementById('pageThumbs');if(th&&th.childElementCount!==(d.pages||1)){
+  th.innerHTML='';for(let i=1;i<=(d.pages||1);i++){const b=document.createElement('button');b.textContent='Page '+i;b.dataset.pageThumb=i;b.setAttribute('aria-pressed','true');th.appendChild(b)}}}
+async function zipText(buf,part){const v=new DataView(buf);let e=-1;
+ for(let i=buf.byteLength-22;i>=0;i--){if(v.getUint32(i,true)===0x06054b50){e=i;break}}
+ if(e<0)throw new Error('bad zip');let off=v.getUint32(e+16,true);const dec=new TextDecoder();
+ while(off+46<=buf.byteLength&&v.getUint32(off,true)===0x02014b50){
+  const method=v.getUint16(off+10,true),size=v.getUint32(off+20,true),nl=v.getUint16(off+28,true),el=v.getUint16(off+30,true),cl=v.getUint16(off+32,true),lo=v.getUint32(off+42,true);
+  const name=dec.decode(new Uint8Array(buf,off+46,nl));
+  if(name===part||(part.includes('slide')&&/^ppt\/slides\/slide\d+\.xml$/.test(name))){
+   const lnl=v.getUint16(lo+26,true),lel=v.getUint16(lo+28,true);const data=new Uint8Array(buf,lo+30+lnl+lel,size);
+   if(method===0)return dec.decode(data);
+   const ds=new DecompressionStream('deflate-raw');const out=await new Response(new Blob([data]).stream().pipeThrough(ds)).arrayBuffer();return dec.decode(out)}
+  off+=46+nl+el+cl}
+ throw new Error('part missing')}
+function xmlText(x){const d=new DOMParser().parseFromString(x,'text/xml');return [...d.querySelectorAll('t')].map(e=>e.textContent).join(' ')}
+document.getElementById('docFile')?.addEventListener('change',async e=>{const f=e.target.files[0];if(!f)return;
+ const ext=f.name.split('.').pop().toLowerCase();let text='';
+ try{ if(ext==='txt'||ext==='md')text=await f.text();
+  else if(ext==='pdf'){text='PDF opened in tab for native viewing, highlight, notes, form fill and page tools.';send('doc-file|'+f.name)}
+  else{const part=ext==='docx'?'word/document.xml':ext==='xlsx'?'xl/sharedStrings.xml':'ppt/slides/slide1.xml';
+   text=xmlText(await zipText(await f.arrayBuffer(),part))}
+ }catch(err){text='Could not read this document locally: '+err.message}
+ const ta=document.getElementById('docText');ta.value=text.replace(/\s+/g,' ').trim();
+ const heads=ta.value.split(/(?<=[.!?])\s+/).filter(x=>x.length<90).slice(0,12);
+ document.getElementById('docOutline').textContent=heads.join(' · ')||'No outline headings found.';
+ send('doc-pages|'+Math.max(1,Math.ceil(ta.value.length/3000)))});
+document.getElementById('docCopy')?.addEventListener('click',e=>copyText(document.getElementById('docText').value.replace(/[ \t]+/g,' '),'Clean document text',e.currentTarget));
+document.getElementById('docAnnotate')?.addEventListener('click',()=>send('doc-annotate|'+document.getElementById('docNotePage').value+'|'+document.getElementById('docNoteKind').value+'|'+document.getElementById('docNoteText').value));
+document.getElementById('docExportNotes')?.addEventListener('click',e=>copyText((window._doc||{}).highlights||'','Highlights',e.currentTarget));
+document.getElementById('docSign')?.addEventListener('click',()=>send('doc-signature|'+document.getElementById('docSignature').value));
+document.getElementById('docSearch')?.addEventListener('input',e=>{const q=e.target.value.toLowerCase();const t=document.getElementById('docText').value.toLowerCase();document.getElementById('docMsg').textContent=q?((t.split(q).length-1)+' matches'):'Search document'});
+document.getElementById('docPages')?.addEventListener('change',e=>send('doc-pages|'+e.target.value));
+document.getElementById('printPages')?.addEventListener('change',e=>send('print-pages|'+e.target.value));
+document.getElementById('printMargin')?.addEventListener('change',e=>send('print-margin|'+e.target.value));
+document.getElementById('printWatermark')?.addEventListener('change',e=>send('print-watermark|'+e.target.value));
+document.getElementById('printNup')?.addEventListener('change',e=>send('print-nup|'+e.target.value));
+document.getElementById('printHardware')?.addEventListener('click',()=>send('print-hardware'));
+document.getElementById('printPdf')?.addEventListener('click',()=>send('print-pdf|mewpaw-print.pdf'));
+document.getElementById('docCleanPdf')?.addEventListener('click',()=>send('print-pdf|mewpaw-clean.pdf'));
+document.addEventListener('click',e=>{const r=e.target.closest('[data-print-remove]');if(r){send('print-remove|'+r.dataset.printRemove);return}
+ const t=e.target.closest('[data-print-toggle]');if(t){t.setAttribute('aria-pressed',t.getAttribute('aria-pressed')!=='true');send('print-toggle|'+t.dataset.printToggle);return}
+ const th=e.target.closest('[data-page-thumb]');if(th){th.setAttribute('aria-pressed',th.getAttribute('aria-pressed')!=='true');
+  const pages=[...document.querySelectorAll('[data-page-thumb][aria-pressed=true]')].map(b=>b.dataset.pageThumb).join(',');
+  document.getElementById('printPages').value=pages;send('print-pages|'+pages)}});
+
 document.getElementById('listenPlay')?.addEventListener('click',()=>listenSpeak(0));
 document.getElementById('listenPause')?.addEventListener('click',()=>{if('speechSynthesis' in window){if(speechSynthesis.paused)speechSynthesis.resume();else speechSynthesis.pause()}});
 document.getElementById('listenSkip')?.addEventListener('click',()=>{if('speechSynthesis' in window)speechSynthesis.cancel();listenSpeak(_listen.idx+1)});
 document.getElementById('copyListen')?.addEventListener('click',e=>copyText(document.getElementById('listenText')?.value||'','Queued text',e.currentTarget));
 document.getElementById('copyPreset')?.addEventListener('click',e=>{const a=window._a11y||{};copyText('MewPaw accessibility preset on='+(a.on||0)+' zoom='+(a.zoom||100)+' filter='+(a.filter||0),'Accessibility preset',e.currentTarget)});
-const _shortcuts=[['New tab','Ctrl+T'],['Close tab','Ctrl+W'],['Reopen closed tab','Ctrl+Shift+T'],['Focus address bar','Ctrl+L / Alt+D'],['Reload','Ctrl+R / F5'],['Download Vault','Ctrl+J'],['Bookmark','Ctrl+D'],['Settings','Ctrl+,'],['Find in page','Ctrl+F'],['Toggle tab rail','Ctrl+B'],['Next / previous tab','Ctrl+Tab / Ctrl+Shift+Tab'],['Jump to tab','Ctrl+1..9'],['Back / forward','Alt+Left / Alt+Right'],['New private tab','Ctrl+Shift+N'],['History','Ctrl+H'],['Smart Listen','Alt+R'],['Quit','Ctrl+Q']];
+const _shortcuts=[['New tab','Ctrl+T'],['Close tab','Ctrl+W'],['Reopen closed tab','Ctrl+Shift+T'],['Focus address bar','Ctrl+L / Alt+D'],['Reload','Ctrl+R / F5'],['Download Vault','Ctrl+J'],['Bookmark','Ctrl+D'],['Settings','Ctrl+,'],['Find in page','Ctrl+F'],['Toggle tab rail','Ctrl+B'],['Next / previous tab','Ctrl+Tab / Ctrl+Shift+Tab'],['Jump to tab','Ctrl+1..9'],['Back / forward','Alt+Left / Alt+Right'],['New private tab','Ctrl+Shift+N'],['History','Ctrl+H'],['Smart Listen','Alt+R'],['Print Studio','Ctrl+P'],['Quit','Ctrl+Q']];
 const _sg=document.getElementById('shortcutGrid');if(_sg)_sg.innerHTML=_shortcuts.map(x=>`<span>${x[0]}</span><kbd>${x[1]}</kbd>`).join('');
 function shellHeight(h){send('shell-height|'+h)}
 function topShellHeight(){const findOn=document.getElementById('findBar')?.classList.contains('on');const toastOn=document.getElementById('shellToast')?.classList.contains('on');return 92+(findOn?52:0)+(toastOn?24:0)}
