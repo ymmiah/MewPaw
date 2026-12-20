@@ -64,8 +64,7 @@ struct PawShield {
     }
     return category;
   }
-  // Returns the block category, or "" when allowed.
-  std::string BlockCategory(const std::string& url, const std::string& top_site) {
+  bool ShouldBlock(const std::string& url, const std::string& top_site) {
     return !BlockCategory(url, top_site).empty();
   }
   std::vector<std::string> CosmeticSelectors(const std::string& host) const {
