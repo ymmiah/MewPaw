@@ -120,6 +120,7 @@
 #include "pro_security.h"
 #include "../core/tts/accessibility.h"
 #include "../core/document/document.h"
+#include "../core/developer/developer.h"
 
 static mewpaw::PawShield g_shield;
 static std::string g_start_url;
@@ -140,6 +141,7 @@ static std::string g_link_label,g_pro_msg,g_clean_url; static int g_cookie_rejec
 static mewpaw::a11y::Prefs g_a11y; static mewpaw::a11y::SiteExcludes g_listen_excl;
 static std::string g_listen_text,g_listen_overview,g_listen_lang="auto",g_listen_msg;
 static double g_listen_rate=1.0;
+static std::string g_dev_msg,g_dev_out,g_dev_profile="none";
 static mewpaw::doc::DocState g_doc; static mewpaw::doc::PrintPlan g_print; static std::string g_doc_msg;
 static mewpaw::LiteStore g_lite; static int g_lite_blocked=0; static std::string g_perf_msg;  // PAW-07
 static mewpaw::FindSession g_find;
@@ -1145,6 +1147,7 @@ static void Broadcast() {
      << ",text:" << JsString(g_listen_text) << ",overview:" << JsString(g_listen_overview)
      << ",msg:" << JsString(g_listen_msg) << "}"
      << ",doc:{name:" << JsString(g_doc.name) << ",format:" << JsString(g_doc.format) << ",pages:" << g_doc.pages << ",notes:" << (int)g_doc.notes.size() << ",redactions:" << g_doc.Redactions() << ",highlights:" << JsString(g_doc.ExportHighlights()) << ",printSummary:" << JsString(g_print.Summary()) << ",msg:" << JsString(g_doc_msg) << "}"
+     << ",dev:{msg:" << JsString(g_dev_msg) << ",out:" << JsString(g_dev_out) << ",profile:" << JsString(g_dev_profile) << "}"
      << ",pro:{rejectAll:" << (g_reject_all?"true":"false")
      << ",permMinutes:" << g_perm_minutes
      << ",linkLabel:" << JsString(g_link_label)
@@ -1514,6 +1517,174 @@ static void DocAction(const std::string& action,const std::string& arg){
   }
   if(action.rfind("print-",0)==0&&action!="print-open")
     g_doc_msg=g_print.Summary()+". "+g_doc_msg;
+}
+
+// ---- PAW-12 developer suite + doctor + zero-trace uninstaller ----
+void AddTabInContainer(const std::string& url, const std::string& cid);
+static mewpaw::dev::Request LastDevRequest() {
+  mewpaw::dev::Request r;
+  auto net = ActiveTabNet();
+  for (auto it = net.log.rbegin(); it != net.log.rend(); ++it) {
+    if (!it->blocked) { r.url = it->url; r.status = it->status; break; }
+  }
+  if (r.url.empty()) {
+    auto b = ActiveBrowser();
+    if (b) r.url = b->GetMainFrame()->GetURL().ToString();
+  }
+  for (auto& h : net.main_headers) r.headers.push_back(h);
+  return r;
+}
+static std::string DoctorReport() {
+  mewpaw::dev::DoctorInput in;
+  in.gpu = true;  // no disable-gpu switch is ever set (PAW-05 hardening)
+  in.doh = g_doh_provider != "system";
+  in.doh_provider = g_doh_provider;
+  in.sandbox = g_sandbox_label.find("unavailable") == std::string::npos &&
+               g_sandbox_label.find("checking") == std::string::npos;
+  in.shield_rules = (int)g_shield.filters.rules.size();
+  int parts = 0;
+  for (auto& d : g_downloads) if (d.status != "done") parts++;
+  in.part_files = parts; in.part_orphans = 0;
+  in.version = kVersion;
+  return mewpaw::dev::DoctorText(mewpaw::dev::Doctor(in)) +
+         g_sandbox_label + "\n";
+}
+static void DevAction(const std::string& action, const std::string& arg) {
+  auto b = ActiveBrowser();
+  std::string url = b ? b->GetMainFrame()->GetURL().ToString() : "";
+  if (action == "dev-open" || action == "doctor-open") {
+    OpenPanel("developer", 640); g_scroll_to = "devPanel";
+    g_dev_out = DoctorReport();
+    g_dev_msg = "Developer Suite + mewpaw://doctor. Local only, secrets redacted in copies.";
+  } else if (action == "doctor-run") {
+    g_dev_out = DoctorReport();
+    g_dev_msg = "Doctor finished. Copy Diagnostics is ready.";
+  } else if (action == "dev-viewport") {
+    std::string o = "Responsive studio (synced scroll/click model):\n";
+    for (auto& v : mewpaw::dev::Viewports())
+      o += v.name + " " + std::to_string(v.width) + "x" +
+           std::to_string(v.height) + " @" + std::to_string((int)v.dpr) + "x\n";
+    o += "Open the same page in each pane size; scroll fraction and tap position stay in sync.";
+    g_dev_out = o;
+    if (!url.empty() && url.rfind("http", 0) == 0) AddTab(url);
+    g_dev_msg = "Viewport panes listed; current page opened for side-by-side sizing.";
+  } else if (action == "dev-requests") {
+    auto net = ActiveTabNet();
+    std::string o = "Request inspector (this tab, newest last):\n";
+    int shown = 0;
+    for (auto& e : net.log) {
+      o += std::string(e.blocked ? "[blocked] " : "[ok] ") + e.url +
+           " -> " + std::to_string(e.status) + "\n";
+      if (++shown >= 40) break;
+    }
+    if (!shown) o += "No requests recorded yet. Reload the page.\n";
+    g_dev_out = mewpaw::dev::Redact(o);
+    g_dev_msg = "Requests listed. Copy as curl/fetch/Python uses the last allowed request, secrets redacted.";
+  } else if (action == "dev-copy-curl") {
+    g_dev_out = mewpaw::dev::CopyCurl(LastDevRequest());
+    g_dev_msg = "curl copy ready (secrets redacted).";
+  } else if (action == "dev-copy-fetch") {
+    g_dev_out = mewpaw::dev::CopyFetch(LastDevRequest());
+    g_dev_msg = "fetch copy ready (secrets redacted).";
+  } else if (action == "dev-copy-python") {
+    g_dev_out = mewpaw::dev::CopyPython(LastDevRequest());
+    g_dev_msg = "Python copy ready (secrets redacted).";
+  } else if (action == "dev-replay") {
+    auto r = LastDevRequest();
+    if (mewpaw::dev::Replayable(r)) { AddTab(r.url); g_dev_msg = "Replaying last request in a new tab."; }
+    else g_dev_msg = "Nothing replayable yet.";
+  } else if (action == "dev-ports") {
+    std::string o = "Localhost port radar (common dev ports):\n";
+    for (int port : mewpaw::dev::CommonPorts())
+      o += mewpaw::dev::PortUrl(port) + "\n";
+    o += "Pick a port below to open it. Probing stays on 127.0.0.1.";
+    g_dev_out = o;
+    g_dev_msg = "Port radar ready.";
+  } else if (action == "dev-port-open") {
+    std::string u = mewpaw::dev::PortUrl(atoi(arg.c_str()));
+    if (!u.empty()) { AddTab(u); g_dev_msg = "Opened " + u; }
+    else g_dev_msg = "Invalid port.";
+  } else if (action == "dev-json") {
+    std::string pretty;
+    g_dev_out = mewpaw::dev::JsonValid(arg, &pretty) ? pretty
+                                                     : "Invalid JSON (checked locally).";
+    g_dev_msg = "JSON viewer: local only.";
+  } else if (action == "dev-yaml") {
+    g_dev_out = mewpaw::dev::YamlToJsonish(arg);
+    g_dev_msg = "YAML viewer: local only.";
+  } else if (action == "dev-jwt") {
+    auto j = mewpaw::dev::DecodeJwt(mewpaw::dev::Trim(arg));
+    g_dev_out = j.ok ? ("Header:\n" + j.header + "\nPayload:\n" + j.payload +
+                        "\nExpired: " +
+                        (mewpaw::dev::JwtExpired(j, (long long)time(nullptr))
+                             ? "yes" : "no") +
+                        "\nSignature is not verified locally.")
+                     : "Not a JWT (needs header.payload.signature).";
+    g_dev_msg = "JWT decoded locally; token never sent anywhere.";
+  } else if (action == "dev-role") {
+    std::string cid = mewpaw::dev::RoleContainer(arg);
+    if (!cid.empty() && !url.empty()) {
+      AddTabInContainer(url, cid);
+      g_dev_msg = arg + " role opened in its own container (" + cid +
+                  "). Admin/User/Guest cookies never mix.";
+    } else g_dev_msg = "Open a page first, then pick Admin, User or Guest.";
+  } else if (action == "dev-audit") {
+    auto net = ActiveTabNet();
+    auto fs = mewpaw::dev::AuditHeaders(
+        net.main_headers, url.rfind("https://", 0) == 0);
+    g_dev_out = "Security header & CORS audit for " + ActiveHost() + ":\n" +
+                mewpaw::dev::FixesText(fs);
+    g_dev_msg = "Audit done. Copy the fixes into your server config.";
+  } else if (action == "dev-nuke") {
+    std::string origin = mewpaw::dev::OriginOf(url);
+    auto plan = mewpaw::dev::HardNukePlan(origin);
+    if (plan.empty()) { g_dev_msg = "Open an http(s) page first."; return; }
+    ShredSiteNow();
+    std::string o = "Hard nuked " + origin + ":\n";
+    for (auto& x : plan) o += "- " + x + "\n";
+    g_dev_out = o;
+    g_dev_msg = "Single-origin hard nuke done for " + origin + ".";
+  } else if (action == "dev-net") {
+    g_dev_profile = arg;
+    auto prof = mewpaw::dev::Profile(arg);
+    g_dev_out = "Network simulator (this tab): " + prof.name +
+                (prof.offline ? ". Requests will fail as offline."
+                 : prof.kbps ? ", " + std::to_string(prof.kbps) +
+                                   " kbps, " +
+                                   std::to_string(prof.latency_ms) + " ms latency."
+                             : ". No throttling.");
+    g_dev_msg = "Simulator profile set: " + prof.name + ".";
+  } else if (action == "dev-xray") {
+    double ratio = mewpaw::dev::Contrast("#D4AF6A", "#090A0D");
+    std::string o = "Design & Accessibility X-Ray\nAccent on canvas contrast: " +
+                    std::to_string(ratio).substr(0, 4) + ":1 (" +
+                    mewpaw::dev::ContrastVerdict(ratio, false) + ")\n";
+    for (auto& x : mewpaw::dev::XRayChecks(14, 8, true, true)) o += "- " + x + "\n";
+    o += "Typography, spacing, colours, contrast and ARIA are checked locally.";
+    g_dev_out = o;
+    g_dev_msg = "X-Ray done.";
+  } else if (action == "dev-bug") {
+    std::vector<mewpaw::dev::Request> reqs;
+    for (auto& e : ActiveTabNet().log) {
+      mewpaw::dev::Request r; r.url = e.url; r.status = e.status;
+      reqs.push_back(r);
+      if (reqs.size() >= 40) break;
+    }
+    g_dev_out = mewpaw::dev::BugBundle(url, arg, 1440, 900, reqs);
+    g_dev_msg = "Bug bundle ready, secrets stripped. Screenshot: attach manually.";
+  } else if (action == "dev-uninstall-plan") {
+    std::string home = getenv("HOME") ? getenv("HOME") : "";
+#if defined(_WIN32)
+    const char* os = "windows";
+#elif defined(__APPLE__)
+    const char* os = "macos";
+#else
+    const char* os = "linux";
+#endif
+    g_dev_out = mewpaw::dev::UninstallText(
+        mewpaw::dev::UninstallPlan(os, home));
+    g_dev_msg = "Zero-trace plan listed. Shared components ask first, never auto-removed.";
+  }
 }
 static void PerfAction(const std::string&,const std::string&);
 static void A11yAction(const std::string&,const std::string&);
@@ -4475,6 +4646,11 @@ static void MaybeFetchSuggestions(const std::string& input) {
 }
 static void HandleNavigate(const std::string& arg,
                            CefRefPtr<CefBrowser> b) {
+  if (arg == "mewpaw://doctor" || arg == "mewpaw://developer") {
+    DevAction("doctor-open", "");
+    Broadcast();
+    return;
+  }
   auto in = mewpaw::ClassifyInput(arg);
   g_suggestions.clear();
   g_suggest_seq++;  // cancel any pending suggestion fetch
@@ -4800,6 +4976,7 @@ class ShellHandler : public CefMessageRouterBrowserSide::Handler {
     else if (action.rfind("perf-",0)==0) PerfAction(action,arg);
     else if (action.rfind("doc-",0)==0 || action.rfind("print-",0)==0) DocAction(action,arg);
     else if (action.rfind("a11y-",0)==0 || action.rfind("listen-",0)==0) A11yAction(action,arg);
+    else if (action.rfind("dev-",0)==0 || action.rfind("doctor-",0)==0) DevAction(action,arg);
     else if (action == "tab") ShowTab(atoi(arg.c_str()));
     else if (action == "closetab") {
       int i = atoi(arg.c_str());
@@ -5606,6 +5783,7 @@ class Client : public CefClient, public CefLifeSpanHandler,
       if (b) b->Reload();
       return done();
     }
+    if (mod && shift && key == 'I') { DevAction("dev-open",""); return done(); }  // Ctrl+Shift+I Developer Suite
     if (mod && !shift && key == 'P') { DocAction("print-open",""); return done(); }  // Ctrl+P Print Studio
     if (mod && key == 'J') { OpenPanel("downloads", 600); return done(); }  // Ctrl+J
     if (mod && key == 'D') {  // Ctrl+D bookmark

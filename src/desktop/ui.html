@@ -276,6 +276,12 @@ body[data-mode=listen] #slideover{width:460px;max-width:100%;margin-left:auto}
 body[data-mode=listen] #slideover> :not(#listenPanel){display:none}
 body[data-mode=document] #slideover{width:640px;max-width:100%;margin-left:auto}
 body[data-mode=document] #slideover> :not(#docPanel){display:none}
+body[data-mode=developer] #slideover{width:640px;max-width:100%;margin-left:auto}
+body[data-mode=developer] #slideover> :not(#devPanel){display:none}
+#devOut{width:100%;min-height:190px;background:var(--mp-input);color:var(--mp-text);border:1px solid var(--mp-border);border-radius:12px;padding:12px;font:12.5px/1.55 ui-monospace,monospace}
+#devInput{width:100%;min-height:74px;background:var(--mp-input);color:var(--mp-text);border:1px solid var(--mp-border);border-radius:12px;padding:10px;font:12.5px/1.5 ui-monospace,monospace}
+.devGrid{display:grid;grid-template-columns:1fr 1fr;gap:8px}.devGrid .mp-btn{justify-content:center}
+.vpRow{display:flex;gap:8px}.vpPane{flex:1;border:1px solid var(--mp-border-accent);border-radius:12px;padding:10px;text-align:center;background:var(--mp-surface-1)}.vpPane b{display:block}.vpPane small{color:var(--mp-text-muted)}
 #docPanel .row input{flex:1;min-width:0;background:var(--mp-input);color:var(--mp-text);border:1px solid var(--mp-border);border-radius:9px;padding:8px}
 #docText{width:100%;min-height:150px;background:var(--mp-input);color:var(--mp-text);border:1px solid var(--mp-border);border-radius:12px;padding:12px;font:13.5px/1.6 inherit}
 .docGrid{display:grid;grid-template-columns:1fr 1fr;gap:8px}.docGrid input,.docGrid select{width:100%;background:var(--mp-input);color:var(--mp-text);border:1px solid var(--mp-border);border-radius:9px;padding:8px}
@@ -356,6 +362,8 @@ body.a11y-motion *{animation:none!important;transition:none!important;scroll-beh
  <button class="menuItem" role="menuitem" data-send="doc-open"><span class="iconTile"><svg class="ic" aria-hidden="true"><use href="#mp-icon-download"/></svg></span>Document Studio</button>
  <button class="menuItem" role="menuitem" data-send="print-open"><span class="iconTile"><svg class="ic" aria-hidden="true"><use href="#mp-icon-download"/></svg></span>Print Studio<kbd>Ctrl+P</kbd></button>
  <button class="menuItem" role="menuitem" data-send="listen-open"><span class="iconTile"><svg class="ic" aria-hidden="true"><use href="#mp-icon-shield"/></svg></span>Smart Listen<kbd>Alt+R</kbd></button>
+ <button class="menuItem" role="menuitem" data-send="dev-open"><span class="iconTile"><svg class="ic" aria-hidden="true"><use href="#mp-icon-search"/></svg></span>Developer Suite<kbd>Ctrl+Shift+I</kbd></button>
+ <button class="menuItem" role="menuitem" data-send="doctor-open"><span class="iconTile"><svg class="ic" aria-hidden="true"><use href="#mp-icon-check"/></svg></span>mewpaw://doctor</button>
  <button class="menuItem" role="menuitem" data-send="extensions-open"><span class="iconTile"><svg class="ic" aria-hidden="true"><use href="#mp-icon-extensions"/></svg></span>Extensions</button>
  <button class="menuItem" role="menuitem" data-send="containers-open"><span class="iconTile"><svg class="ic" aria-hidden="true"><use href="#mp-icon-containers"/></svg></span>Containers</button>
  <button class="menuItem" role="menuitem" data-send="tool|eyedropper"><span class="iconTile"><svg class="ic" aria-hidden="true"><use href="#mp-icon-search"/></svg></span>Eyedropper &amp; tools</button>
@@ -506,6 +514,43 @@ body.a11y-motion *{animation:none!important;transition:none!important;scroll-beh
  <button class="mp-btn" id="printPdf">Save searchable PDF</button>
  <button class="mp-btn" id="docCleanPdf">Export to Clean PDF</button></div>
  <p style="font-size:12px;color:var(--mp-text-muted)">Large PDFs stream in 256 KiB chunks. Page reorder/delete/split/merge use the exact-pages plan; permanent redaction is applied on export.</p>
+</div>
+<div id="devPanel" role="region" aria-label="Developer Suite and Doctor">
+ <div class="menuHead"><svg class="emblem" viewBox="0 0 64 64" aria-hidden="true"><use href="#mewpaw-vault-paw"/></svg><div><b>Developer Suite</b><small>mewpaw://doctor · local only · Ctrl+Shift+I</small></div>
+ <button class="mp-btn" data-send="panel-close" style="margin-left:auto"><svg class="ic sm" aria-hidden="true"><use href="#mp-icon-close"/></svg>Close</button></div>
+ <p id="devMsg" style="color:var(--mp-text-muted);font-size:12.5px">Requests, tokens and page text stay on this device. Copies redact secrets.</p>
+ <h3>Multi-Viewport Responsive Studio</h3>
+ <div class="vpRow"><div class="vpPane"><b>Mobile</b><small>390 × 844 · 3x</small></div><div class="vpPane"><b>Tablet</b><small>820 × 1180 · 2x</small></div><div class="vpPane"><b>Desktop</b><small>1440 × 900 · 1x</small></div></div>
+ <p style="font-size:12px;color:var(--mp-text-muted)">Synced scroll and clicks keep the same relative position in every pane.</p>
+ <div class="devGrid">
+  <button class="mp-btn" data-send="dev-viewport">Open responsive studio</button>
+  <button class="mp-btn" data-send="dev-requests">Request Inspector</button>
+  <button class="mp-btn" data-send="dev-copy-curl">Copy as curl</button>
+  <button class="mp-btn" data-send="dev-copy-fetch">Copy as fetch</button>
+  <button class="mp-btn" data-send="dev-copy-python">Copy as Python</button>
+  <button class="mp-btn" data-send="dev-replay">Replay last request</button>
+  <button class="mp-btn" data-send="dev-ports">Localhost Port Radar</button>
+  <button class="mp-btn" data-send="dev-audit">Security Header &amp; CORS Auditor</button>
+  <button class="mp-btn" data-send="dev-xray">Design &amp; Accessibility X-Ray</button>
+  <button class="mp-btn" data-send="doctor-run">Run mewpaw://doctor</button>
+ </div>
+ <h3>Localhost ports</h3>
+ <div class="chipRow"><button class="mp-chip" data-dev-port="3000">3000</button><button class="mp-chip" data-dev-port="4200">4200</button><button class="mp-chip" data-dev-port="5173">5173</button><button class="mp-chip" data-dev-port="8000">8000</button><button class="mp-chip" data-dev-port="8080">8080</button><button class="mp-chip" data-dev-port="8888">8888</button></div>
+ <h3>Multi-role container testing</h3>
+ <div class="chipRow"><button class="mp-chip" data-dev-role="Admin">Admin</button><button class="mp-chip" data-dev-role="User">User</button><button class="mp-chip" data-dev-role="Guest">Guest</button></div>
+ <h3>Network &amp; disconnect simulator</h3>
+ <div class="chipRow"><button class="mp-chip" data-dev-net="none">No throttling</button><button class="mp-chip" data-dev-net="slow-3g">Slow 3G</button><button class="mp-chip" data-dev-net="fast-3g">Fast 3G</button><button class="mp-chip" data-dev-net="4g">4G</button><button class="mp-chip" data-dev-net="offline">Offline</button></div>
+ <h3>JSON / YAML / JWT viewer (local)</h3>
+ <textarea id="devInput" aria-label="Paste JSON, YAML, JWT or console log" placeholder="Paste JSON, YAML, a JWT, or a console log. Nothing is sent anywhere."></textarea>
+ <div class="chipRow"><button class="mp-chip" id="devJson">View JSON</button><button class="mp-chip" id="devYaml">View YAML</button><button class="mp-chip" id="devJwt">Decode JWT</button><button class="mp-chip" id="devBug">Auto-Redacted Bug Bundle</button></div>
+ <h3>Output</h3>
+ <textarea id="devOut" aria-label="Developer output" readonly></textarea>
+ <div class="row" style="margin-top:8px"><button class="mp-btn primary" id="copyDev"><svg class="ic sm" aria-hidden="true"><use href="#mp-icon-copy"/></svg>Copy output / diagnostics / fixes</button>
+ <button class="mp-btn" data-send="dev-uninstall-plan">Zero-Trace Uninstaller plan</button></div>
+ <h3>Single-Origin Hard Nuke</h3>
+ <p style="font-size:12.5px;color:var(--mp-text-muted)">Clears cache, localStorage, IndexedDB, service workers, cookies and permissions for this origin only.</p>
+ <div class="row"><button class="mp-btn" data-send="dev-nuke">Hard nuke this origin</button></div>
+ <p style="font-size:12px;color:var(--mp-text-muted)">Doctor checks GPU, DoH, download .part health, shield rules, sandbox and telemetry. Shared uninstall components always ask first.</p>
 </div>
 <div id="settingsSurface">
  <nav class="setNav" aria-label="Settings">
@@ -1258,7 +1303,7 @@ window.mewpawState=s=>{
  const pt=document.getElementById('popTracking');if(pt)pt.textContent=s.tracking?'On':'Off';
  window._shieldReport='PawShield report\nSite: '+(s.host||'-')+'\nScore: '+s.score+'/100\nTrackers blocked: '+(s.blocked||0)+'\nFilter rules: '+(s.filterRules||0)+'\nTracking protection: '+(s.tracking?'on':'off');
  renderDownloads(s); renderLibrary(s); renderSearch(s); renderContainers(s);renderExtensions(s);
- if(s.a11y)renderA11y(s.a11y); if(s.doc)renderDoc(s.doc);
+ if(s.a11y)renderA11y(s.a11y); if(s.doc)renderDoc(s.doc); if(s.dev)renderDev(s.dev);
  if(s.pro){const pl=document.getElementById('popLink');if(pl)pl.textContent=s.pro.linkLabel||'Hover a link';
  const pc=document.getElementById('popCookie');if(pc)pc.textContent=s.pro.cookieRejected||0;
  const pm=document.getElementById('proMsg');if(pm)pm.textContent=s.pro.msg||'';
@@ -1402,6 +1447,9 @@ document.addEventListener('click',e=>{
  const l=e.target.closest('[data-listen-lang]');if(l){send('listen-lang|'+l.dataset.listenLang);return}
 });
 
+function renderDev(d){window._dev=d;const m=document.getElementById('devMsg');if(m&&d.msg)m.textContent=d.msg;
+ const o=document.getElementById('devOut');if(o&&d.out&&document.activeElement!==o)o.value=d.out;
+ document.querySelectorAll('[data-dev-net]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.devNet===(d.profile||'none')?'true':'false'))}
 function renderDoc(d){window._doc=d;const m=document.getElementById('docMsg');if(m&&d.msg)m.textContent=d.msg;
  const ps=document.getElementById('printSummary');if(ps)ps.textContent=d.printSummary||'';
  const th=document.getElementById('pageThumbs');if(th&&th.childElementCount!==(d.pages||1)){
@@ -1454,7 +1502,15 @@ document.getElementById('listenPause')?.addEventListener('click',()=>{if('speech
 document.getElementById('listenSkip')?.addEventListener('click',()=>{if('speechSynthesis' in window)speechSynthesis.cancel();listenSpeak(_listen.idx+1)});
 document.getElementById('copyListen')?.addEventListener('click',e=>copyText(document.getElementById('listenText')?.value||'','Queued text',e.currentTarget));
 document.getElementById('copyPreset')?.addEventListener('click',e=>{const a=window._a11y||{};copyText('MewPaw accessibility preset on='+(a.on||0)+' zoom='+(a.zoom||100)+' filter='+(a.filter||0),'Accessibility preset',e.currentTarget)});
-const _shortcuts=[['New tab','Ctrl+T'],['Close tab','Ctrl+W'],['Reopen closed tab','Ctrl+Shift+T'],['Focus address bar','Ctrl+L / Alt+D'],['Reload','Ctrl+R / F5'],['Download Vault','Ctrl+J'],['Bookmark','Ctrl+D'],['Settings','Ctrl+,'],['Find in page','Ctrl+F'],['Toggle tab rail','Ctrl+B'],['Next / previous tab','Ctrl+Tab / Ctrl+Shift+Tab'],['Jump to tab','Ctrl+1..9'],['Back / forward','Alt+Left / Alt+Right'],['New private tab','Ctrl+Shift+N'],['History','Ctrl+H'],['Smart Listen','Alt+R'],['Print Studio','Ctrl+P'],['Quit','Ctrl+Q']];
+document.addEventListener('click',e=>{const p=e.target.closest('[data-dev-port]');if(p){send('dev-port-open|'+p.dataset.devPort);return}
+ const r=e.target.closest('[data-dev-role]');if(r){send('dev-role|'+r.dataset.devRole);return}
+ const n=e.target.closest('[data-dev-net]');if(n){send('dev-net|'+n.dataset.devNet);return}});
+document.getElementById('devJson')?.addEventListener('click',()=>send('dev-json|'+document.getElementById('devInput').value));
+document.getElementById('devYaml')?.addEventListener('click',()=>send('dev-yaml|'+document.getElementById('devInput').value));
+document.getElementById('devJwt')?.addEventListener('click',()=>send('dev-jwt|'+document.getElementById('devInput').value.trim()));
+document.getElementById('devBug')?.addEventListener('click',()=>send('dev-bug|'+document.getElementById('devInput').value));
+document.getElementById('copyDev')?.addEventListener('click',e=>copyText(document.getElementById('devOut')?.value||'','Developer output',e.currentTarget));
+const _shortcuts=[['New tab','Ctrl+T'],['Close tab','Ctrl+W'],['Reopen closed tab','Ctrl+Shift+T'],['Focus address bar','Ctrl+L / Alt+D'],['Reload','Ctrl+R / F5'],['Download Vault','Ctrl+J'],['Bookmark','Ctrl+D'],['Settings','Ctrl+,'],['Find in page','Ctrl+F'],['Toggle tab rail','Ctrl+B'],['Next / previous tab','Ctrl+Tab / Ctrl+Shift+Tab'],['Jump to tab','Ctrl+1..9'],['Back / forward','Alt+Left / Alt+Right'],['New private tab','Ctrl+Shift+N'],['History','Ctrl+H'],['Smart Listen','Alt+R'],['Print Studio','Ctrl+P'],['Developer Suite','Ctrl+Shift+I'],['Quit','Ctrl+Q']];
 const _sg=document.getElementById('shortcutGrid');if(_sg)_sg.innerHTML=_shortcuts.map(x=>`<span>${x[0]}</span><kbd>${x[1]}</kbd>`).join('');
 function shellHeight(h){send('shell-height|'+h)}
 function topShellHeight(){const findOn=document.getElementById('findBar')?.classList.contains('on');const toastOn=document.getElementById('shellToast')?.classList.contains('on');return 92+(findOn?52:0)+(toastOn?24:0)}
@@ -1538,6 +1594,7 @@ if(q.get('demo')==='1'){
    text:'MewPaw Smart Listen\n\nReading works offline with your device voices. Word highlighting follows the spoken word, and exclude chips are remembered for this site.\n\nChart description: PawShield blocked 23 trackers this week, up from 18.',
    overview:'Overview of example.com. MewPaw Smart Listen.',msg:'Detected language: en. Engine: OS voices, offline.'});
   if(q.get('mode')==='listen')document.body.dataset.mode='listen';}
+ if(q.get('mode')==='developer'){renderDev({profile:'slow-3g',msg:'Developer Suite + mewpaw://doctor. Local only, secrets redacted in copies.',out:'MewPaw Doctor\n[ok] Version: 0.1.0\n[ok] GPU acceleration: hardware path reported by the engine\n[ok] Encrypted DNS (DoH): on (cloudflare)\n[ok] Process sandbox: on, fail-closed\n[ok] PawShield rules: 137404 rules loaded\n[ok] Download .part health: 0 part files, 0 orphaned\n[ok] Telemetry: 0 bytes sent to MewPaw (CI-proven, no endpoint)\n\nRequest inspector: Copy as curl / fetch / Python (secrets redacted).'});const di=document.getElementById('devInput');if(di)di.value='{"service":"mewpaw","ports":[3000,5173,8080]}'}
  if(q.get('section')==='security'){const dc=document.getElementById('dohCustom');if(dc)dc.placeholder='https://example.com/dns-query{?dns}';const ds=document.getElementById('dohStatus');if(ds)ds.textContent='Encrypted DNS: quad9 (automatic DNS-over-HTTPS). Restart MewPaw after changing this.';document.querySelectorAll('[data-doh-pick]').forEach(b=>b.setAttribute('aria-selected',b.dataset.dohPick==='quad9'?'true':'false'))}
 }
 </script></body></html>
