@@ -81,8 +81,14 @@ target_link_libraries(mewpaw_crypto_lib PUBLIC Threads::Threads)
 if(WIN32)
   target_link_libraries(mewpaw_crypto_lib PUBLIC advapi32)
 endif()
+# PAW-03 shared download core: one portable C++17 library linked by
+# the desktop shell (Android via NDK/JNI, iOS as static code).
+add_library(mewpaw_dl_core INTERFACE)
+target_include_directories(mewpaw_dl_core INTERFACE
+  ${CMAKE_CURRENT_SOURCE_DIR}/../core/downloader)
+target_compile_features(mewpaw_dl_core INTERFACE cxx_std_17)
 add_executable(mewpaw main.cc)
-target_link_libraries(mewpaw mewpaw_crypto_lib)
+target_link_libraries(mewpaw mewpaw_crypto_lib mewpaw_dl_core)
 target_include_directories(mewpaw PRIVATE ${CEF_ROOT})
 target_compile_definitions(mewpaw PRIVATE ${CEF_COMPILER_DEFINES})
 target_compile_options(mewpaw PRIVATE ${CEF_COMPILER_FLAGS}
@@ -93,13 +99,14 @@ if(APPLE)
   # below); linking libcef.so here was the macOS build #1 failure.
   target_link_libraries(mewpaw libcef_dll_wrapper
     "${CEF_BINARY_DIR_RELEASE}/Chromium Embedded Framework.framework/Chromium Embedded Framework"
-    ${CEF_STANDARD_LIBS})
+    ${CEF_STANDARD_LIBS}
+    "-framework SystemConfiguration")
   set_target_properties(mewpaw PROPERTIES
     BUILD_RPATH "@executable_path/../Frameworks"
     INSTALL_RPATH "@executable_path/../Frameworks"
     MACOSX_RPATH TRUE)
 elseif(WIN32)
-  target_link_libraries(mewpaw libcef_dll_wrapper ${CEF_LIB_RELEASE} ${CEF_STANDARD_LIBS} winmm ws2_32)
+  target_link_libraries(mewpaw libcef_dll_wrapper ${CEF_LIB_RELEASE} ${CEF_STANDARD_LIBS} winmm ws2_32 iphlpapi)
   # Production process sandbox: link the engine sandbox library so
   # renderer processes run restricted. Without it the app fails
   # closed at startup (labelled) rather than running unsandboxed.
@@ -244,4 +251,21 @@ if(_MEWPAW_OPTIONAL_ASSETS)
       ${_MEWPAW_OPTIONAL_ASSETS}
       $<TARGET_FILE_DIR:mewpaw>
     COMMENT "Copying MewPaw logo/sounds beside the executable")
+endif()
+
+# PAW-03 download-core tests in ctest: real local HTTP server
+# (206/200/ETag/drop/expired/crash-reconcile/SHA-256/work-stealing).
+enable_testing()
+add_executable(dl_core_test
+  ${CMAKE_CURRENT_SOURCE_DIR}/../core/downloader/tests/dl_core_test.cc)
+target_link_libraries(dl_core_test mewpaw_dl_core)
+if(WIN32)
+  target_link_libraries(dl_core_test ws2_32)
+endif()
+add_test(NAME dl_core_unit COMMAND dl_core_test --unit ${CMAKE_CURRENT_BINARY_DIR})
+find_package(Python3 COMPONENTS Interpreter)
+if(Python3_FOUND)
+  add_test(NAME dl_core_http
+    COMMAND Python3::Interpreter
+      ${CMAKE_CURRENT_SOURCE_DIR}/../core/downloader/tests/dl_core_http_test.py)
 endif()

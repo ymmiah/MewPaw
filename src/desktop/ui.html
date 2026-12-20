@@ -507,9 +507,10 @@ body[data-mode=tools] #slideover{width:560px;max-width:100%;margin-left:auto}
  </div>
  <div class="vault" id="downloadsBox">
   <h4><svg class="ic" aria-hidden="true"><use href="#mp-icon-download"/></svg> Downloads</h4>
-  <p>Segmented multi-connection, pause/resume across restarts, queue of 2, categories, SHA-256 + PawShield quarantine verdict before release.</p>
+  <p>Turbo multi-stream (4–16) with work-stealing, pause/resume from the exact byte across restarts, smart queue, speed caps, SHA-256 + PawShield quarantine verdict before release.</p>
   <div class="row"><input id="dlUrl" placeholder="Paste a download address…" style="flex:2">
-  <button class="act primary" onclick="dlAdd()">Download</button></div>
+  <button class="act primary" id="dlAddBtn">Download</button>
+  <button class="act" data-send="dl-grab-page" title="Grab direct files (PDFs, ISOs, datasets, media) linked on this page">Grab files from page</button></div>
 <div class="dlTools">
    <div class="row"><input id="dlSearch" placeholder="Search downloads…" oninput="renderDownloads(window._state||{})">
    <select id="dlFilter" onchange="window._dlSeg=this.value;renderDownloads(window._state||{})"><option value="">All states</option><option value="active">active</option><option>downloading</option><option>queued</option><option>paused</option><option>scheduled</option><option>quarantine</option><option>done</option><option>error</option></select>
@@ -529,10 +530,12 @@ body[data-mode=tools] #slideover{width:560px;max-width:100%;margin-left:auto}
   <div id="dlFooter"><span>All files checked in quarantine before release</span><button data-send="dl-bulk|clear-done">Clear completed</button></div>
   <p id="dlMsg"></p>
   <h3>Speed &amp; schedule</h3>
-  <div class="row"><input id="dlSpeed" type="number" min="0" placeholder="Limit KB/s (0 = none)">
+  <div class="row"><input id="dlSpeed" type="number" min="0" placeholder="Global limit KB/s (0 = none)">
   <input id="dlFrom" type="number" min="-1" max="23" placeholder="From hour">
   <input id="dlTo" type="number" min="-1" max="23" placeholder="To hour"></div>
-  <button class="act" style="width:100%" onclick="dlSettings()">Save download settings</button>
+  <div class="row"><label class="dlCheck"><input id="dlWifiOnly" type="checkbox"> Wi-Fi only (queue waits until this computer is on Wi-Fi)</label>
+  <input id="dlParallel" type="number" min="1" max="8" placeholder="Parallel downloads"></div>
+  <button class="act" style="width:100%" id="dlSettingsBtn">Save download settings</button>
   <button class="act" style="width:100%" id="videoToggleBtn" onclick="send(window._videoPopup?'video-off-global':'video-on')"></button>
  </div>
  <div class="vault" id="libraryBox">
@@ -759,7 +762,15 @@ const fmtEta=(d,speed)=>{if(!speed||d.total<=d.done)return '';const sec=Math.cei
 const dlStatusLabel=d=>({downloading:'Downloading',queued:'Queued',scheduled:'Scheduled',paused:'Paused',quarantine:'In quarantine',done:'Completed',error:'Needs attention'}[d.status]||d.status);
 function dlAdd(){const u=document.getElementById('dlUrl').value.trim();if(u)send('dl-add|'+enc(u));document.getElementById('dlUrl').value=''}
 function dlSettings(){const g=id=>enc(document.getElementById(id).value||'-1');
- send('dl-settings|'+[enc(document.getElementById('dlSpeed').value||'0'),g('dlFrom'),g('dlTo')].join('|'))}
+ send('dl-settings|'+[enc(document.getElementById('dlSpeed').value||'0'),g('dlFrom'),g('dlTo'),
+  document.getElementById('dlWifiOnly').checked?'1':'0',
+  enc(document.getElementById('dlParallel').value||'2')].join('|'))}
+function dlRefreshLink(id){const el=document.getElementById('fresh-'+id);
+ if(el&&el.value.trim())send('dl-refresh-link|'+enc(id)+'|'+enc(el.value.trim()))}
+function dlCap(id){const el=document.getElementById('cap-'+id);
+ if(el)send('dl-cap|'+enc(id)+'|'+enc(el.value||'0'))}
+document.getElementById('dlAddBtn').addEventListener('click',dlAdd);
+document.getElementById('dlSettingsBtn').addEventListener('click',dlSettings);
 const fmtB=n=>n<1024?n+' B':n<1048576?(n/1024).toFixed(1)+' KB':n<1073741824?(n/1048576).toFixed(1)+' MB':(n/1073741824).toFixed(2)+' GB';
 function renderDownloads(s){
  window._state=s;
@@ -769,6 +780,10 @@ function renderDownloads(s){
  vt.innerHTML=icon('video','ic sm')+(s.videoPopup?' Video popup ON — tap to turn off everywhere':' Video popup OFF — tap to turn on');
  const cr=document.getElementById('dlCatRules');
  if(cr&&document.activeElement!==cr&&s.dlCatRules)cr.value=s.dlCatRules;
+ const wifi=document.getElementById('dlWifiOnly');
+ if(wifi&&document.activeElement!==wifi)wifi.checked=!!s.dlWifiOnly;
+ const par=document.getElementById('dlParallel');
+ if(par&&document.activeElement!==par&&s.dlMaxParallel)par.value=s.dlMaxParallel;
  if(s.dlExport){const ta=document.getElementById('dlImport');ta.value=s.dlExport;
   document.getElementById('dlMsg').textContent='Exported list is in the import box — copy it anywhere.'}
  let list=[...(s.downloads||[])];
@@ -811,7 +826,7 @@ function renderDownloads(s){
   btns+=`<button class="del" data-send="dl-cancel|${esc(enc(d.id))}">${icon('close','ic sm')}Cancel</button>`;
   const speed=dlSpeedSmooth(d);const eta=fmtEta(d,speed);
   return `<div class="dlItem"><div class="dlHead"><b title="${esc(d.name)}">${icon(catIcon(d.category),'ic sm')}${esc(d.name)}</b><span class="dlStatus ${esc(d.status)}"><i></i>${esc(dlStatusLabel(d))}</span></div>
-   <small class="dlMeta">${fmtB(d.done)}${d.total>0?' / '+fmtB(d.total)+' · '+pct+'%':''}${speed?' · '+fmtB(Math.round(speed))+'/s':''}${eta?' · <span class="eta">'+eta+'</span>':''}${d.streams>1?' · '+d.streams+' parallel segments':''}</small>
+   <small class="dlMeta">${fmtB(d.done)}${d.total>0?' / '+fmtB(d.total)+' · '+pct+'%':''}${speed?' · '+fmtB(Math.round(speed))+'/s':''}${eta?' · <span class="eta">'+eta+'</span>':''}${d.streams>1?' · '+d.streams+' streams':''}${d.capKbps?' · cap '+d.capKbps+' KB/s':''}</small>
    <div class="dlBar" role="progressbar" aria-label="Download progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><i style="width:${pct}%"></i></div>
    <div class="dlBadges">${d.rangeOk?'<span class="mp-badge">Range 206 Verified</span>':''}${d.etag?'<span class="mp-badge">ETag Locked</span>':''}${d.sha256?'<span class="mp-badge">SHA-256</span>':''}</div>
    ${['paused','error'].includes(d.status)?`<div class="resumeLine">Resumes from ${fmtB(d.done)} — zero restart</div>`:''}
@@ -819,11 +834,12 @@ function renderDownloads(s){
    ${d.error?`<small>${esc(d.error)}</small><button data-copy="${esc(d.error)}" data-copy-label="Error">${icon('copy','ic sm')}Copy error</button>`:''}
    ${d.status==='done'?`<small>Saved: ${esc(d.path)}</small>`:''}
    <details class="dlDetails" data-dl-details="${esc(d.id)}"><summary>Details / Mirrors</summary>
-    <small>${esc(d.category)}${d.mirrors?' · '+d.mirrors+' mirror'+(d.mirrors>1?'s':''):''} · exact resume offset ${Number(d.done||0).toLocaleString('en-GB')} bytes</small>
+    <small>${esc(d.category)}${d.mirrors?' · '+d.mirrors+' mirror'+(d.mirrors>1?'s':''):''}${d.streams>1?' · '+d.streams+' streams':''} · exact resume offset ${Number(d.done||0).toLocaleString('en-GB')} bytes</small>
     <small title="${esc(d.url||'')}">${esc(d.url||'')}</small>
     ${d.expired?`<div class="row"><input id="fresh-${esc(d.id)}" placeholder="Paste a fresh link — downloaded bytes are kept"><button data-fresh="${esc(d.id)}">${icon('resume','ic sm')}Resume with fresh link</button></div>`:''}
+    ${d.expired&&d.pageUrl?`<div class="row"><button data-send="dl-reopen-source|${esc(enc(d.id))}">${icon('globe','ic sm')}Re-open source page</button></div>`:''}
     ${d.status!=='done'?`<div class="row"><input id="mirror-${esc(d.id)}" placeholder="Mirror address (fallback)"><button data-mirror="${esc(d.id)}">${icon('mirror','ic sm')}Add mirror</button></div>`:''}
-    ${d.status!=='done'&&d.capKbps!==undefined?`<div class="row"><input id="cap-${esc(d.id)}" type="number" min="0" placeholder="Speed cap KB/s (0 = none)"><button data-cap="${esc(d.id)}">${icon('check','ic sm')}Set cap</button></div>`:''}
+    ${d.status!=='done'?`<div class="row"><input id="cap-${esc(d.id)}" type="number" min="0" placeholder="Speed cap KB/s (0 = none)"><button data-cap="${esc(d.id)}">${icon('check','ic sm')}Set cap</button></div>`:''}
    </details>
    <div class="row">${btns}</div></div>`}).join('')
   :'<p class="dlEmpty">No downloads here yet. Paste an address above, or downloads you start will appear in this drawer.</p>';
@@ -1069,8 +1085,8 @@ document.addEventListener('click',e=>{
  if(el.dataset.send!==undefined){send(el.dataset.send);return;}
  if(el.dataset.copy!==undefined){copyText(el.dataset.copy,el.dataset.copyLabel||'Text',el);return;}
  if(el.dataset.mirror!==undefined){dlMirror(el.dataset.mirror);return;}
- if(el.dataset.fresh!==undefined){const i=document.getElementById('fresh-'+el.dataset.fresh);if(i&&i.value.trim())send('dl-refresh-link|'+enc(el.dataset.fresh)+'|'+enc(i.value.trim()));return;}
- if(el.dataset.cap!==undefined){const i=document.getElementById('cap-'+el.dataset.cap);if(i)send('dl-cap|'+enc(el.dataset.cap)+'|'+enc(i.value||'0'));return;}
+ if(el.dataset.fresh!==undefined){dlRefreshLink(el.dataset.fresh);return;}
+ if(el.dataset.cap!==undefined){dlCap(el.dataset.cap);return;}
  if(el.dataset.sug!==undefined){const it=(window._sug||[])[Number(el.dataset.sug)];if(it)send('navigate|'+it.url);return;}
  if(el.dataset.bmMove!==undefined){send('lib-bookmark-move|'+el.dataset.bmMove+'|'+enc(document.getElementById('libFolder')?.value||'Bookmarks'));return;}
 });

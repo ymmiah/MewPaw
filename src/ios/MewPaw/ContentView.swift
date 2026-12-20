@@ -91,7 +91,10 @@ struct ContentView: View {
             bottomBar
         }
         .background(theme.bg)
-        .onAppear { restoreSession() }
+        .onAppear {
+            restoreSession()
+            DownloadCore.shared.onNote = { downloadNote = $0 }
+        }
         .onChange(of: address) { newValue in
             if addressFocused { maybeFetchSuggestions(newValue) }
         }
@@ -866,15 +869,37 @@ struct WebViewRepresentable: UIViewRepresentable {
                       decideDestinationUsing response: URLResponse,
                       suggestedFilename: String,
                       completionHandler: @escaping (URL?) -> Void) {
-            // Quarantine first; verdict shown before any release.
+            let safe = suggestedFilename.replacingOccurrences(
+                of: "[^A-Za-z0-9._-]", with: "_", options: .regularExpression)
+            // HTTP(S) downloads go through DownloadCore so pause/resume,
+            // Range validation and background URLSession stay in charge.
+            if let url = response.url,
+               let scheme = url.scheme?.lowercased(),
+               scheme == "http" || scheme == "https" {
+                completionHandler(nil)
+                DownloadCore.shared.start(url: url, name: safe.isEmpty ? "download.bin" : safe)
+                parent.onDownload("Downloading \(safe) with resume support.")
+                return
+            }
+            // blob:/data: cannot be re-fetched; keep them in quarantine
+            // under a unique name so an existing file is never overwritten.
             let dir = FileManager.default.urls(for: .documentDirectory,
                                                in: .userDomainMask)[0]
                 .appendingPathComponent("quarantine", isDirectory: true)
             try? FileManager.default.createDirectory(at: dir,
                                                      withIntermediateDirectories: true)
-            let safe = suggestedFilename.replacingOccurrences(
-                of: "[^A-Za-z0-9._-]", with: "_", options: .regularExpression)
-            completionHandler(dir.appendingPathComponent(safe))
+            var candidate = safe.isEmpty ? "download.bin" : safe
+            var n = 2
+            while FileManager.default.fileExists(
+                atPath: dir.appendingPathComponent(candidate).path) {
+                let ext = (candidate as NSString).pathExtension
+                let stem = ((safe.isEmpty ? "download.bin" : safe) as NSString)
+                    .deletingPathExtension
+                candidate = ext.isEmpty ? "\(stem) (\(n))" : "\(stem) (\(n)).\(ext)"
+                n += 1
+                if n > 1000 { break }
+            }
+            completionHandler(dir.appendingPathComponent(candidate))
         }
 
         func downloadDidFinish(_ download: WKDownload) {

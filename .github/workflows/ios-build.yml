@@ -3,7 +3,7 @@ permissions:
   contents: read
 on:
   push:
-    paths: ["src/ios/**", "src/design/**", ".github/workflows/ios-build.yml"]
+    paths: ["src/ios/**", "src/core/downloader/**", "src/design/**", ".github/workflows/ios-build.yml"]
   workflow_dispatch:
 jobs:
   build:

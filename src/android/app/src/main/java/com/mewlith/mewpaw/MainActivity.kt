@@ -2,9 +2,12 @@ package com.mewlith.mewpaw
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -158,6 +161,25 @@ class MainActivity : Activity() {
         }
         applyTheme()
         updateStar()
+        val filter = IntentFilter(DownloadService.ACTION_QUARANTINE)
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(quarantineReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            registerReceiver(quarantineReceiver, filter)
+        }
+    }
+
+    private val quarantineReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            val path = intent?.getStringExtra(DownloadService.EXTRA_PATH) ?: return
+            val file = File(path)
+            if (file.exists()) showQuarantineVerdict(file)
+        }
+    }
+
+    override fun onDestroy() {
+        try { unregisterReceiver(quarantineReceiver) } catch (_: Exception) {}
+        super.onDestroy()
     }
 
     override fun onPause() {
@@ -540,7 +562,15 @@ class MainActivity : Activity() {
         w.webChromeClient = object : WebChromeClient() {
             override fun onPermissionRequest(request: PermissionRequest) = request.deny()
         }
-        w.setDownloadListener { downloadUrl, _, _, mime, _ -> downloadToQuarantine(downloadUrl, mime) }
+        w.setDownloadListener { downloadUrl, _, contentDisposition, mime, _ ->
+                // PAW-03: one entry path. WorkManager starts the
+                // foreground service and waits until the transfer ends.
+                val name = android.webkit.URLUtil.guessFileName(
+                    downloadUrl, contentDisposition, mime)
+                val cookie = CookieManager.getInstance().getCookie(downloadUrl) ?: ""
+                DownloadWorker.enqueue(this, downloadUrl, name, wifiOnly = false, cookie = cookie)
+                toast("Downloading $name — pause/resume from the notification")
+            }
         applySilk(w)
         tabs.add(Tab(w, isPrivate, containerId))
         current = tabs.lastIndex
@@ -2206,10 +2236,58 @@ class MainActivity : Activity() {
 
     private fun showDownloads() {
         val dir = File(filesDir, "quarantine")
-        val files = dir.listFiles()?.map { it.name }?.toTypedArray() ?: emptyArray()
+        val files = dir.listFiles()?.filter { it.isFile } ?: emptyList()
+        if (files.isEmpty()) {
+            AlertDialog.Builder(this).setTitle("Quarantine")
+                .setMessage("No held downloads.")
+                .setPositiveButton("OK", null).show()
+            return
+        }
         AlertDialog.Builder(this).setTitle("Quarantine")
-            .setMessage(if (files.isEmpty()) "No held downloads." else files.joinToString("\n"))
-            .setPositiveButton("OK", null).show()
+            .setItems(files.map { it.name }.toTypedArray()) { _, which ->
+                showQuarantineVerdict(files[which])
+            }
+            .setNegativeButton("Close", null).show()
+    }
+
+    private fun showQuarantineVerdict(file: File) {
+        thread {
+            try {
+                val digest = MessageDigest.getInstance("SHA-256")
+                var head = ByteArray(0)
+                file.inputStream().use { input ->
+                    val buf = ByteArray(256 * 1024)
+                    var first = true
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        if (first) { head = buf.copyOf(minOf(n, 8192)); first = false }
+                        digest.update(buf, 0, n)
+                    }
+                }
+                val sha = digest.digest().joinToString("") { "%02x".format(it) }
+                val finding = try { DlCore.nativeMagicFinding(file.name, head) } catch (_: Exception) { "" }
+                val verdict = if (finding.isEmpty()) PawShield.downloadVerdict(file.name, head) else finding
+                runOnUiThread {
+                    AlertDialog.Builder(this).setTitle("Download checked")
+                        .setMessage("${file.name}\nVerdict: $verdict\nSHA-256: $sha\n" +
+                            "Publisher signature: not verified (labelled).")
+                        .setPositiveButton("Release") { _, _ ->
+                            val outDir = getExternalFilesDir(null) ?: filesDir
+                            val outName = DownloadStore.uniqueName(outDir, file.name)
+                            val out = File(outDir, outName)
+                            file.copyTo(out, overwrite = false)
+                            file.delete()
+                            toast("Saved to ${out.name}")
+                        }
+                        .setNegativeButton("Delete") { _, _ -> file.delete() }
+                        .setNeutralButton("Keep in quarantine", null).show()
+                }
+            } catch (e: Exception) {
+                logError("quarantine: ${e.message}")
+                runOnUiThread { toast("Could not check ${file.name}") }
+            }
+        }
     }
 
     // ---- Vault: AES-GCM key in keystore, biometric unlock ----

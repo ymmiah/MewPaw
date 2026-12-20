@@ -14,6 +14,12 @@ on:
   push:
     paths:
       - "src/desktop/**"
+      - "src/core/downloader/**"
+      - ".github/workflows/macos-build.yml"
+  pull_request:
+    paths:
+      - "src/desktop/**"
+      - "src/core/downloader/**"
       - ".github/workflows/macos-build.yml"
 
 env:
@@ -104,6 +110,9 @@ jobs:
       - name: Build Release
         timeout-minutes: 20
         run: cmake --build build/desktop --parallel 3
+
+      - name: Run download-core ctest
+        run: ctest --test-dir build/desktop --output-on-failure
 
       - name: Stage app bundle
         run: |

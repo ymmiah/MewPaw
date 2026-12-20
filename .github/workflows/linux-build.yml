@@ -8,6 +8,13 @@ on:
   push:
     paths:
       - "src/desktop/**"
+      - "src/core/downloader/**"
+      - "packaging/**"
+      - ".github/workflows/linux-build.yml"
+  pull_request:
+    paths:
+      - "src/desktop/**"
+      - "src/core/downloader/**"
       - "packaging/**"
       - ".github/workflows/linux-build.yml"
 
@@ -73,6 +80,9 @@ jobs:
           cmake -S src/desktop -B build/desktop \
             "-DCEF_ROOT=$PWD/cef-spike/cef" -DCMAKE_BUILD_TYPE=Release
           cmake --build build/desktop --parallel 3
+
+      - name: Run download-core ctest
+        run: ctest --test-dir build/desktop --output-on-failure
 
       - name: Stage
         run: |
