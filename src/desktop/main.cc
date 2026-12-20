@@ -1498,7 +1498,8 @@ static void DocAction(const std::string& action,const std::string& arg){
       b->GetMainFrame()->GetURL(),0);
     g_doc_msg="Removed "+arg+" block from print preview.";
   } else if(action=="print-hardware"){
-    if(b) b->GetHost()->Print(); g_doc_msg="Sent to system print dialog: "+g_print.Summary();
+    if(b) b->GetHost()->Print();
+    g_doc_msg="Sent to system print dialog: "+g_print.Summary();
   } else if(action=="print-pdf"){
     if(b){ CefPdfPrintSettings st; st.display_header_footer=!g_print.strip_headers;
       st.print_background=!g_print.ink_saver;
