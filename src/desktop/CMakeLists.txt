@@ -287,3 +287,10 @@ endif()
 add_executable(security_core_test
   ${CMAKE_CURRENT_SOURCE_DIR}/../core/security/tests/security_core_test.cc)
 add_test(NAME security_core COMMAND security_core_test)
+
+# PAW-09 accessibility + Smart Listen core tests in ctest
+# (20-point prefs/presets, WCAG contrast, flash guard, exclude
+# chips, overview, language detect, TTS engine guidance).
+add_executable(accessibility_test
+  ${CMAKE_CURRENT_SOURCE_DIR}/../core/tts/tests/accessibility_test.cc)
+add_test(NAME accessibility COMMAND accessibility_test)

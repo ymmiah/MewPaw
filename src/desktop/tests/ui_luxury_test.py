@@ -378,9 +378,21 @@ for req in ["AddSandboxTab","pro_security.h","CheckLookalike","CleanUrl","Inspec
     if req not in main_cc: fails.append(f"PAW-08 main.cc missing '{req}'")
 if "pro_security" not in cmake: fails.append("PAW-08 pro_security_test not in CMake")
 
+# PAW-09 accessibility + Smart Listen wiring
+for req in ["listenPanel","Smart Listen","Alt+R","data-a11y-toggle","data-a11y-preset",
+            "data-listen-excl","listenText","speechSynthesis","captionBar",
+            "Accessibility &amp; Smart Listen","copyPreset","copyListen"]:
+    if req not in ui: fails.append(f"PAW-09 ui missing '{req}'")
+for req in ["accessibility.h","A11yAction","listen-open","a11y-toggle",
+            "FilterSections","DetectLang","MissingPackGuidance","g_listen_excl"]:
+    if req not in main_cc: fails.append(f"PAW-09 main.cc missing '{req}'")
+if "accessibility_test" not in cmake: fails.append("PAW-09 accessibility_test not in CMake")
+listen_seg = ui[ui.find('id="listenPanel"'):ui.find('id="settingsSurface"')]
+if "onclick" in listen_seg: fails.append("PAW-09 listen panel uses inline onclick")
+
 if fails:
     print("FAIL:", fails)
     sys.exit(1)
 
-print(f"ui_luxury {len(icons)} icons ({len(mp_refs)} wired), 4 themes, CSS/rail/statusBar/masking/theme-sync + PAW-02 panels/menu/shortcuts + PAW-03 download core + PAW-04 download drawer + PAW-05 privacy/security + PAW-07 speed/RAM + PAW-08 pro security OK")
+print(f"ui_luxury {len(icons)} icons ({len(mp_refs)} wired), 4 themes, CSS/rail/statusBar/masking/theme-sync + PAW-02 panels/menu/shortcuts + PAW-03 download core + PAW-04 download drawer + PAW-05 privacy/security + PAW-07 speed/RAM + PAW-08 pro security + PAW-09 accessibility/Smart Listen OK")
 sys.exit(0)
