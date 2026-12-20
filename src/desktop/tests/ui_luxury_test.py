@@ -334,7 +334,7 @@ for req in ["TabNetStore", "g_tab_net", "QueuePermissionPrompt",
             "CEF_PERMISSION_TYPE_CAMERA_STREAM",
             "CEF_MEDIA_PERMISSION_DEVICE_VIDEO_CAPTURE",
             "HttpsFailureEligible", "ResolveDoh",
-            "ForbiddenSwitches", "IsForbiddenSwitch",
+            "IsForbiddenSwitch",
             "HardenedSwitches", "IsLocalHostExact",
             "perm-decide", "https-fallback", "dns-custom"]:
     if req not in main_cc:
