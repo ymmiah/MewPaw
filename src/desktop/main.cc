@@ -6328,8 +6328,26 @@ class App : public CefApp, public CefBrowserProcessHandler,
       CefRefPtr<CefCommandLine> command_line) override {
     // Zero remote-control backdoors (PAW-05): strip dangerous
     // switches in every process, however they were supplied.
-    for (auto& name : mewpaw::sec::ForbiddenSwitches())
-      if (command_line->HasSwitch(name)) command_line->RemoveSwitch(name);
+    {
+      // Rebuild without forbidden switches (RemoveSwitch is
+      // CEF 141+; this works on every CEF version we ship).
+      CefCommandLine::SwitchMap switches;
+      command_line->GetSwitches(switches);
+      CefCommandLine::ArgumentList args;
+      command_line->GetArguments(args);
+      bool dirty = false;
+      for (auto& [name, value] : switches)
+        if (mewpaw::sec::IsForbiddenSwitch(name.ToString())) dirty = true;
+      if (dirty) {
+        command_line->Reset();
+        for (auto& [name, value] : switches) {
+          if (mewpaw::sec::IsForbiddenSwitch(name.ToString())) continue;
+          if (value.empty()) command_line->AppendSwitch(name);
+          else command_line->AppendSwitchWithValue(name, value);
+        }
+        for (auto& arg : args) command_line->AppendArgument(arg);
+      }
+    }
     if (process_type == "renderer") {
       // Early fingerprint injection needs the level before page JS.
       command_line->AppendSwitchWithValue(
