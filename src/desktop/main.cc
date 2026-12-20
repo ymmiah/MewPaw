@@ -1500,8 +1500,12 @@ static void DocAction(const std::string& action,const std::string& arg){
   } else if(action=="print-hardware"){
     if(b) b->GetHost()->Print(); g_doc_msg="Sent to system print dialog: "+g_print.Summary();
   } else if(action=="print-pdf"){
-    if(b){ CefPdfPrintSettings st; st.header_footer_enabled=!g_print.strip_headers;
-      st.backgrounds_enabled=!g_print.ink_saver; st.selection_only=false;
+    if(b){ CefPdfPrintSettings st; st.display_header_footer=!g_print.strip_headers;
+      st.print_background=!g_print.ink_saver;
+      st.margin_type=PDF_PRINT_MARGIN_CUSTOM;
+      st.margin_top=st.margin_right=st.margin_bottom=st.margin_left=g_print.margin_mm/25.4;
+      std::string ranges; for(size_t i=0;i<g_print.pages.size();i++){ if(i)ranges+=","; ranges+=std::to_string(g_print.pages[i]); }
+      CefString(&st.page_ranges)=ranges;
       std::string path=arg.empty()?"mewpaw-print.pdf":arg;
       b->GetHost()->PrintToPDF(path,st,new PdfDone());
       g_doc_msg="Saving optimized searchable PDF"+std::string(g_print.password?" (password set in Save dialog)":"")+"...";
