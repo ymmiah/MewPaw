@@ -1,4 +1,4 @@
-<!doctype html><html lang="en" data-theme="obsidian-gold"><head><meta charset="utf-8">
+<!doctype html><html lang="en" data-theme="obsidian-gold"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: file:; media-src data: file:; font-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
 <title>MewPaw</title><!-- Design tokens: src/design/tokens.json + src/design/DESIGN.md — same design every OS. CSS variables below must match tokens.json. --><style>
 *{box-sizing:border-box;margin:0;font-family:Inter,system-ui,"Segoe UI",sans-serif}
 :root,[data-theme=obsidian-gold]{--mp-surface-0:#090A0D;--mp-surface-1:#111318;--mp-surface-2:#171A21;--mp-raised:#1E222B;--mp-border:#262A35;--mp-border-accent:#D4AF6A;--mp-accent:#D4AF6A;--mp-accent-hi:#E5C787;--mp-logo-fill:#D4AF6A;--mp-icon-stroke:#D4AF6A;--mp-text:#F5F4F0;--mp-text-muted:#9A9DA6;--mp-input:#0D0F13;--bg:#090A0D;--panel:#111318;--panel2:#171A21;--text:#F5F4F0;--muted:#9A9DA6;--violet:#D4AF6A;--violet2:#E5C787;--border:#262A35;--input:#0D0F13;--good:#27C281;--mp-danger:#C45C6A;--mp-danger-strong:#8E2434;--mp-on-danger:#FFFFFF}
@@ -190,6 +190,10 @@ body[data-rail-collapsed=true] #tabRail{display:none}
 .mp-btn.primary{background:var(--mp-accent);color:var(--mp-surface-0);border-color:var(--mp-accent)}
 .mp-btn.crimson{background:var(--mp-danger-strong);color:var(--mp-on-danger);border-color:var(--mp-danger-strong)}
 .mp-badge{display:inline-flex;gap:4px;align-items:center;border:1px solid var(--mp-border-accent);color:var(--mp-accent-hi);border-radius:999px;padding:2px 8px;font-size:10.5px;font-weight:700;letter-spacing:.04em}
+#permPrompt,#httpsPrompt,#protoPrompt{position:absolute;top:88px;right:14px;z-index:70;width:360px;max-width:calc(100vw - 28px);background:var(--mp-surface-1);border:1px solid var(--mp-border-accent);border-radius:16px;box-shadow:0 24px 60px rgba(0,0,0,.45);padding:16px;display:none}
+#permPrompt.open,#httpsPrompt.open,#protoPrompt.open{display:block}
+#permPrompt h3,#httpsPrompt h3,#protoPrompt h3{font-size:15px;margin:0 0 6px}
+#permPrompt p,#httpsPrompt p,#protoPrompt p{color:var(--mp-text-muted);font-size:12.5px;margin:0 0 12px;overflow-wrap:anywhere}
 #appMenu,#shieldPopover{position:absolute;top:88px;right:14px;z-index:60;background:var(--mp-surface-1);border:1px solid var(--mp-border);border-radius:16px;box-shadow:0 24px 60px rgba(0,0,0,.45);padding:14px;display:none}
 #appMenu{width:340px}#shieldPopover{width:360px}
 #appMenu.open,#shieldPopover.open{display:block}
@@ -337,12 +341,34 @@ body[data-mode=tools] #slideover{width:560px;max-width:100%;margin-left:auto}
  <div class="siteRow"><span>Tracking protection</span><b id="popTracking">On</b></div>
  <div class="siteRow"><span>Fingerprinting</span><b id="popFinger">Protected</b></div>
  <div class="siteRow"><span>Cookies</span><b>Protected</b></div>
+ <div class="siteRow"><span>HTTPS-Only</span><b>Enforced</b></div>
+ <div class="siteRow"><span>Site permissions</span><b>Ask first</b></div>
+ <div class="siteRow"><span>Referrer</span><b>eTLD+1 trimmed</b></div>
  <div class="row" style="margin-top:14px"><button class="mp-btn primary" id="copyShieldReport"><svg class="ic sm" aria-hidden="true"><use href="#mp-icon-copy"/></svg>Copy Shield Report</button>
  <button class="mp-btn crimson" data-send="clear-site-data"><svg class="ic sm" aria-hidden="true"><use href="#mp-icon-trash"/></svg>Clear Site Data</button></div>
  <div id="siteClearConfirm"><b>Clear site data?</b><p id="siteClearText">Cookies, storage and history for this site are wiped, and the HTTP cache for this container is cleared.</p>
   <div class="row"><button class="mp-btn crimson" data-send="shred-confirm">Yes, clear site data</button>
   <button class="mp-btn" data-send="shred-cancel">Cancel</button></div></div>
  <p id="shieldCopyMsg" style="font-size:12px;color:var(--mp-text-muted);margin-top:8px"></p>
+</div>
+<div id="permPrompt" role="alertdialog" aria-labelledby="permTitle" aria-describedby="permText">
+ <h3 id="permTitle">Site permission request</h3>
+ <p id="permText"></p>
+ <div class="row"><button class="mp-btn crimson" data-send="perm-decide|deny">Deny</button>
+ <button class="mp-btn" data-send="perm-decide|once">Allow Once</button>
+ <button class="mp-btn primary" data-send="perm-decide|allow" id="permAllowBtn">Allow</button></div>
+</div>
+<div id="httpsPrompt" role="alertdialog" aria-labelledby="httpsTitle" aria-describedby="httpsText">
+ <h3 id="httpsTitle">HTTPS could not connect</h3>
+ <p id="httpsText"></p>
+ <div class="row"><button class="mp-btn primary" data-send="https-fallback|dismiss">Stay on HTTPS</button>
+ <button class="mp-btn" data-send="https-fallback|allow">Continue with HTTP for this site</button></div>
+</div>
+<div id="protoPrompt" role="alertdialog" aria-labelledby="protoTitle" aria-describedby="protoText">
+ <h3 id="protoTitle">Open external app?</h3>
+ <p id="protoText"></p>
+ <div class="row"><button class="mp-btn crimson" data-send="proto-decide|deny">Cancel</button>
+ <button class="mp-btn primary" data-send="proto-decide|allow">Open</button></div>
 </div>
 <div id="chromeBody">
  <aside id="tabRail" aria-label="Vertical tab rail">
@@ -408,7 +434,8 @@ body[data-mode=tools] #slideover{width:560px;max-width:100%;margin-left:auto}
   </section>
   <section class="setSection" data-set-section="permissions">
   <h2 style="font-size:22px">Permissions</h2>
-  <p style="color:var(--mp-text-muted);margin:6px 0 12px">Camera, microphone, location and notifications are denied by PawShield unless a later prompt is added. Passkeys stay with the device.</p>
+  <p style="color:var(--mp-text-muted);margin:6px 0 12px">Camera, microphone, location, notifications and clipboard always ask first: Deny, Allow Once, or Allow remembered for that site in its container. Private tabs never remember. Passkeys stay with the device.</p>
+  <div id="permSavedList"><p style="color:var(--mp-text-muted);font-size:12.5px">No remembered site permissions yet.</p></div>
   <div class="setRow"><span>JavaScript for this site</span><button class="mp-btn" data-send="fp-jsoff" id="permJsBtn">JavaScript off for this site</button></div>
   <button class="mp-btn" data-send="passkey-check">Check passkey support on this page</button>
   <p id="permPasskeyStatus" style="color:var(--mp-text-muted);font-size:12.5px;margin-top:10px"></p>
@@ -416,8 +443,14 @@ body[data-mode=tools] #slideover{width:560px;max-width:100%;margin-left:auto}
   <section class="setSection" data-set-section="security">
   <h2 style="font-size:22px">Security &amp; Encrypted DNS</h2>
   <p style="color:var(--mp-text-muted);margin:6px 0 4px">Encrypted DNS uses DNS-over-HTTPS when the resolver supports it. Changing this needs a restart.</p>
-  <div class="setRow"><span>Encrypted DNS</span><button class="mp-toggle" id="dohToggle" role="switch" aria-checked="true" data-dns-toggle="1" aria-label="Encrypted DNS"></button></div>
+  <div class="setRow"><span>Encrypted DNS provider</span><span class="mp-seg" role="tablist" aria-label="Encrypted DNS provider"><button data-doh-pick="cloudflare">Cloudflare</button><button data-doh-pick="quad9">Quad9</button><button data-doh-pick="nextdns">NextDNS</button><button data-doh-pick="system">System</button></span></div>
+  <div class="setRow"><span>Custom DNS-over-HTTPS</span><input id="dohCustom" placeholder="https://example.com/dns-query{?dns}" aria-label="Custom DNS-over-HTTPS template" style="flex:1;min-width:0;background:var(--mp-input);border:1px solid var(--mp-border);border-radius:10px;padding:8px;color:var(--mp-text)"><button class="mp-btn" id="dohCustomSave">Use custom</button></div>
   <p id="dohStatus" style="color:var(--mp-text-muted);font-size:12.5px;margin:8px 0 12px">Encrypted DNS is on (automatic DNS-over-HTTPS).</p>
+  <div class="siteRow"><span>HTTPS-Only</span><b>Enforced · asks before HTTP fallback</b></div>
+  <div class="siteRow"><span>Remote debugging</span><b>Blocked</b></div>
+  <div class="siteRow"><span>Process sandbox</span><b id="sandboxStatus2">On</b></div>
+  <div class="setRow"><span>JIT-restricted mode</span><button class="mp-btn" id="jitlessBtn" data-send="jitless-toggle">Off</button></div>
+  <p id="jitlessStatus" style="color:var(--mp-text-muted);font-size:12.5px;margin:8px 0 12px">JIT-restricted mode applies --jitless to the whole browser process on restart. CEF has no per-tab JIT switch, so Emerald Vault and Disposable Sandbox tabs inherit this process setting.</p>
   <button class="mp-btn" data-send="update-filters"><svg class="ic sm" aria-hidden="true"><use href="#mp-icon-shield"/></svg>Update filter list</button>
   </section>
   <section class="setSection" data-set-section="shortcuts">
@@ -1034,8 +1067,16 @@ window.mewpawState=s=>{
  const ud=document.getElementById('menuUpdateDot');if(ud)ud.classList.toggle('on',!!s.updateAvailable);
  const tr=document.getElementById('trackingToggle');if(tr)tr.setAttribute('aria-checked',s.tracking?'true':'false');
  const so=document.getElementById('soundsToggle');if(so)so.setAttribute('aria-checked',s.muted?'false':'true');
- const dh=document.getElementById('dohToggle');if(dh)dh.setAttribute('aria-checked',s.doh===false?'false':'true');
- const ds=document.getElementById('dohStatus');if(ds)ds.textContent=s.doh===false?'Encrypted DNS is off. Restart MewPaw after changing this.':'Encrypted DNS is on (automatic DNS-over-HTTPS). Restart MewPaw after changing this.';
+ document.querySelectorAll('[data-doh-pick]').forEach(b=>b.setAttribute('aria-selected',b.dataset.dohPick===(s.dohProvider||'cloudflare')?'true':'false'));
+ const dc=document.getElementById('dohCustom');if(dc&&document.activeElement!==dc)dc.value=s.dohCustom||'';
+ const ds=document.getElementById('dohStatus');if(ds)ds.textContent=(s.dohProvider==='system'||s.doh===false)?'Encrypted DNS is off (system resolver). Restart MewPaw after changing this.':'Encrypted DNS: '+(s.dohProvider||'cloudflare')+' (automatic DNS-over-HTTPS). Restart MewPaw after changing this.';
+ const pp=document.getElementById('permPrompt');if(pp){pp.classList.toggle('open',!!s.permPrompt);if(s.permPrompt){document.getElementById('permTitle').textContent='Allow '+s.permPrompt.label+'?';document.getElementById('permText').textContent=s.permPrompt.origin+' requests '+s.permPrompt.label+' access'+(s.permPrompt.isPrivate?' in this private tab. Remembering lasts only for this private session.':' inside the '+s.permPrompt.container+' container only.');document.getElementById('permAllowBtn').textContent=s.permPrompt.isPrivate?'Allow for session':'Remember for container';if(panel==='top')shellHeight(560)}}
+ const hp=document.getElementById('httpsPrompt');if(hp){hp.classList.toggle('open',!!s.httpsPrompt&&!s.permPrompt);if(s.httpsPrompt){document.getElementById('httpsText').textContent='MewPaw upgraded '+s.httpsPrompt.host+' to HTTPS, but the secure connection failed. This may be a legacy HTTP-only site. Continuing sends this site over plain HTTP.';if(panel==='top')shellHeight(560)}}
+ const prp=document.getElementById('protoPrompt');if(prp){prp.classList.toggle('open',!!s.protoPrompt&&!s.permPrompt&&!s.httpsPrompt);if(s.protoPrompt){document.getElementById('protoText').textContent='This page wants to open '+s.protoPrompt.url+' in another app. MewPaw will not launch it unless you confirm.';if(panel==='top')shellHeight(560)}}
+ const jb=document.getElementById('jitlessBtn');if(jb)jb.textContent=s.jitless?'On (restart to apply)':'Off';
+ const js=document.getElementById('jitlessStatus');if(js)js.textContent=s.jitless?'JIT-restricted mode is on for the next restart. CEF applies --jitless to the whole browser process, including Emerald Vault and Disposable Sandbox tabs.':'JIT-restricted mode applies --jitless to the whole browser process on restart. CEF has no per-tab JIT switch, so Emerald Vault and Disposable Sandbox tabs inherit this process setting.';
+ const psl=document.getElementById('permSavedList');if(psl){const rows=s.permSaved||[];psl.innerHTML=rows.length?rows.map(r=>`<div class="siteRow"><span>${esc(r.origin)} · ${esc(r.kind)} · ${esc(r.container)}</span><b>${esc(r.decision)}</b><button class="mp-btn" data-perm-forget="${esc(r.container)}|${encodeURIComponent(r.origin)}">Forget</button></div>`).join(''):'<p style="color:var(--mp-text-muted);font-size:12.5px">No remembered site permissions yet.</p>'}
+ const sb2=document.getElementById('sandboxStatus2');if(sb2&&s.sandbox)sb2.textContent=s.sandbox;
  const scc=document.getElementById('siteClearConfirm');if(scc){scc.classList.toggle('on',s.shredPending==='site');const tx=document.getElementById('siteClearText');if(tx&&s.contMsg&&s.shredPending==='site')tx.textContent=s.contMsg}
  const fb=document.getElementById('findBar');if(fb)fb.classList.toggle('on',!!s.findOpen);
  const fc=document.getElementById('findCount');if(fc)fc.textContent=(s.findActive||0)+'/'+(s.findCount||0);
@@ -1145,6 +1186,9 @@ document.addEventListener('click',e=>{
  if(nav){showSettingsSection(nav.dataset.setNav);send('settings-open|'+nav.dataset.setNav);return}
  const dns=e.target.closest('[data-dns-toggle]');
  if(dns){const on=dns.getAttribute('aria-checked')!=='true';send('dns-doh|'+(on?'on':'off'));return}
+ const dohPick=e.target.closest('[data-doh-pick]');if(dohPick){send('dns-doh|'+dohPick.dataset.dohPick);return}
+ if(e.target.id==='dohCustomSave'){send('dns-custom|'+encodeURIComponent(document.getElementById('dohCustom').value.trim()));return}
+ const pf=e.target.closest('[data-perm-forget]');if(pf){send('perm-forget|'+pf.dataset.permForget);return}
  const tp=e.target.closest('[data-theme-pick]');if(tp){send('theme|'+tp.dataset.themePick);return}
  const lp=e.target.closest('[data-layout-pick]');if(lp){document.querySelectorAll('[data-layout-pick]').forEach(b=>b.setAttribute('aria-selected',b===lp));applyTabLayout(lp.dataset.layoutPick);return}
 });
@@ -1183,6 +1227,19 @@ document.getElementById('findClose')?.addEventListener('click',()=>closeFindBar(
 document.addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&!e.shiftKey&&(e.key==='f'||e.key==='F')){e.preventDefault();openFindBar()}});
 if(q.get('open')==='menu')openOverlay('appMenu',640);
 if(q.get('open')==='shield')openOverlay('shieldPopover',560);
+if(q.get('open')==='perm'){const pp=document.getElementById('permPrompt');if(pp){pp.classList.add('open');document.getElementById('permTitle').textContent='Allow camera?';document.getElementById('permText').textContent='https://example.com requests camera access inside the banking container only.';document.getElementById('permAllowBtn').textContent='Remember for container'}}
+if(q.get('open')==='https'){const hp=document.getElementById('httpsPrompt');if(hp){hp.classList.add('open');document.getElementById('httpsText').textContent='MewPaw upgraded example.com to HTTPS, but the secure connection failed. This may be a legacy HTTP-only site. Continuing sends this site over plain HTTP.'}}
 if(q.get('open')==='find')openFindBar();
 if(q.get('mode'))document.body.dataset.mode=q.get('mode');
+if(q.get('demo')==='1'){
+ const theme=q.get('theme');
+ if(theme&&_themeNames[theme]){document.documentElement.dataset.theme=theme;const st=document.getElementById('statusTheme');if(st)st.textContent=_themeNames[theme];document.querySelectorAll('.dots button').forEach(b=>b.classList.toggle('on',b.dataset.t===theme))}
+ const demoUrl=q.get('demoUrl');
+ if(demoUrl){urlEl.value=demoUrl;const su=document.getElementById('statusUrl');if(su)su.textContent=demoUrl;const ib=document.getElementById('internalBadge');if(ib)ib.style.display='none'}
+ const demoTab=q.get('demoTab');
+ if(demoTab){const tabs=document.getElementById('tabs');if(tabs)tabs.innerHTML='<div class="tab active"><span>'+esc(demoTab)+'</span></div>'}
+ if(q.get('score')){const ps=document.getElementById('pillScore');if(ps)ps.textContent=q.get('score');const ss=document.getElementById('statusShield');if(ss)ss.textContent='PawShield '+q.get('score')+'/100 · 23 blocked'}
+ if(q.get('section')==='permissions'){const psl=document.getElementById('permSavedList');if(psl)psl.innerHTML='<div class="siteRow"><span>https://example.com · camera · banking</span><b>allow</b><button class="mp-btn" data-perm-forget="banking|https%3A%2F%2Fexample.com">Forget</button></div><div class="siteRow"><span>https://news.example.org · notifications · personal</span><b>deny</b><button class="mp-btn" data-perm-forget="personal|https%3A%2F%2Fnews.example.org">Forget</button></div>'}
+ if(q.get('section')==='security'){const dc=document.getElementById('dohCustom');if(dc)dc.placeholder='https://example.com/dns-query{?dns}';const ds=document.getElementById('dohStatus');if(ds)ds.textContent='Encrypted DNS: quad9 (automatic DNS-over-HTTPS). Restart MewPaw after changing this.';document.querySelectorAll('[data-doh-pick]').forEach(b=>b.setAttribute('aria-selected',b.dataset.dohPick==='quad9'?'true':'false'))}
+}
 </script></body></html>

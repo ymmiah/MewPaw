@@ -23,8 +23,9 @@ struct PawShield {
       "ads.example.net", "tracker.example.net", "scorecardresearch.com",
       "quantserve.com", "amazon-adsystem.com", "taboola.com", "outbrain.com"};
   std::map<std::string, bool> site_tracking;  // host -> enabled (default true)
-  int blocked_count = 0, allowed_count = 0;
-  int analytics_count = 0, advertising_count = 0, thirdparty_count = 0;
+  // PAW-05: no global counters. Counts live per tab in
+  // sec::TabNetState so private/container tabs never leak into
+  // another tab's PawShield report.
   bool TrackingEnabledFor(const std::string& site) const {
     auto it = site_tracking.find(site);
     return it == site_tracking.end() || it->second;
@@ -37,12 +38,12 @@ struct PawShield {
     if (n > 0) { filters_loaded = true; filter_source = source; }
     return n;
   }
-  bool ShouldBlock(const std::string& url, const std::string& top_site) {
+  // Returns the block category, or "" when allowed.
+  std::string BlockCategory(const std::string& url, const std::string& top_site) {
     std::string host = HostOf(url);
-    if (host.empty() || host == top_site || HostMatches(host, top_site)) {
-      allowed_count++; return false;
-    }
-    if (!TrackingEnabledFor(top_site)) { allowed_count++; return false; }
+    if (host.empty() || host == top_site || HostMatches(host, top_site))
+      return "";
+    if (!TrackingEnabledFor(top_site)) return "";
     std::string category;
     if (filters_loaded) {
       category = filters.MatchCategory(url, top_site);
@@ -61,12 +62,10 @@ struct PawShield {
           break;
         }
     }
-    if (category.empty()) { allowed_count++; return false; }
-    blocked_count++;
-    if (category == "analytics") analytics_count++;
-    else if (category == "advertising") advertising_count++;
-    else thirdparty_count++;
-    return true;
+    return category;
+  }
+  bool ShouldBlock(const std::string& url, const std::string& top_site) {
+    return !BlockCategory(url, top_site).empty();
   }
   std::vector<std::string> CosmeticSelectors(const std::string& host) const {
     if (!filters_loaded || !TrackingEnabledFor(host)) return {};
