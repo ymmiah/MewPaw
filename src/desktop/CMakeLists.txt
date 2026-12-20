@@ -269,3 +269,10 @@ if(Python3_FOUND)
     COMMAND Python3::Interpreter
       ${CMAKE_CURRENT_SOURCE_DIR}/../core/downloader/tests/dl_core_http_test.py)
 endif()
+
+# PAW-05 security-core tests in ctest: PSL referrer, CIDR edges,
+# per-tab isolation, permission state, HTTPS fallback, DoH and
+# switch hardening (pure header, no CEF needed).
+add_executable(security_core_test
+  ${CMAKE_CURRENT_SOURCE_DIR}/../core/security/tests/security_core_test.cc)
+add_test(NAME security_core COMMAND security_core_test)

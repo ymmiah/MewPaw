@@ -120,7 +120,9 @@ static bool g_selftest = false;
 static std::string g_theme = "obsidian-gold";
 static std::string NormalizeTheme(const std::string& t){if(t=="cloud")return "porcelain-pearl";if(t=="violet")return "emerald-vault";if(t=="midnight")return "obsidian-gold";if(t=="obsidian-gold"||t=="brushed-titanium"||t=="porcelain-pearl"||t=="emerald-vault")return t;return "obsidian-gold";}
 static bool g_muted = false;
-static bool g_doh_enabled = true;  // settings doh=off disables encrypted DNS
+static bool g_doh_enabled = true;  // derived: provider != system
+static std::string g_doh_provider = "cloudflare";  // PAW-05 selector
+static std::string g_doh_custom;  // custom DoH template (https only)
 static mewpaw::FindSession g_find;
 static std::string g_settings_section = "appearance";
 static std::string g_tools_view;  // library|report|tool
@@ -163,9 +165,29 @@ static std::string g_fp_msg;
 static std::string g_domain_age_label = "Domain age: not checked yet";
 static std::string g_rdap_demo_domain;  // --rdap-demo=<domain>
 static std::string g_tool_title, g_tool_body;  // panel tool output
-struct NetEntry { std::string url, host, type; bool blocked=false; int status=0; };
-static std::vector<NetEntry> g_net_log;
-static std::map<std::string,std::string> g_main_headers;
+// PAW-05 per-tab isolation: request log, main-frame headers and
+// shield counters are scoped to browser_id and erased with the tab.
+static mewpaw::sec::TabNetStore g_tab_net;
+static mewpaw::sec::PermissionStore g_permissions;
+static mewpaw::sec::HttpsFallbackStore g_https_fallback;
+struct PendingPermission {
+  bool active = false;
+  std::string origin, label, container;
+  std::vector<mewpaw::sec::PermKind> kinds;
+  bool is_private = false;
+  int browser_id = -1;
+  uint32_t media_types = 0;
+  CefRefPtr<CefPermissionPromptCallback> prompt_cb;
+  CefRefPtr<CefMediaAccessCallback> media_cb;
+};
+static PendingPermission g_pending_perm;
+struct HttpsPrompt {
+  bool active = false;
+  std::string url, host, container;
+  bool is_private = false;
+  int browser_id = -1;
+};
+static HttpsPrompt g_https_prompt;
 static double g_zoom = 1.0;
 static std::string g_selftest_tool;
 static const char* kVersion = "0.1.0";
@@ -322,6 +344,31 @@ static std::string SettingsPath() {
   return UserDataDirEarly() + "/mewpaw-settings.txt";
 }
 static void EnsureDir(const std::string& dir);
+static std::string EncodeBlob(const std::string& v) {
+  std::string o;
+  for (char c : v) {
+    if (c == '%') o += "%25";
+    else if (c == '\t') o += "%09";
+    else if (c == '\n') o += "%0A";
+    else if (c == '\r') o += "%0D";
+    else o += c;
+  }
+  return o;
+}
+static std::string DecodeBlob(const std::string& v) {
+  std::string o;
+  for (size_t i = 0; i < v.size(); i++) {
+    if (v[i] == '%' && i + 2 < v.size()) {
+      std::string h = v.substr(i + 1, 2);
+      if (h == "25") { o += '%'; i += 2; continue; }
+      if (h == "09") { o += '\t'; i += 2; continue; }
+      if (h == "0A") { o += '\n'; i += 2; continue; }
+      if (h == "0D") { o += '\r'; i += 2; continue; }
+    }
+    o += v[i];
+  }
+  return o;
+}
 static void SaveSettings() {
   EnsureDir(UserDataDirEarly());
   for (auto* v : {&g_filter_url,&g_update_url,&g_agent_endpoint,&g_skipped_version,&g_theme})
@@ -329,6 +376,10 @@ static void SaveSettings() {
   std::ofstream f(SettingsPath());
   f << "theme=" << g_theme << "\nmuted=" << (g_muted ? 1 : 0)
     << "\ndoh=" << (g_doh_enabled ? "on" : "off")
+    << "\ndoh_provider=" << g_doh_provider
+    << "\ndoh_custom=" << EncodeBlob(g_doh_custom)
+    << "\nperm_saved=" << EncodeBlob(g_permissions.Serialise())
+    << "\nhttps_fallback=" << EncodeBlob(g_https_fallback.Serialise())
     << "\nfilter_url=" << g_filter_url
     << "\nupdate_url=" << g_update_url
     << "\nskipped_version=" << g_skipped_version
@@ -362,7 +413,19 @@ static void LoadSettings() {
   while (std::getline(f, line)) {
     if (line.rfind("theme=", 0) == 0) g_theme = line.substr(6);
     if (line.rfind("muted=", 0) == 0) g_muted = line.substr(6) == "1";
-    if (line.rfind("doh=", 0) == 0) g_doh_enabled = line.substr(4) != "off";
+    if (line.rfind("doh_provider=", 0) == 0) {
+      g_doh_provider = line.substr(13);
+      g_doh_enabled = g_doh_provider != "system";
+    } else if (line.rfind("doh_custom=", 0) == 0) {
+      g_doh_custom = DecodeBlob(line.substr(11));
+    } else if (line.rfind("perm_saved=", 0) == 0) {
+      g_permissions.Parse(DecodeBlob(line.substr(11)));
+    } else if (line.rfind("https_fallback=", 0) == 0) {
+      g_https_fallback.Parse(DecodeBlob(line.substr(15)));
+    } else if (line.rfind("doh=", 0) == 0) {
+      g_doh_enabled = line.substr(4) != "off";
+      if (!g_doh_enabled) g_doh_provider = "system";
+    }
     if (line.rfind("filter_url=", 0) == 0) g_filter_url = line.substr(11);
     if (line.rfind("update_url=", 0) == 0) g_update_url = line.substr(11);
     // update_pubkey in old settings is ignored: the key is pinned
@@ -902,9 +965,22 @@ static std::string ActiveHost() {
   auto b = ActiveBrowser();
   return b ? mewpaw::HostOf(b->GetMainFrame()->GetURL().ToString()) : "";
 }
+static const Tab* TabForBrowser(int browser_id) {
+  for (auto& t : g_tabs)
+    if (t.view && t.view->GetBrowser() &&
+        t.view->GetBrowser()->GetIdentifier() == browser_id)
+      return &t;
+  return nullptr;
+}
+static mewpaw::sec::TabNetState ActiveTabNet() {
+  auto b = ActiveBrowser();
+  if (!b) return {};
+  const auto* st = g_tab_net.Find(b->GetIdentifier());
+  return st ? *st : mewpaw::sec::TabNetState{};
+}
 static int Score() {
   if (!g_shield.TrackingEnabledFor(ActiveHost())) return 42;
-  int s = 88 + g_shield.blocked_count;
+  int s = 88 + ActiveTabNet().blocked;
   return s > 98 ? 98 : s;
 }
 #include "downloads.h"
@@ -957,11 +1033,11 @@ static void Broadcast() {
   std::string url = b ? b->GetMainFrame()->GetURL().ToString() : "";
   js << "window.mewpawState&&window.mewpawState({theme:" << JsString(g_theme)
      << ",url:\"" << JsonEscape(url) << "\",host:\"" << JsonEscape(ActiveHost())
-     << "\",score:" << Score() << ",blocked:" << g_shield.blocked_count
-     << ",allowed:" << g_shield.allowed_count
-     << ",analytics:" << g_shield.analytics_count
-     << ",advertising:" << g_shield.advertising_count
-     << ",third:" << g_shield.thirdparty_count
+     << "\",score:" << Score() << ",blocked:" << ActiveTabNet().blocked
+     << ",allowed:" << ActiveTabNet().allowed
+     << ",analytics:" << ActiveTabNet().analytics
+     << ",advertising:" << ActiveTabNet().advertising
+     << ",third:" << ActiveTabNet().thirdparty
      << ",fpLevel:\"" << mewpaw::FpLevelName(g_fp.For(ActiveHost()))
      << "\",fpGlobal:\"" << mewpaw::FpLevelName(g_fp.global)
      << "\",fpJsOff:" << (g_fp.JsOffFor(ActiveHost()) ? "true" : "false")
@@ -969,6 +1045,18 @@ static void Broadcast() {
      << ",tracking:" << (g_shield.TrackingEnabledFor(ActiveHost()) ? "true" : "false")
      << ",muted:" << (g_muted ? "true" : "false")
      << ",doh:" << (g_doh_enabled ? "true" : "false")
+     << ",dohProvider:" << JsString(g_doh_provider)
+     << ",dohCustom:" << JsString(g_doh_custom)
+     << ",permPrompt:" << (g_pending_perm.active
+          ? "{origin:" + JsString(g_pending_perm.origin) +
+            ",label:" + JsString(g_pending_perm.label) +
+            ",container:" + JsString(g_pending_perm.container) +
+            ",isPrivate:" + (g_pending_perm.is_private ? "true" : "false") + "}"
+          : std::string("null"))
+     << ",httpsPrompt:" << (g_https_prompt.active
+          ? "{host:" + JsString(g_https_prompt.host) +
+            ",url:" + JsString(g_https_prompt.url) + "}"
+          : std::string("null"))
      << ",panelMode:" << JsString(g_panel_mode)
      << ",settingsSection:" << JsString(g_settings_section)
      << ",toolsView:" << JsString(g_tools_view)
@@ -988,7 +1076,22 @@ static void Broadcast() {
      << "\",updateNotes:\"" << JsonEscape(g_pending_update.notes)
      << "\",sandbox:\"" << JsonEscape(g_sandbox_label)
      << "\",updateMsg:\"" << JsonEscape(g_update_msg)
-     << "\",version:\"" << kVersion << "\",vaultEntries:[";
+     << ",version:\"" << kVersion << "\",permSaved:[";
+  {
+    bool first = true;
+    for (auto& [key, dec] : g_permissions.saved) {
+      auto parts = mewpaw::sec::Split(key, '\t');
+      if (parts.size() != 3) continue;
+      if (!first) js << ",";
+      first = false;
+      js << "{container:" << JsString(parts[0])
+         << ",origin:" << JsString(parts[1])
+         << ",kind:" << JsString(parts[2])
+         << ",decision:\"" << (dec == mewpaw::sec::PermDecision::Allow
+                                   ? "allow" : "deny") << "\"}";
+    }
+  }
+  js << "],vaultEntries:[";
   if (g_vault.unlocked) {
     bool first = true;
     for (auto& e : g_vault.entries) {  // metadata only, never passwords
@@ -1314,7 +1417,8 @@ struct TextVisitor : CefStringVisitor {
       auto has = [&](const char* n) { return low.find(n) != std::string::npos; };
       std::ostringstream o;
       o << "Site: " << ActiveHost() << "\n";
-      for (auto& [k, v] : g_main_headers) o << k << ": " << v << "\n";
+      for (auto& [k, v] : ActiveTabNet().main_headers)
+        o << k << ": " << v << "\n";
       o << "Hints from page source (basic):\n";
       o << "- generator meta: " << (has("name=\"generator\"") ? "present" : "none found") << "\n";
       o << "- analytics tags: " << (has("gtag") || has("analytics") ? "present" : "none found") << "\n";
@@ -1384,10 +1488,11 @@ static void RunTool(const std::string& arg) {
     b->GetMainFrame()->GetSource(new TextVisitor("osint"));
   } else if (arg == "network") {
     std::ostringstream o;
-    o << g_net_log.size() << " recent request(s), newest last:\n";
-    size_t start = g_net_log.size() > 40 ? g_net_log.size() - 40 : 0;
-    for (size_t i = start; i < g_net_log.size(); i++) {
-      auto& e = g_net_log[i];
+    auto net = ActiveTabNet();
+    o << net.log.size() << " recent request(s) on this tab, newest last:\n";
+    size_t start = net.log.size() > 40 ? net.log.size() - 40 : 0;
+    for (size_t i = start; i < net.log.size(); i++) {
+      auto& e = net.log[i];
       o << (e.blocked ? "BLOCKED " : "allowed ") << e.type << " " << e.host;
       if (e.status) o << " [" << e.status << "]";
       o << "\n";
@@ -3804,7 +3909,7 @@ static void StartAgentTask(const std::string& task,
         "\"send\",\"delete\",\"upload\"],\"page\":\"" +
         JsonEscape(mewpaw::AgentWrapUntrusted(g_agent_page)) +
         "\",\"pawshield\":{\"blocked\":" +
-        std::to_string(g_shield.blocked_count) + ",\"score\":" +
+        std::to_string(ActiveTabNet().blocked) + ",\"score\":" +
         std::to_string(Score()) + "}}";
     auto req = CefRequest::Create();
     req->SetURL(endpoint);
@@ -4473,6 +4578,8 @@ class ShellHandler : public CefMessageRouterBrowserSide::Handler {
       if ((int)g_tabs.size() > 1 && i >= 0 && i < (int)g_tabs.size()) {
         if (!g_tabs[i].is_private && !g_tabs[i].agent)
           g_closed_tabs.push_back(g_tabs[i].url);
+        if (g_tabs[i].view && g_tabs[i].view->GetBrowser())
+          g_tab_net.Erase(g_tabs[i].view->GetBrowser()->GetIdentifier());
         g_content->RemoveChildView(g_tabs[i].view);
         if (i == g_agent_tab) g_agent_tab = -1;
         else if (i < g_agent_tab) g_agent_tab--;
@@ -4506,11 +4613,81 @@ class ShellHandler : public CefMessageRouterBrowserSide::Handler {
     } else if (action == "find-stop") {
       FindStop();
     } else if (action == "dns-doh") {
-      g_doh_enabled = arg != "off" && arg != "0";
+      // arg: cloudflare|quad9|nextdns|custom|system (legacy on/off ok)
+      if (arg == "off" || arg == "0") g_doh_provider = "system";
+      else if (arg == "on" || arg == "1") g_doh_provider = "cloudflare";
+      else g_doh_provider = arg;
+      g_doh_enabled = g_doh_provider != "system";
       SaveSettings();
-      g_toast = g_doh_enabled
-          ? "Encrypted DNS on. Restart MewPaw to apply."
-          : "Encrypted DNS off. Restart MewPaw to apply.";
+      g_toast = "Encrypted DNS: " + g_doh_provider +
+                ". Restart MewPaw to apply.";
+    } else if (action == "dns-custom") {
+      std::string t = UrlDecode(arg);
+      if (mewpaw::sec::ValidDohTemplate(t)) {
+        g_doh_custom = t;
+        g_doh_provider = "custom";
+        g_doh_enabled = true;
+        SaveSettings();
+        g_toast = "Custom encrypted DNS saved. Restart MewPaw to apply.";
+      } else {
+        g_toast = "Custom DNS refused: use a public https:// template.";
+      }
+    } else if (action == "perm-decide") {
+      // arg: allow (remember) | once (allow once) | deny (remember)
+      if (g_pending_perm.active) {
+        bool allow = arg == "allow" || arg == "once";
+        bool remember = arg != "once";
+        for (auto kind : g_pending_perm.kinds)
+          g_permissions.Decide(g_pending_perm.container,
+              g_pending_perm.origin, kind,
+              allow ? mewpaw::sec::PermDecision::Allow
+                    : mewpaw::sec::PermDecision::Deny,
+              remember, g_pending_perm.is_private);
+        if (remember && !g_pending_perm.is_private) SaveSettings();
+        if (g_pending_perm.prompt_cb)
+          g_pending_perm.prompt_cb->Continue(
+              allow ? CEF_PERMISSION_RESULT_ACCEPT
+                    : CEF_PERMISSION_RESULT_DENY);
+        if (g_pending_perm.media_cb) {
+          if (allow) g_pending_perm.media_cb->Continue(
+              g_pending_perm.media_types);
+          else g_pending_perm.media_cb->Cancel();
+        }
+        g_toast = std::string(allow ? "Allowed " : "Denied ") +
+                  g_pending_perm.label + " for " + g_pending_perm.origin +
+                  (remember ? (g_pending_perm.is_private
+                                   ? " (this private session only)."
+                                   : " (remembered for this container).")
+                            : " (once).");
+        g_pending_perm = PendingPermission{};
+      }
+    } else if (action == "perm-forget") {
+      // arg: container|origin
+      auto bar = arg.find('|');
+      if (bar != std::string::npos) {
+        g_permissions.ForgetOrigin(arg.substr(0, bar),
+                                   UrlDecode(arg.substr(bar + 1)));
+        SaveSettings();
+        g_toast = "Saved permissions forgotten for that site.";
+      }
+    } else if (action == "https-fallback") {
+      if (g_https_prompt.active && arg == "allow") {
+        g_https_fallback.Allow(g_https_prompt.container,
+                               g_https_prompt.host,
+                               g_https_prompt.is_private);
+        if (!g_https_prompt.is_private) SaveSettings();
+        std::string http_url = "http://" + g_https_prompt.url.substr(8);
+        for (auto& t : g_tabs)
+          if (t.view && t.view->GetBrowser() &&
+              t.view->GetBrowser()->GetIdentifier() ==
+                  g_https_prompt.browser_id)
+            t.view->GetBrowser()->GetMainFrame()->LoadURL(http_url);
+        g_toast = "HTTP allowed for " + g_https_prompt.host +
+                  " only. HTTPS stays the default everywhere else.";
+      } else if (g_https_prompt.active) {
+        g_toast = "Staying on HTTPS for " + g_https_prompt.host + ".";
+      }
+      g_https_prompt = HttpsPrompt{};
     } else if (action == "shield") {
       if (g_panel_mode == "shield") ClosePanel();
       else OpenPanel("shield", 360);
@@ -4625,8 +4802,9 @@ class ShellHandler : public CefMessageRouterBrowserSide::Handler {
 class ResourceHandler : public CefResourceRequestHandler {
  public:
   explicit ResourceHandler(std::string top) : top_(std::move(top)) {}
-  ReturnValue OnBeforeResourceLoad(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>,
-      CefRefPtr<CefRequest> req, CefRefPtr<CefCallback>) override {
+  ReturnValue OnBeforeResourceLoad(CefRefPtr<CefBrowser> browser,
+      CefRefPtr<CefFrame>, CefRefPtr<CefRequest> req,
+      CefRefPtr<CefCallback>) override {
     std::string url = req->GetURL().ToString();
     {  // Fingerprint network reduction: strip client hints, trim
        // Accept-Language to one language in Strong/Maximum.
@@ -4661,30 +4839,38 @@ class ResourceHandler : public CefResourceRequestHandler {
       changed = true;
       if (changed) req->SetHeaderMap(headers);
     }
-    bool blocked = g_shield.ShouldBlock(url, top_);
-    if (g_net_log.size() > 300) g_net_log.erase(g_net_log.begin(), g_net_log.begin() + 100);
+    std::string category = g_shield.BlockCategory(url, top_);
+    // Private Network Access: a public page may not probe
+    // localhost / LAN addresses (router scanning, drive-by).
+    if (category.empty() && !top_.empty() &&
+        !mewpaw::sec::IsLocalHostExact(top_) &&
+        mewpaw::sec::IsLocalHostExact(mewpaw::HostOf(url)) &&
+        !mewpaw::sec::SameSite(top_, mewpaw::HostOf(url)))
+      category = "third-party";
+    bool blocked = !category.empty();
     const char* types[] = {"main","subframe","stylesheet","script","image",
         "font","subresource","object","media","worker","shared-worker",
         "prefetch","favicon","xhr","ping","service-worker","csp-report",
         "plugin-resource","navigation-preload","other"};
     int rt = (int)req->GetResourceType();
-    g_net_log.push_back({url, mewpaw::HostOf(url),
-                         types[rt >= 0 && rt < 19 ? rt : 18], blocked, 0});
+    if (browser)
+      g_tab_net.For(browser->GetIdentifier()).Record(
+          {url, mewpaw::HostOf(url),
+           types[rt >= 0 && rt < 19 ? rt : 18], blocked, 0}, category);
     if (blocked) {
       printf("BLOCKED %s\n", url.c_str()); fflush(stdout);
       return RV_CANCEL;
     }
     return RV_CONTINUE;
   }
-  bool OnResourceResponse(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame,
-      CefRefPtr<CefRequest> req, CefRefPtr<CefResponse> resp) override {
-    std::string host = mewpaw::HostOf(req->GetURL().ToString());
-    for (auto it = g_net_log.rbegin(); it != g_net_log.rend(); ++it)
-      if (it->url == req->GetURL().ToString() && !it->status) {
-        it->status = resp->GetStatus(); break;
-      }
+  bool OnResourceResponse(CefRefPtr<CefBrowser> browser,
+      CefRefPtr<CefFrame> frame, CefRefPtr<CefRequest> req,
+      CefRefPtr<CefResponse> resp) override {
+    if (!browser) return false;
+    auto& net = g_tab_net.For(browser->GetIdentifier());
+    net.SetStatus(req->GetURL().ToString(), resp->GetStatus());
     if (frame && frame->IsMain()) {
-      g_main_headers.clear();
+      net.main_headers.clear();
       CefResponse::HeaderMap headers;
       resp->GetHeaderMap(headers);
       for (auto& [k, v] : headers) {
@@ -4692,10 +4878,10 @@ class ResourceHandler : public CefResourceRequestHandler {
         if (key == "server" || key == "content-type" ||
             key == "x-powered-by" || key == "strict-transport-security" ||
             key == "content-security-policy" || key == "x-frame-options")
-          g_main_headers[k.ToString()] =
+          net.main_headers[k.ToString()] =
               v.ToString().substr(0, 120);
       }
-      g_main_headers["status"] = std::to_string(resp->GetStatus());
+      net.main_headers["status"] = std::to_string(resp->GetStatus());
     }
     return false;
   }
@@ -4768,23 +4954,107 @@ class Client : public CefClient, public CefLifeSpanHandler,
     mewpaw::FindSetResults(&g_find, count, activeMatchOrdinal);
     Broadcast();
   }
-  // Deny-by-default permissions: camera/mic/location/notifications
-  // etc. are refused explicitly (no silent default, no prompt yet).
-  bool OnRequestMediaAccessPermission(
-      CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, const CefString& origin,
-      uint32_t, CefRefPtr<CefMediaAccessCallback> callback) override {
-    if (callback) callback->Cancel();
-    g_toast = "Permission denied by PawShield: media access for " +
-              origin.ToString();
+  // Interactive permission prompts (PAW-05): camera, microphone,
+  // geolocation, notifications, clipboard and friends ask first
+  // (Deny / Allow Once / Allow remembered per origin+container;
+  // private tabs ephemeral). Dangerous device APIs never prompt.
+  static std::vector<mewpaw::sec::PermKind> KindsFor(uint32_t types) {
+    using K = mewpaw::sec::PermKind;
+    std::vector<K> kinds;
+    if (types & CEF_PERMISSION_TYPE_CAMERA_STREAM) kinds.push_back(K::Camera);
+    if (types & CEF_PERMISSION_TYPE_MIC_STREAM) kinds.push_back(K::Microphone);
+    if (types & CEF_PERMISSION_TYPE_GEOLOCATION) kinds.push_back(K::Geolocation);
+    if (types & CEF_PERMISSION_TYPE_NOTIFICATIONS) kinds.push_back(K::Notifications);
+    if (types & CEF_PERMISSION_TYPE_CLIPBOARD) kinds.push_back(K::Clipboard);
+    if (types & CEF_PERMISSION_TYPE_MULTIPLE_DOWNLOADS) kinds.push_back(K::MultipleDownloads);
+    if (types & CEF_PERMISSION_TYPE_MIDI_SYSEX) kinds.push_back(K::Midi);
+    if (types & CEF_PERMISSION_TYPE_IDLE_DETECTION) kinds.push_back(K::IdleDetection);
+    if (types & CEF_PERMISSION_TYPE_LOCAL_FONTS) kinds.push_back(K::LocalFonts);
+    if (types & CEF_PERMISSION_TYPE_PROTECTED_MEDIA_IDENTIFIER) kinds.push_back(K::ProtectedMedia);
+    if (types & CEF_PERMISSION_TYPE_REGISTER_PROTOCOL_HANDLER) kinds.push_back(K::ProtocolHandler);
+    if (types & (CEF_PERMISSION_TYPE_STORAGE_ACCESS |
+                 CEF_PERMISSION_TYPE_TOP_LEVEL_STORAGE_ACCESS))
+      kinds.push_back(K::StorageAccess);
+    if (types & CEF_PERMISSION_TYPE_WINDOW_MANAGEMENT) kinds.push_back(K::WindowManagement);
+    if (types & (CEF_PERMISSION_TYPE_AR_SESSION |
+                 CEF_PERMISSION_TYPE_VR_SESSION))
+      kinds.push_back(K::ArVr);
+    if (kinds.empty()) kinds.push_back(K::Other);
+    return kinds;
+  }
+  static std::string KindLabel(const std::vector<mewpaw::sec::PermKind>& kinds) {
+    std::string label;
+    for (auto k : kinds) {
+      if (!label.empty()) label += " + ";
+      label += mewpaw::sec::PermKindName(k);
+    }
+    return label;
+  }
+  // Returns true when a prompt is now pending in the shell UI.
+  bool QueuePermissionPrompt(CefRefPtr<CefBrowser> browser,
+                             const std::string& origin,
+                             std::vector<mewpaw::sec::PermKind> kinds,
+                             CefRefPtr<CefPermissionPromptCallback> prompt_cb,
+                             CefRefPtr<CefMediaAccessCallback> media_cb,
+                             uint32_t media_types) {
+    const Tab* tab = TabForBrowser(browser->GetIdentifier());
+    std::string container = tab ? tab->container : "personal";
+    bool is_private = tab && tab->is_private;
+    bool all_allow = true, any_deny = false;
+    for (auto k : kinds) {
+      auto d = g_permissions.Lookup(container, origin, k, is_private);
+      if (d != mewpaw::sec::PermDecision::Allow) all_allow = false;
+      if (d == mewpaw::sec::PermDecision::Deny) any_deny = true;
+    }
+    if (all_allow) {
+      if (prompt_cb) prompt_cb->Continue(CEF_PERMISSION_RESULT_ACCEPT);
+      if (media_cb) media_cb->Continue(media_types);
+      return false;
+    }
+    if (any_deny || g_pending_perm.active) {
+      if (prompt_cb) prompt_cb->Continue(CEF_PERMISSION_RESULT_DENY);
+      if (media_cb) media_cb->Cancel();
+      return false;
+    }
+    g_pending_perm = PendingPermission{};
+    g_pending_perm.active = true;
+    g_pending_perm.origin = origin;
+    g_pending_perm.label = KindLabel(kinds);
+    g_pending_perm.container = container;
+    g_pending_perm.kinds = kinds;
+    g_pending_perm.is_private = is_private;
+    g_pending_perm.browser_id = browser->GetIdentifier();
+    g_pending_perm.media_types = media_types;
+    g_pending_perm.prompt_cb = prompt_cb;
+    g_pending_perm.media_cb = media_cb;
     Broadcast();
     return true;
   }
+  bool OnRequestMediaAccessPermission(
+      CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame>,
+      const CefString& origin, uint32_t requested_permissions,
+      CefRefPtr<CefMediaAccessCallback> callback) override {
+    using K = mewpaw::sec::PermKind;
+    std::vector<K> kinds;
+    if (requested_permissions & CEF_MEDIA_PERMISSION_DEVICE_AUDIO_CAPTURE)
+      kinds.push_back(K::Microphone);
+    if (requested_permissions & CEF_MEDIA_PERMISSION_DEVICE_VIDEO_CAPTURE)
+      kinds.push_back(K::Camera);
+    if (requested_permissions & (CEF_MEDIA_PERMISSION_DESKTOP_AUDIO_CAPTURE |
+                                 CEF_MEDIA_PERMISSION_DESKTOP_VIDEO_CAPTURE))
+      kinds.push_back(K::DisplayCapture);
+    if (kinds.empty()) kinds.push_back(K::Other);
+    QueuePermissionPrompt(browser, origin.ToString(), kinds, nullptr,
+                          callback, requested_permissions);
+    return true;
+  }
   bool OnShowPermissionPrompt(
-      CefRefPtr<CefBrowser>, uint64_t, const CefString& origin, uint32_t,
+      CefRefPtr<CefBrowser> browser, uint64_t, const CefString& origin,
+      uint32_t requested_permissions,
       CefRefPtr<CefPermissionPromptCallback> callback) override {
-    if (callback) callback->Continue(CEF_PERMISSION_RESULT_DENY);
-    g_toast = "Permission denied by PawShield for " + origin.ToString();
-    Broadcast();
+    QueuePermissionPrompt(browser, origin.ToString(),
+                          KindsFor(requested_permissions), callback,
+                          nullptr, 0);
     return true;
   }
   // TLS errors are never bypassed.
@@ -5123,6 +5393,20 @@ class Client : public CefClient, public CefLifeSpanHandler,
       return true;
     }
     if (url.rfind("http://", 0) != 0 && url.rfind("https://", 0) != 0) {
+      // External protocol handlers need explicit confirmation
+      // (PAW-05): only our own pages, extensions and blob: pass;
+      // ms-msdt:, search-ms:, javascript: and friends are refused.
+      bool own_page =
+          url.rfind("file://", 0) == 0 || url == "about:blank" ||
+          url.rfind("chrome-extension://", 0) == 0 ||
+          url.rfind("blob:", 0) == 0;
+      if (!own_page &&
+          !IsAgentBrowserId(browser->GetIdentifier())) {
+        g_toast = "Blocked external app link: " + url.substr(0, 80);
+        PlaySoundFile("mewpaw-security-alert.wav");
+        Broadcast();
+        return true;
+      }
       // Agent tab: only its own demo/start/interstitial file pages.
       if (IsAgentBrowserId(browser->GetIdentifier()) &&
           !(url.rfind("file://", 0) == 0 &&
@@ -5140,7 +5424,10 @@ class Client : public CefClient, public CefLifeSpanHandler,
       // POST (e.g. POST search) is never rewritten into a GET.
       // Result-link clicks are GET navigations, so they are
       // cleaned here; referrers are trimmed in ResourceHandler.
-      std::string cleaned = mewpaw::CleanNavigationUrl(url);
+      const Tab* nav_tab = TabForBrowser(browser->GetIdentifier());
+      bool http_ok = nav_tab && g_https_fallback.Allowed(
+          nav_tab->container, mewpaw::HostOf(url), nav_tab->is_private);
+      std::string cleaned = mewpaw::CleanNavigationUrl(url, http_ok);
       if (cleaned != url) {
         browser->GetMainFrame()->LoadURL(cleaned);
         return true;
@@ -5449,6 +5736,23 @@ class Client : public CefClient, public CefLifeSpanHandler,
       return;
     if ((int)error_code == -3) return;  // aborted: normal navigation
     LogError("load-error", std::to_string((int)error_code));
+    // HTTPS-Only fallback interstitial (PAW-05): a public HTTPS
+    // connection failure offers per-site HTTP, never silently.
+    {
+      std::string failed_url = f->GetURL().ToString();
+      if (mewpaw::sec::HttpsFailureEligible((int)error_code, failed_url)) {
+        const Tab* tab = TabForBrowser(b->GetIdentifier());
+        g_https_prompt = HttpsPrompt{};
+        g_https_prompt.active = true;
+        g_https_prompt.url = failed_url;
+        g_https_prompt.host = mewpaw::HostOf(failed_url);
+        g_https_prompt.container = tab ? tab->container : "personal";
+        g_https_prompt.is_private = tab && tab->is_private;
+        g_https_prompt.browser_id = b->GetIdentifier();
+        Broadcast();
+        return;
+      }
+    }
     g_toast = "Page failed to load (error " +
               std::to_string((int)error_code) +
               "). Settings > Report problem can send us the details.";
@@ -5615,9 +5919,12 @@ class Client : public CefClient, public CefLifeSpanHandler,
       RunTool(tool);
     }
     if (g_selftest) {
-      printf("SELFTEST loaded %s blocked=%d allowed=%d\n",
-             f->GetURL().ToString().c_str(), g_shield.blocked_count,
-             g_shield.allowed_count);
+      {
+        const auto* net = g_tab_net.Find(b->GetIdentifier());
+        printf("SELFTEST loaded %s blocked=%d allowed=%d\n",
+               f->GetURL().ToString().c_str(),
+               net ? net->blocked : 0, net ? net->allowed : 0);
+      }
       fflush(stdout);
       struct QuitTask : CefTask {
         void Execute() override {
@@ -6019,6 +6326,10 @@ class App : public CefApp, public CefBrowserProcessHandler,
   void OnBeforeCommandLineProcessing(
       const CefString& process_type,
       CefRefPtr<CefCommandLine> command_line) override {
+    // Zero remote-control backdoors (PAW-05): strip dangerous
+    // switches in every process, however they were supplied.
+    for (auto& name : mewpaw::sec::ForbiddenSwitches())
+      if (command_line->HasSwitch(name)) command_line->RemoveSwitch(name);
     if (process_type == "renderer") {
       // Early fingerprint injection needs the level before page JS.
       command_line->AppendSwitchWithValue(
@@ -6026,20 +6337,18 @@ class App : public CefApp, public CefBrowserProcessHandler,
       return;
     }
     if (!process_type.empty()) return;  // browser process only
-    // Strict site isolation: one renderer process per site, so a
-    // compromised page cannot read another site's process memory.
-    command_line->AppendSwitch("site-per-process");
-    // Encrypted DNS (automatic: DoH when the resolver supports it,
-    // plain fallback so networks never break). Without this the
-    // local resolver sees every hostname (DNS leak tests).
-    if (g_doh_enabled) {
-      command_line->AppendSwitchWithValue("dns-over-https-mode", "automatic");
-      command_line->AppendSwitchWithValue(
-          "dns-over-https-templates",
-          "https://cloudflare-dns.com/dns-query{?dns}");
-    } else {
-      command_line->AppendSwitchWithValue("dns-over-https-mode", "off");
+    // Strict site isolation, telemetry/adware off, WebRTC local-IP
+    // hiding, Private Network Access (security_core.h).
+    for (auto& [name, value] : mewpaw::sec::HardenedSwitches(false)) {
+      if (value.empty()) command_line->AppendSwitch(name);
+      else command_line->AppendSwitchWithValue(name, value);
     }
+    // Encrypted DNS provider chosen in Settings (PAW-05).
+    auto doh = mewpaw::sec::ResolveDoh(g_doh_provider, g_doh_custom);
+    command_line->AppendSwitchWithValue("dns-over-https-mode", doh.mode);
+    if (!doh.templates.empty())
+      command_line->AppendSwitchWithValue("dns-over-https-templates",
+                                          doh.templates);
     if (g_sandbox_namespace)
       command_line->AppendSwitch("disable-setuid-sandbox");
   }

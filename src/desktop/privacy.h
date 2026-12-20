@@ -4,6 +4,7 @@
 #include <string>
 #include <vector>
 #include "filterlist.h"
+#include "../core/security/security_core.h"
 namespace mewpaw {
 inline bool IsTrackingParam(const std::string& raw) {
   std::string k = FLow(raw);
@@ -48,14 +49,10 @@ inline std::string StripTrackingParams(const std::string& url) {
   if (hash != std::string::npos) out += url.substr(hash);
   return out;
 }
+// Exact CIDR check (PAW-05): 172.16.0.0/12 only, proper IPv4/IPv6
+// parsing. The old prefix check matched public hosts in that range.
 inline bool IsLocalHost(const std::string& host) {
-  return host == "localhost" || host == "127.0.0.1" || host == "::1" ||
-         host.rfind("192.168.", 0) == 0 || host.rfind("10.", 0) == 0 ||
-         host.rfind("172.16.", 0) == 0 || host.rfind("172.17.", 0) == 0 ||
-         host.rfind("172.18.", 0) == 0 || host.rfind("172.19.", 0) == 0 ||
-         host.rfind("172.2", 0) == 0 || host.rfind("172.30.", 0) == 0 ||
-         host.rfind("172.31.", 0) == 0 ||
-         (host.size() > 6 && host.substr(host.size() - 6) == ".local");
+  return sec::IsLocalHostExact(host);
 }
 // HTTPS-first: upgrade public http navigations. Local/private and
 // already-https URLs are returned unchanged.
@@ -67,21 +64,19 @@ inline std::string HttpsUpgrade(const std::string& url) {
 inline std::string CleanNavigationUrl(const std::string& url) {
   return StripTrackingParams(HttpsUpgrade(url));
 }
+// HTTPS-Only with a user-approved per-site HTTP fallback (PAW-05):
+// hosts the user allowed after an HTTPS failure stay on HTTP.
+inline std::string CleanNavigationUrl(const std::string& url,
+                                      bool http_fallback_allowed) {
+  if (http_fallback_allowed && url.rfind("http://", 0) == 0)
+    return StripTrackingParams(url);
+  return CleanNavigationUrl(url);
+}
 // Cross-site referrer trimmed to origin; same-site unchanged.
+// Same-site is PSL-aware (PAW-05): a.co.uk and b.co.uk, and
+// alice.github.io and bob.github.io, are cross-site.
 inline std::string TrimReferrer(const std::string& referer,
                                 const std::string& target_url) {
-  if (referer.empty()) return referer;
-  std::string rh = FHost(referer), th = FHost(target_url);
-  auto reg = [](const std::string& h) {
-    size_t a = h.rfind('.');
-    if (a == std::string::npos) return h;
-    size_t b = h.rfind('.', a - 1);
-    return b == std::string::npos ? h : h.substr(b + 1);
-  };
-  if (reg(rh) == reg(th)) return referer;
-  size_t p = referer.find("://");
-  if (p == std::string::npos) return "";
-  size_t end = referer.find('/', p + 3);
-  return referer.substr(0, end) + "/";
+  return sec::TrimReferrerPsl(referer, target_url);
 }
 }  // namespace mewpaw
