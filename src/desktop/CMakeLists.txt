@@ -305,3 +305,8 @@ add_test(NAME student COMMAND student_test)
 add_executable(document_test
   ${CMAKE_CURRENT_SOURCE_DIR}/../core/document/tests/document_test.cc)
 add_test(NAME document COMMAND document_test)
+
+# PAW-12 developer suite + doctor + zero-trace uninstaller core tests
+add_executable(developer_test
+  ${CMAKE_CURRENT_SOURCE_DIR}/../core/developer/tests/developer_test.cc)
+add_test(NAME developer COMMAND developer_test)

@@ -416,5 +416,20 @@ for req in ["document.h","DocAction","doc-open","print-open","PrintToPDF","Parse
 if "document_test" not in cmake: fails.append("PAW-10 document_test not in CMake")
 doc_seg = ui[ui.find('id="docPanel"'):ui.find('id="settingsSurface"')]
 if "onclick" in doc_seg: fails.append("PAW-10 doc panel uses inline onclick")
-print(f"ui_luxury {len(icons)} icons ({len(mp_refs)} wired), 4 themes, CSS/rail/statusBar/masking/theme-sync + PAW-02 panels/menu/shortcuts + PAW-03 download core + PAW-04 download drawer + PAW-05 privacy/security + PAW-07 speed/RAM + PAW-08 pro security + PAW-09 accessibility/Smart Listen + PAW-10 document/print + PAW-11 student/daily-driver OK")
+
+# PAW-12 developer suite + doctor + zero-trace uninstaller wiring
+for req in ["devPanel","Developer Suite","mewpaw://doctor","Ctrl+Shift+I","devOut","devInput",
+            "Multi-Viewport","Request Inspector","Copy as curl","Localhost Port Radar",
+            "Security Header","Hard Nuke","Zero-Trace","data-dev-port","data-dev-role","data-dev-net","copyDev"]:
+    if req not in ui: fails.append(f"PAW-12 ui missing '{req}'")
+for req in ["developer.h","DevAction","dev-open","doctor-open","mewpaw://doctor","CopyCurl",
+            "AuditHeaders","HardNukePlan","DoctorReport","UninstallPlan","Redact"]:
+    if req not in main_cc: fails.append(f"PAW-12 main.cc missing '{req}'")
+if "developer_test" not in cmake: fails.append("PAW-12 developer_test not in CMake")
+dev_seg = ui[ui.find('id="devPanel"'):ui.find('id="settingsSurface"')]
+if "onclick" in dev_seg: fails.append("PAW-12 dev panel uses inline onclick")
+if fails:
+    print("FAIL:", fails)
+    sys.exit(1)
+print(f"ui_luxury {len(icons)} icons ({len(mp_refs)} wired), 4 themes, CSS/rail/statusBar/masking/theme-sync + PAW-02 panels/menu/shortcuts + PAW-03 download core + PAW-04 download drawer + PAW-05 privacy/security + PAW-07 speed/RAM + PAW-08 pro security + PAW-09 accessibility/Smart Listen + PAW-10 document/print + PAW-11 student/daily-driver + PAW-12 developer/doctor OK")
 sys.exit(0)
