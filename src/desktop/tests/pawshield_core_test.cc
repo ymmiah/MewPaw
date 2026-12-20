@@ -43,7 +43,14 @@ int main() {
   check(f.ShouldBlock("https://cdn.example.net/ads/banner.js", "news.site"));
   check(!f.ShouldBlock("https://cdn.example.net/app.js", "news.site"));
   check(f.ShouldBlock("https://metrics.example.org/p", "news.site"));
-  check(f.advertising_count == 2 && f.analytics_count == 1);
+  // PAW-05: counters live per tab, not on the global PawShield.
+  // Category is still reported by BlockCategory for the active tab.
+  check(f.BlockCategory("https://ads.example.net/b.js", "news.site") ==
+        "advertising");
+  check(f.BlockCategory("https://cdn.example.net/ads/banner.js", "news.site") ==
+        "advertising");
+  check(f.BlockCategory("https://metrics.example.org/p", "news.site") ==
+        "analytics");
   auto sel = f.CosmeticSelectors("example.com");
   check(sel.size() == 1 && sel[0] == ".ad-banner");
   check(f.CosmeticSelectors("other.site").size() == 1);
@@ -148,6 +155,5 @@ int main() {
       check(!bp.ShouldBlock("https://example.com/app.js", "example.com"));
     }
   }
-  printf("pawshield_core: %d/%d passed blocked=%d allowed=%d\n", n, n,
-         p.blocked_count, p.allowed_count);
+  printf("pawshield_core: %d/%d passed\n", n, n);
 }
