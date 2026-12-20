@@ -25,6 +25,16 @@ jobs:
         run: python3 app/tests/smoke_test.py
       - name: Desktop luxury UI tests
         run: python3 src/desktop/tests/ui_luxury_test.py
+      - name: Security core tests (PAW-05)
+        shell: bash
+        run: |
+          if command -v c++ >/dev/null 2>&1; then CXX=c++;
+          elif command -v g++ >/dev/null 2>&1; then CXX=g++;
+          else CXX=clang++; fi
+          exe=security_core_test
+          if [[ "$RUNNER_OS" == "Windows" ]]; then exe=security_core_test.exe; fi
+          "$CXX" -std=c++17 -O1 -o "$exe" src/core/security/tests/security_core_test.cc
+          "./$exe"
       - name: Download core HTTP tests (PAW-03)
         run: python3 src/core/downloader/tests/dl_core_http_test.py
       - name: Download core unit tests
