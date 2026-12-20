@@ -7,6 +7,7 @@
 #pragma once
 #include <algorithm>
 #include <cstdint>
+#include <deque>
 #include <map>
 #include <set>
 #include <string>
@@ -166,6 +167,48 @@ inline bool IsPrivateIpv4(uint32_t v) {
   if (a >= 224) return true;                               // multicast + reserved
   return false;
 }
+inline bool ParseHex16(const std::string& s, uint16_t* out) {
+  if (s.empty() || s.size() > 4) return false;
+  unsigned n = 0;
+  for (char c : s) {
+    int d;
+    if (c >= '0' && c <= '9') d = c - '0';
+    else if (c >= 'a' && c <= 'f') d = c - 'a' + 10;
+    else return false;
+    n = (n << 4) | (unsigned)d;
+  }
+  if (out) *out = (uint16_t)n;
+  return true;
+}
+// IPv4-mapped IPv6 tail: dotted (::ffff:192.168.1.1) or hex
+// (::ffff:c0a8:101 / ::ffff:c0a8:0101).
+inline bool ParseV4MappedTail(const std::string& tail, uint32_t* out) {
+  uint32_t m;
+  if (ParseIpv4(tail, &m)) {
+    if (out) *out = m;
+    return true;
+  }
+  auto parts = Split(tail, ':');
+  if (parts.size() != 2) return false;
+  uint16_t hi = 0, lo = 0;
+  if (!ParseHex16(parts[0], &hi) || !ParseHex16(parts[1], &lo)) return false;
+  if (out) *out = ((uint32_t)hi << 16) | (uint32_t)lo;
+  return true;
+}
+inline bool ExtractV4Mapped(const std::string& h, uint32_t* out) {
+  if (h.rfind("::ffff:", 0) == 0) return ParseV4MappedTail(h.substr(7), out);
+  // Expanded 0:0:0:0:0:ffff:... (hex groups or dotted IPv4 tail).
+  size_t mark = h.rfind(":ffff:");
+  if (mark == std::string::npos) {
+    if (h.rfind("0:0:0:0:0:ffff:", 0) == 0) mark = 10;  // points at ":ffff:"
+    else return false;
+  }
+  std::string prefix = h.substr(0, mark);
+  if (prefix.empty()) return false;
+  for (char c : prefix)
+    if (c != '0' && c != ':') return false;
+  return ParseV4MappedTail(h.substr(mark + 6), out);
+}
 inline bool IsLocalHostExact(const std::string& raw_host) {
   std::string host = Low(raw_host);
   while (!host.empty() && host.back() == '.') host.pop_back();
@@ -186,10 +229,8 @@ inline bool IsLocalHostExact(const std::string& raw_host) {
     size_t zone = h.find('%');
     if (zone != std::string::npos) h = h.substr(0, zone);
     if (h == "::1" || h == "::") return true;
-    if (h.rfind("::ffff:", 0) == 0) {  // v4-mapped
-      uint32_t m;
-      return ParseIpv4(h.substr(7), &m) && IsPrivateIpv4(m);
-    }
+    uint32_t mapped;
+    if (ExtractV4Mapped(h, &mapped)) return IsPrivateIpv4(mapped);
     // fe80::/10 link-local, fc00::/7 unique-local
     auto first = h.substr(0, h.find(':'));
     if (first.size() == 4) {
@@ -349,6 +390,91 @@ struct PermissionStore {
   }
 };
 
+// ---- Per-tab permission prompt queue (PAW-05) ----
+// One visible prompt per tab, keyed by browser_id. Concurrent
+// requests from the same or another tab are queued, never silently
+// denied. Closing a tab or a CEF dismiss drops that tab's queue.
+struct PendingPermPrompt {
+  int browser_id = -1;
+  uint64_t prompt_id = 0;
+  uint64_t request_id = 0;
+  std::string origin, label, container;
+  std::vector<PermKind> kinds;
+  bool is_private = false;
+};
+struct PermissionPromptQueue {
+  std::map<int, std::deque<PendingPermPrompt>> by_tab;
+  uint64_t next_request_id = 1;
+  uint64_t Enqueue(PendingPermPrompt p) {
+    p.request_id = next_request_id++;
+    by_tab[p.browser_id].push_back(p);
+    return p.request_id;
+  }
+  const PendingPermPrompt* FrontFor(int browser_id) const {
+    auto it = by_tab.find(browser_id);
+    if (it == by_tab.end() || it->second.empty()) return nullptr;
+    return &it->second.front();
+  }
+  bool TakeFront(int browser_id, PendingPermPrompt* out) {
+    auto it = by_tab.find(browser_id);
+    if (it == by_tab.end() || it->second.empty()) return false;
+    if (out) *out = it->second.front();
+    it->second.pop_front();
+    if (it->second.empty()) by_tab.erase(it);
+    return true;
+  }
+  // Drop a withdrawn CEF prompt (navigation / engine cancel).
+  bool Dismiss(int browser_id, uint64_t prompt_id, PendingPermPrompt* out) {
+    auto it = by_tab.find(browser_id);
+    if (it == by_tab.end()) return false;
+    auto& q = it->second;
+    for (auto qi = q.begin(); qi != q.end(); ++qi) {
+      if (prompt_id != 0 && qi->prompt_id != prompt_id) continue;
+      if (out) *out = *qi;
+      q.erase(qi);
+      if (q.empty()) by_tab.erase(it);
+      return true;
+    }
+    return false;
+  }
+  std::vector<PendingPermPrompt> EraseTab(int browser_id) {
+    std::vector<PendingPermPrompt> dropped;
+    auto it = by_tab.find(browser_id);
+    if (it == by_tab.end()) return dropped;
+    dropped.assign(it->second.begin(), it->second.end());
+    by_tab.erase(it);
+    return dropped;
+  }
+};
+
+// ---- External protocol handlers ----
+inline std::string SchemeOfUrl(const std::string& url) {
+  size_t p = url.find(':');
+  if (p == std::string::npos || p == 0) return "";
+  return Low(url.substr(0, p));
+}
+inline bool IsInternalBrowseScheme(const std::string& scheme) {
+  return scheme == "http" || scheme == "https" || scheme == "file" ||
+         scheme == "about" || scheme == "chrome-extension" ||
+         scheme == "blob" || scheme == "mewpaw";
+}
+inline bool IsDangerousExternalScheme(const std::string& scheme) {
+  static const std::set<std::string> kDanger = {
+      "javascript", "data", "vbscript", "ms-msdt", "search-ms",
+      "ms-officecmd", "shell", "jar", "view-source", "wyciwyg"};
+  return kDanger.count(scheme) > 0;
+}
+enum class ExternalProtocolDecision { Internal, Confirm, Refuse };
+inline ExternalProtocolDecision ClassifyNavigationScheme(
+    const std::string& url) {
+  std::string scheme = SchemeOfUrl(url);
+  if (scheme.empty() || IsInternalBrowseScheme(scheme))
+    return ExternalProtocolDecision::Internal;
+  if (IsDangerousExternalScheme(scheme))
+    return ExternalProtocolDecision::Refuse;
+  return ExternalProtocolDecision::Confirm;
+}
+
 // ---- HTTPS-Only with per-site HTTP fallback ----
 // Upgrade stays the default. Only after an HTTPS load failure on
 // a public host may the user allow HTTP for that exact host; the
@@ -383,15 +509,16 @@ struct HttpsFallbackStore {
   }
 };
 inline bool HttpsFailureEligible(int error_code, const std::string& url) {
-  // Connection-level failures only (not TLS errors, not aborts):
-  // -102 connection refused, -105 name not resolved,
-  // -106 internet disconnected, -118 connection timed out,
-  // -7 timed out, -101 connection reset, -104 connection failed.
+  // HTTPS connection failures where plain HTTP could succeed.
+  // DNS failure (-105) and internet disconnected (-106) are not
+  // HTTP-fallback cases: the host is unreachable either way.
+  // TLS errors and aborts stay ineligible.
+  // -7 timed out, -101 connection reset, -102 connection refused,
+  // -104 connection failed, -118 connection timed out.
   if (url.rfind("https://", 0) != 0) return false;
   if (IsLocalHostExact(HostOfUrl(url))) return false;
   switch (error_code) {
-    case -7: case -101: case -102: case -104:
-    case -105: case -106: case -118:
+    case -7: case -101: case -102: case -104: case -118:
       return true;
     default:
       return false;
@@ -485,6 +612,13 @@ inline std::vector<std::pair<std::string, std::string>> HardenedSwitches(
   };
   if (hardened_jit) s.push_back({"js-flags", "--jitless"});
   return s;
+}
+// CEF applies --js-flags on the browser-process command line at
+// launch. There is no per-tab or per-request-context JIT switch, so
+// Emerald Vault / Disposable Sandbox (private + agent) tabs inherit
+// the process-wide flag. Enable via setting or --mewpaw-jitless.
+inline bool WantJitless(bool setting_on, bool launch_flag) {
+  return setting_on || launch_flag;
 }
 
 }  // namespace mewpaw::sec

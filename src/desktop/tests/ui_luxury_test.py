@@ -322,6 +322,8 @@ sec_core = (R.parent / "core/security/security_core.h").read_text(encoding="utf-
 for req in ["permPrompt", "perm-decide|deny", "perm-decide|once",
             "perm-decide|allow", "Allow Once", "httpsPrompt",
             "https-fallback|allow", "https-fallback|dismiss",
+            "protoPrompt", "proto-decide|deny", "proto-decide|allow",
+            "jitlessBtn",
             "data-doh-pick=\"cloudflare\"", "data-doh-pick=\"quad9\"",
             "data-doh-pick=\"nextdns\"", "data-doh-pick=\"system\"",
             "dohCustom", "permSavedList", "Ask first",
@@ -336,7 +338,10 @@ for req in ["TabNetStore", "g_tab_net", "QueuePermissionPrompt",
             "HttpsFailureEligible", "ResolveDoh",
             "IsForbiddenSwitch",
             "HardenedSwitches", "IsLocalHostExact",
-            "perm-decide", "https-fallback", "dns-custom"]:
+            "perm-decide", "https-fallback", "dns-custom",
+            "OnDismissPermissionPrompt", "PermissionPromptQueue",
+            "EraseTabSecurity", "ClassifyNavigationScheme",
+            "WantJitless", "proto-decide", "jitless-toggle"]:
     if req not in main_cc:
         fails.append(f"PAW-05 main.cc missing '{req}'")
 for bad in ["g_net_log", "g_main_headers", "g_shield.blocked_count",

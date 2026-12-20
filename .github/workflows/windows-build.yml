@@ -10,12 +10,14 @@ on:
       - "cef-spike/**"
       - "src/desktop/**"
       - "src/core/downloader/**"
+      - "src/core/security/**"
       - ".github/workflows/windows-build.yml"
   pull_request:
     paths:
       - "cef-spike/**"
       - "src/desktop/**"
       - "src/core/downloader/**"
+      - "src/core/security/**"
       - ".github/workflows/windows-build.yml"
 
 env:

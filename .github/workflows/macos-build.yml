@@ -15,11 +15,13 @@ on:
     paths:
       - "src/desktop/**"
       - "src/core/downloader/**"
+      - "src/core/security/**"
       - ".github/workflows/macos-build.yml"
   pull_request:
     paths:
       - "src/desktop/**"
       - "src/core/downloader/**"
+      - "src/core/security/**"
       - ".github/workflows/macos-build.yml"
 
 env:

@@ -60,6 +60,13 @@ int main() {
   CHECK(IsLocalHostExact("fd00::1"));
   CHECK(IsLocalHostExact("::ffff:192.168.1.1"));
   CHECK(!IsLocalHostExact("::ffff:8.8.8.8"));
+  CHECK(IsLocalHostExact("::ffff:c0a8:101"));     // 192.168.1.1 hex
+  CHECK(IsLocalHostExact("::ffff:c0a8:0101"));
+  CHECK(IsLocalHostExact("::FFFF:C0A8:101"));
+  CHECK(IsLocalHostExact("0:0:0:0:0:ffff:c0a8:101"));
+  CHECK(IsLocalHostExact("::ffff:7f00:1"));       // 127.0.0.1 hex
+  CHECK(IsLocalHostExact("::ffff:0a00:0005"));    // 10.0.0.5 hex
+  CHECK(!IsLocalHostExact("::ffff:0808:0808"));   // 8.8.8.8 hex
   CHECK(!IsLocalHostExact("2606:4700:4700::1111"));
   // Per-tab isolation
   TabNetStore store;
@@ -128,10 +135,53 @@ int main() {
   CHECK(fb.Serialise().find("private-legacy") == std::string::npos);
   CHECK(fb.Allowed("personal", "192.168.1.1", false));  // local exempt
   CHECK(HttpsFailureEligible(-102, "https://legacy.example/"));
+  CHECK(HttpsFailureEligible(-118, "https://legacy.example/"));
   CHECK(!HttpsFailureEligible(-202, "https://legacy.example/"));  // TLS
   CHECK(!HttpsFailureEligible(-3, "https://legacy.example/"));    // abort
+  CHECK(!HttpsFailureEligible(-105, "https://legacy.example/"));  // DNS
+  CHECK(!HttpsFailureEligible(-106, "https://legacy.example/"));  // offline
   CHECK(!HttpsFailureEligible(-102, "http://legacy.example/"));
   CHECK(!HttpsFailureEligible(-102, "https://192.168.1.1/"));
+  // Per-tab permission prompt queue
+  PermissionPromptQueue pq;
+  PendingPermPrompt a; a.browser_id = 1; a.prompt_id = 11;
+  a.origin = "https://meet.example"; a.label = "camera";
+  PendingPermPrompt b; b.browser_id = 2; b.prompt_id = 22;
+  b.origin = "https://chat.example"; b.label = "microphone";
+  PendingPermPrompt a2; a2.browser_id = 1; a2.prompt_id = 12;
+  a2.origin = "https://meet.example"; a2.label = "notifications";
+  pq.Enqueue(a); pq.Enqueue(b); pq.Enqueue(a2);
+  CHECK(pq.FrontFor(1) && pq.FrontFor(1)->prompt_id == 11);
+  CHECK(pq.FrontFor(2) && pq.FrontFor(2)->prompt_id == 22);
+  CHECK(pq.FrontFor(3) == nullptr);
+  PendingPermPrompt taken;
+  CHECK(pq.TakeFront(1, &taken) && taken.prompt_id == 11);
+  CHECK(pq.FrontFor(1) && pq.FrontFor(1)->prompt_id == 12);
+  CHECK(pq.Dismiss(2, 22, &taken) && taken.browser_id == 2);
+  CHECK(pq.FrontFor(2) == nullptr);
+  auto dropped = pq.EraseTab(1);
+  CHECK(dropped.size() == 1 && dropped[0].prompt_id == 12);
+  CHECK(pq.FrontFor(1) == nullptr);
+  // External protocol classification
+  CHECK(ClassifyNavigationScheme("https://example.com/") ==
+        ExternalProtocolDecision::Internal);
+  CHECK(ClassifyNavigationScheme("mailto:user@example.com") ==
+        ExternalProtocolDecision::Confirm);
+  CHECK(ClassifyNavigationScheme("tel:+15555550100") ==
+        ExternalProtocolDecision::Confirm);
+  CHECK(ClassifyNavigationScheme("javascript:alert(1)") ==
+        ExternalProtocolDecision::Refuse);
+  CHECK(ClassifyNavigationScheme("ms-msdt:foo") ==
+        ExternalProtocolDecision::Refuse);
+  CHECK(ClassifyNavigationScheme("search-ms:query=x") ==
+        ExternalProtocolDecision::Refuse);
+  CHECK(WantJitless(false, false) == false);
+  CHECK(WantJitless(true, false) == true);
+  CHECK(WantJitless(false, true) == true);
+  bool has_jitless = false;
+  for (auto& [k, v] : HardenedSwitches(true))
+    if (k == "js-flags" && v == "--jitless") has_jitless = true;
+  CHECK(has_jitless);
   // DoH
   EQ(ResolveDoh("quad9", "").templates,
      "https://dns.quad9.net/dns-query{?dns}");

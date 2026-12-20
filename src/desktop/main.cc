@@ -123,6 +123,8 @@ static bool g_muted = false;
 static bool g_doh_enabled = true;  // derived: provider != system
 static std::string g_doh_provider = "cloudflare";  // PAW-05 selector
 static std::string g_doh_custom;  // custom DoH template (https only)
+static bool g_jitless = false;  // process-wide --jitless (CEF launch flag)
+static bool g_jitless_launch = false;  // --mewpaw-jitless
 static mewpaw::FindSession g_find;
 static std::string g_settings_section = "appearance";
 static std::string g_tools_view;  // library|report|tool
@@ -170,17 +172,13 @@ static std::string g_tool_title, g_tool_body;  // panel tool output
 static mewpaw::sec::TabNetStore g_tab_net;
 static mewpaw::sec::PermissionStore g_permissions;
 static mewpaw::sec::HttpsFallbackStore g_https_fallback;
-struct PendingPermission {
-  bool active = false;
-  std::string origin, label, container;
-  std::vector<mewpaw::sec::PermKind> kinds;
-  bool is_private = false;
-  int browser_id = -1;
-  uint32_t media_types = 0;
+struct PermCallbacks {
   CefRefPtr<CefPermissionPromptCallback> prompt_cb;
   CefRefPtr<CefMediaAccessCallback> media_cb;
+  uint32_t media_types = 0;
 };
-static PendingPermission g_pending_perm;
+static mewpaw::sec::PermissionPromptQueue g_perm_prompts;
+static std::map<uint64_t, PermCallbacks> g_perm_cbs;
 struct HttpsPrompt {
   bool active = false;
   std::string url, host, container;
@@ -188,6 +186,13 @@ struct HttpsPrompt {
   int browser_id = -1;
 };
 static HttpsPrompt g_https_prompt;
+struct ProtocolPrompt {
+  bool active = false;
+  std::string url, scheme;
+  int browser_id = -1;
+};
+static ProtocolPrompt g_protocol_prompt;
+static std::set<std::string> g_protocol_allow_once;
 static double g_zoom = 1.0;
 static std::string g_selftest_tool;
 static const char* kVersion = "0.1.0";
@@ -378,6 +383,7 @@ static void SaveSettings() {
     << "\ndoh=" << (g_doh_enabled ? "on" : "off")
     << "\ndoh_provider=" << g_doh_provider
     << "\ndoh_custom=" << EncodeBlob(g_doh_custom)
+    << "\njitless=" << (g_jitless ? 1 : 0)
     << "\nperm_saved=" << EncodeBlob(g_permissions.Serialise())
     << "\nhttps_fallback=" << EncodeBlob(g_https_fallback.Serialise())
     << "\nfilter_url=" << g_filter_url
@@ -418,6 +424,8 @@ static void LoadSettings() {
       g_doh_enabled = g_doh_provider != "system";
     } else if (line.rfind("doh_custom=", 0) == 0) {
       g_doh_custom = DecodeBlob(line.substr(11));
+    } else if (line.rfind("jitless=", 0) == 0) {
+      g_jitless = line.substr(8) == "1";
     } else if (line.rfind("perm_saved=", 0) == 0) {
       g_permissions.Parse(DecodeBlob(line.substr(11)));
     } else if (line.rfind("https_fallback=", 0) == 0) {
@@ -1027,6 +1035,30 @@ static int64_t DlDone(const DlItem& d) {
   if (d.kind == "stream") return d.segments.empty() ? 0 : d.segments[0].done;
   return mewpaw::dl::SegmentsDone(d.segments);
 }
+static int ActiveBrowserId() {
+  auto b = ActiveBrowser();
+  return b ? b->GetIdentifier() : -1;
+}
+static void CancelPermCallbacks(uint64_t request_id, bool dismiss_engine) {
+  auto it = g_perm_cbs.find(request_id);
+  if (it == g_perm_cbs.end()) return;
+  if (dismiss_engine) {
+    if (it->second.prompt_cb)
+      it->second.prompt_cb->Continue(CEF_PERMISSION_RESULT_DENY);
+    if (it->second.media_cb) it->second.media_cb->Cancel();
+  }
+  g_perm_cbs.erase(it);
+}
+static void EraseTabSecurity(int browser_id) {
+  if (browser_id < 0) return;
+  auto dropped = g_perm_prompts.EraseTab(browser_id);
+  for (auto& p : dropped) CancelPermCallbacks(p.request_id, true);
+  if (g_https_prompt.active && g_https_prompt.browser_id == browser_id)
+    g_https_prompt = HttpsPrompt{};
+  if (g_protocol_prompt.active && g_protocol_prompt.browser_id == browser_id)
+    g_protocol_prompt = ProtocolPrompt{};
+  g_tab_net.Erase(browser_id);
+}
 static void Broadcast() {
   std::ostringstream js;
   auto b = ActiveBrowser();
@@ -1047,15 +1079,26 @@ static void Broadcast() {
      << ",doh:" << (g_doh_enabled ? "true" : "false")
      << ",dohProvider:" << JsString(g_doh_provider)
      << ",dohCustom:" << JsString(g_doh_custom)
-     << ",permPrompt:" << (g_pending_perm.active
-          ? "{origin:" + JsString(g_pending_perm.origin) +
-            ",label:" + JsString(g_pending_perm.label) +
-            ",container:" + JsString(g_pending_perm.container) +
-            ",isPrivate:" + (g_pending_perm.is_private ? "true" : "false") + "}"
-          : std::string("null"))
-     << ",httpsPrompt:" << (g_https_prompt.active
+     << ",jitless:" << (mewpaw::sec::WantJitless(g_jitless, g_jitless_launch)
+                            ? "true" : "false");
+  {
+    const auto* vis = g_perm_prompts.FrontFor(ActiveBrowserId());
+    js << ",permPrompt:" << (vis
+          ? "{origin:" + JsString(vis->origin) +
+            ",label:" + JsString(vis->label) +
+            ",container:" + JsString(vis->container) +
+            ",isPrivate:" + (vis->is_private ? "true" : "false") + "}"
+          : std::string("null"));
+  }
+  js << ",httpsPrompt:" << (g_https_prompt.active &&
+          g_https_prompt.browser_id == ActiveBrowserId()
           ? "{host:" + JsString(g_https_prompt.host) +
             ",url:" + JsString(g_https_prompt.url) + "}"
+          : std::string("null"))
+     << ",protoPrompt:" << (g_protocol_prompt.active &&
+          g_protocol_prompt.browser_id == ActiveBrowserId()
+          ? "{url:" + JsString(g_protocol_prompt.url) +
+            ",scheme:" + JsString(g_protocol_prompt.scheme) + "}"
           : std::string("null"))
      << ",panelMode:" << JsString(g_panel_mode)
      << ",settingsSection:" << JsString(g_settings_section)
@@ -4581,7 +4624,7 @@ class ShellHandler : public CefMessageRouterBrowserSide::Handler {
         if (!g_tabs[i].is_private && !g_tabs[i].agent)
           g_closed_tabs.push_back(g_tabs[i].url);
         if (g_tabs[i].view && g_tabs[i].view->GetBrowser())
-          g_tab_net.Erase(g_tabs[i].view->GetBrowser()->GetIdentifier());
+          EraseTabSecurity(g_tabs[i].view->GetBrowser()->GetIdentifier());
         g_content->RemoveChildView(g_tabs[i].view);
         if (i == g_agent_tab) g_agent_tab = -1;
         else if (i < g_agent_tab) g_agent_tab--;
@@ -4636,32 +4679,37 @@ class ShellHandler : public CefMessageRouterBrowserSide::Handler {
       }
     } else if (action == "perm-decide") {
       // arg: allow (remember) | once (allow once) | deny (remember)
-      if (g_pending_perm.active) {
+      // Answer applies only to the active tab's front prompt.
+      mewpaw::sec::PendingPermPrompt pending;
+      int bid = ActiveBrowserId();
+      if (g_perm_prompts.TakeFront(bid, &pending)) {
         bool allow = arg == "allow" || arg == "once";
         bool remember = arg != "once";
-        for (auto kind : g_pending_perm.kinds)
-          g_permissions.Decide(g_pending_perm.container,
-              g_pending_perm.origin, kind,
+        for (auto kind : pending.kinds)
+          g_permissions.Decide(pending.container,
+              pending.origin, kind,
               allow ? mewpaw::sec::PermDecision::Allow
                     : mewpaw::sec::PermDecision::Deny,
-              remember, g_pending_perm.is_private);
-        if (remember && !g_pending_perm.is_private) SaveSettings();
-        if (g_pending_perm.prompt_cb)
-          g_pending_perm.prompt_cb->Continue(
-              allow ? CEF_PERMISSION_RESULT_ACCEPT
-                    : CEF_PERMISSION_RESULT_DENY);
-        if (g_pending_perm.media_cb) {
-          if (allow) g_pending_perm.media_cb->Continue(
-              g_pending_perm.media_types);
-          else g_pending_perm.media_cb->Cancel();
+              remember, pending.is_private);
+        if (remember && !pending.is_private) SaveSettings();
+        auto cb = g_perm_cbs.find(pending.request_id);
+        if (cb != g_perm_cbs.end()) {
+          if (cb->second.prompt_cb)
+            cb->second.prompt_cb->Continue(
+                allow ? CEF_PERMISSION_RESULT_ACCEPT
+                      : CEF_PERMISSION_RESULT_DENY);
+          if (cb->second.media_cb) {
+            if (allow) cb->second.media_cb->Continue(cb->second.media_types);
+            else cb->second.media_cb->Cancel();
+          }
+          g_perm_cbs.erase(cb);
         }
         g_toast = std::string(allow ? "Allowed " : "Denied ") +
-                  g_pending_perm.label + " for " + g_pending_perm.origin +
-                  (remember ? (g_pending_perm.is_private
+                  pending.label + " for " + pending.origin +
+                  (remember ? (pending.is_private
                                    ? " (this private session only)."
                                    : " (remembered for this container).")
                             : " (once).");
-        g_pending_perm = PendingPermission{};
       }
     } else if (action == "perm-forget") {
       // arg: container|origin
@@ -4690,6 +4738,31 @@ class ShellHandler : public CefMessageRouterBrowserSide::Handler {
         g_toast = "Staying on HTTPS for " + g_https_prompt.host + ".";
       }
       g_https_prompt = HttpsPrompt{};
+    } else if (action == "proto-decide") {
+      if (g_protocol_prompt.active &&
+          g_protocol_prompt.browser_id == ActiveBrowserId()) {
+        if (arg == "allow") {
+          g_protocol_allow_once.insert(g_protocol_prompt.url);
+          for (auto& t : g_tabs)
+            if (t.view && t.view->GetBrowser() &&
+                t.view->GetBrowser()->GetIdentifier() ==
+                    g_protocol_prompt.browser_id)
+              t.view->GetBrowser()->GetMainFrame()->LoadURL(
+                  g_protocol_prompt.url);
+          g_toast = "Opening external app for " +
+                    g_protocol_prompt.scheme + " at your confirmation.";
+        } else {
+          g_toast = "External app link cancelled.";
+        }
+        g_protocol_prompt = ProtocolPrompt{};
+      }
+    } else if (action == "jitless-toggle") {
+      g_jitless = !g_jitless;
+      SaveSettings();
+      g_toast = g_jitless
+          ? "JIT-restricted mode on. Restart MewPaw to apply --jitless "
+            "to the whole browser process."
+          : "JIT-restricted mode off. Restart MewPaw to restore JIT.";
     } else if (action == "shield") {
       if (g_panel_mode == "shield") ClosePanel();
       else OpenPanel("shield", 360);
@@ -4899,6 +4972,10 @@ class Client : public CefClient, public CefLifeSpanHandler,
                public CefContextMenuHandler, public CefFindHandler {
  public:
   CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler() override { return this; }
+  void OnBeforeClose(CefRefPtr<CefBrowser> browser) override {
+    if (g_router) g_router->OnBeforeClose(browser);
+    if (browser) EraseTabSecurity(browser->GetIdentifier());
+  }
   CefRefPtr<CefContextMenuHandler> GetContextMenuHandler() override {
     return this;
   }
@@ -4998,7 +5075,8 @@ class Client : public CefClient, public CefLifeSpanHandler,
                              std::vector<mewpaw::sec::PermKind> kinds,
                              CefRefPtr<CefPermissionPromptCallback> prompt_cb,
                              CefRefPtr<CefMediaAccessCallback> media_cb,
-                             uint32_t media_types) {
+                             uint32_t media_types,
+                             uint64_t prompt_id = 0) {
     const Tab* tab = TabForBrowser(browser->GetIdentifier());
     std::string container = tab ? tab->container : "personal";
     bool is_private = tab && tab->is_private;
@@ -5013,22 +5091,25 @@ class Client : public CefClient, public CefLifeSpanHandler,
       if (media_cb) media_cb->Continue(media_types);
       return false;
     }
-    if (any_deny || g_pending_perm.active) {
+    if (any_deny) {
       if (prompt_cb) prompt_cb->Continue(CEF_PERMISSION_RESULT_DENY);
       if (media_cb) media_cb->Cancel();
       return false;
     }
-    g_pending_perm = PendingPermission{};
-    g_pending_perm.active = true;
-    g_pending_perm.origin = origin;
-    g_pending_perm.label = KindLabel(kinds);
-    g_pending_perm.container = container;
-    g_pending_perm.kinds = kinds;
-    g_pending_perm.is_private = is_private;
-    g_pending_perm.browser_id = browser->GetIdentifier();
-    g_pending_perm.media_types = media_types;
-    g_pending_perm.prompt_cb = prompt_cb;
-    g_pending_perm.media_cb = media_cb;
+    mewpaw::sec::PendingPermPrompt pending;
+    pending.browser_id = browser->GetIdentifier();
+    pending.origin = origin;
+    pending.label = KindLabel(kinds);
+    pending.container = container;
+    pending.kinds = kinds;
+    pending.is_private = is_private;
+    pending.prompt_id = prompt_id;
+    uint64_t rid = g_perm_prompts.Enqueue(pending);
+    PermCallbacks cbs;
+    cbs.prompt_cb = prompt_cb;
+    cbs.media_cb = media_cb;
+    cbs.media_types = media_types;
+    g_perm_cbs[rid] = cbs;
     Broadcast();
     return true;
   }
@@ -5051,13 +5132,25 @@ class Client : public CefClient, public CefLifeSpanHandler,
     return true;
   }
   bool OnShowPermissionPrompt(
-      CefRefPtr<CefBrowser> browser, uint64_t, const CefString& origin,
+      CefRefPtr<CefBrowser> browser, uint64_t prompt_id, const CefString& origin,
       uint32_t requested_permissions,
       CefRefPtr<CefPermissionPromptCallback> callback) override {
     QueuePermissionPrompt(browser, origin.ToString(),
                           KindsFor(requested_permissions), callback,
-                          nullptr, 0);
+                          nullptr, 0, prompt_id);
     return true;
+  }
+  void OnDismissPermissionPrompt(
+      CefRefPtr<CefBrowser> browser, uint64_t prompt_id,
+      cef_permission_request_result_t) override {
+    if (!browser) return;
+    mewpaw::sec::PendingPermPrompt dismissed;
+    if (g_perm_prompts.Dismiss(browser->GetIdentifier(), prompt_id,
+                               &dismissed)) {
+      // CEF already withdrew the request; drop callbacks without Continue.
+      CancelPermCallbacks(dismissed.request_id, false);
+      Broadcast();
+    }
   }
   // TLS errors are never bypassed.
   bool OnCertificateError(CefRefPtr<CefBrowser>, cef_errorcode_t,
@@ -5276,6 +5369,8 @@ class Client : public CefClient, public CefLifeSpanHandler,
         int i = g_active;
         if (!g_tabs[i].is_private && !g_tabs[i].agent)
           g_closed_tabs.push_back(g_tabs[i].url);
+        if (g_tabs[i].view && g_tabs[i].view->GetBrowser())
+          EraseTabSecurity(g_tabs[i].view->GetBrowser()->GetIdentifier());
         g_content->RemoveChildView(g_tabs[i].view);
         if (i == g_agent_tab) g_agent_tab = -1;
         else if (i < g_agent_tab) g_agent_tab--;
@@ -5398,12 +5493,33 @@ class Client : public CefClient, public CefLifeSpanHandler,
       // External protocol handlers need explicit confirmation
       // (PAW-05): only our own pages, extensions and blob: pass;
       // ms-msdt:, search-ms:, javascript: and friends are refused.
+      auto decision = mewpaw::sec::ClassifyNavigationScheme(url);
+      if (g_protocol_allow_once.erase(url))
+        return false;
+      if (decision == mewpaw::sec::ExternalProtocolDecision::Refuse &&
+          !IsAgentBrowserId(browser->GetIdentifier())) {
+        g_toast = "Blocked dangerous app link: " + url.substr(0, 80);
+        PlaySoundFile("mewpaw-security-alert.wav");
+        Broadcast();
+        return true;
+      }
+      if (decision == mewpaw::sec::ExternalProtocolDecision::Confirm &&
+          !IsAgentBrowserId(browser->GetIdentifier())) {
+        g_protocol_prompt = ProtocolPrompt{};
+        g_protocol_prompt.active = true;
+        g_protocol_prompt.url = url;
+        g_protocol_prompt.scheme = mewpaw::sec::SchemeOfUrl(url);
+        g_protocol_prompt.browser_id = browser->GetIdentifier();
+        Broadcast();
+        return true;
+      }
       bool own_page =
           url.rfind("file://", 0) == 0 || url == "about:blank" ||
           url.rfind("chrome-extension://", 0) == 0 ||
           url.rfind("blob:", 0) == 0;
       if (!own_page &&
-          !IsAgentBrowserId(browser->GetIdentifier())) {
+          !IsAgentBrowserId(browser->GetIdentifier()) &&
+          decision != mewpaw::sec::ExternalProtocolDecision::Internal) {
         g_toast = "Blocked external app link: " + url.substr(0, 80);
         PlaySoundFile("mewpaw-security-alert.wav");
         Broadcast();
@@ -6123,6 +6239,8 @@ static void ShredSiteNow() {
 static void CloseTabsWhere(const std::function<bool(const Tab&)>& pred) {
   for (int i = (int)g_tabs.size() - 1; i >= 0; i--) {
     if (!pred(g_tabs[i])) continue;
+    if (g_tabs[i].view && g_tabs[i].view->GetBrowser())
+      EraseTabSecurity(g_tabs[i].view->GetBrowser()->GetIdentifier());
     if (g_content) g_content->RemoveChildView(g_tabs[i].view);
     if (i == g_agent_tab) g_agent_tab = -1;
     else if (i < g_agent_tab) g_agent_tab--;
@@ -6359,7 +6477,8 @@ class App : public CefApp, public CefBrowserProcessHandler,
     if (!process_type.empty()) return;  // browser process only
     // Strict site isolation, telemetry/adware off, WebRTC local-IP
     // hiding, Private Network Access (security_core.h).
-    for (auto& [name, value] : mewpaw::sec::HardenedSwitches(false)) {
+    for (auto& [name, value] : mewpaw::sec::HardenedSwitches(
+             mewpaw::sec::WantJitless(g_jitless, g_jitless_launch))) {
       if (value.empty()) command_line->AppendSwitch(name);
       else command_line->AppendSwitchWithValue(name, value);
     }
@@ -6789,6 +6908,7 @@ int main(int argc, char* argv[]) {
     else if (a.rfind("--url=", 0) == 0) g_start_url = a.substr(6);
     else if (a.rfind("--theme=", 0) == 0) g_theme = a.substr(8);
     else if (a == "--mute") g_muted = true;
+    else if (a == "--mewpaw-jitless") g_jitless_launch = true;
     else if (a.rfind("--tool=", 0) == 0) g_selftest_tool = a.substr(7);
     else if (a.rfind("--filter-url=", 0) == 0) g_filter_url = a.substr(13);
     else if (a.rfind("--rdap-demo=", 0) == 0)
