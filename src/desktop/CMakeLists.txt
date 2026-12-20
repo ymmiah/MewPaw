@@ -253,9 +253,20 @@ if(_MEWPAW_OPTIONAL_ASSETS)
     COMMENT "Copying MewPaw logo/sounds beside the executable")
 endif()
 
-# PAW-03 download-core tests in ctest: real local HTTP server
-# (206/200/ETag/drop/expired/crash-reconcile/SHA-256/work-stealing).
+# PAW-06 ctest gate: every C++ unit suite runs on every PR
+# (Ubuntu/macOS/Windows build workflows call ctest). PAW-03
+# download-core HTTP E2E (206/200/ETag/drop/expired/crash/SHA-256)
+# is registered below too.
 enable_testing()
+foreach(_t agent containers downloads extensions fingerprint library
+           pawshield_core report sandbox search security uninstall vault)
+  add_executable(${_t}_test tests/${_t}_test.cc)
+  target_link_libraries(${_t}_test mewpaw_crypto_lib mewpaw_dl_core)
+  if(WIN32)
+    target_link_libraries(${_t}_test ws2_32)
+  endif()
+  add_test(NAME ${_t} COMMAND ${_t}_test)
+endforeach()
 add_executable(dl_core_test
   ${CMAKE_CURRENT_SOURCE_DIR}/../core/downloader/tests/dl_core_test.cc)
 target_link_libraries(dl_core_test mewpaw_dl_core)
