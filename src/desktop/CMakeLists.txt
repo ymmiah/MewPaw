@@ -301,3 +301,7 @@ add_test(NAME accessibility COMMAND accessibility_test)
 add_executable(student_test
   ${CMAKE_CURRENT_SOURCE_DIR}/../core/student/tests/student_test.cc)
 add_test(NAME student COMMAND student_test)
+# PAW-10 document + print studio core tests in ctest
+add_executable(document_test
+  ${CMAKE_CURRENT_SOURCE_DIR}/../core/document/tests/document_test.cc)
+add_test(NAME document COMMAND document_test)
