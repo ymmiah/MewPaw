@@ -390,6 +390,20 @@ if "accessibility_test" not in cmake: fails.append("PAW-09 accessibility_test no
 listen_seg = ui[ui.find('id="listenPanel"'):ui.find('id="settingsSurface"')]
 if "onclick" in listen_seg: fails.append("PAW-09 listen panel uses inline onclick")
 
+# PAW-11 student suite + daily-driver wiring
+for req in ["studyPanel","Student Suite","Ctrl+K","Ctrl+Shift+A","Ctrl+Shift+X",
+            "data-cite-style","citeGrab","copyCitation","copyBib","study-lock|25",
+            "Offline Page Vault","PawDrop","Capture &amp; Privacy Redact",
+            "10-Second Migration","aiBridgeToggle","boostRange","renderStudy"]:
+    if req not in ui: fails.append(f"PAW-11 ui missing '{req}'")
+for req in ["student.h","StudyAction","study-cite","study-lock","study-vault-save",
+            "FormatCitation","Bibliography","ResearchPack","DraftPack",
+            "g_study_lock.Blocks","PawDropPin"]:
+    if req not in main_cc: fails.append(f"PAW-11 main.cc missing '{req}'")
+if "student_test" not in cmake: fails.append("PAW-11 student_test not in CMake")
+study_seg = ui[ui.find('id="studyPanel"'):ui.find('id="settingsSurface"')]
+if "onclick" in study_seg: fails.append("PAW-11 study panel uses inline onclick")
+
 if fails:
     print("FAIL:", fails)
     sys.exit(1)
@@ -402,5 +416,5 @@ for req in ["document.h","DocAction","doc-open","print-open","PrintToPDF","Parse
 if "document_test" not in cmake: fails.append("PAW-10 document_test not in CMake")
 doc_seg = ui[ui.find('id="docPanel"'):ui.find('id="settingsSurface"')]
 if "onclick" in doc_seg: fails.append("PAW-10 doc panel uses inline onclick")
-print(f"ui_luxury {len(icons)} icons ({len(mp_refs)} wired), 4 themes, CSS/rail/statusBar/masking/theme-sync + PAW-02 panels/menu/shortcuts + PAW-03 download core + PAW-04 download drawer + PAW-05 privacy/security + PAW-07 speed/RAM + PAW-08 pro security + PAW-09 accessibility/Smart Listen + PAW-10 document/print OK")
+print(f"ui_luxury {len(icons)} icons ({len(mp_refs)} wired), 4 themes, CSS/rail/statusBar/masking/theme-sync + PAW-02 panels/menu/shortcuts + PAW-03 download core + PAW-04 download drawer + PAW-05 privacy/security + PAW-07 speed/RAM + PAW-08 pro security + PAW-09 accessibility/Smart Listen + PAW-10 document/print + PAW-11 student/daily-driver OK")
 sys.exit(0)
