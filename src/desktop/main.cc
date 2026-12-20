@@ -4756,7 +4756,7 @@ class ShellHandler : public CefMessageRouterBrowserSide::Handler {
       if (g_perm_prompts.TakeFront(bid, &pending)) {
         bool allow = arg == "allow" || arg == "once";
         bool remember = arg != "once";
-        for (auto kind : pending.kinds)
+        for (auto kind : pending.kinds) {
           g_permissions.Decide(pending.container,
               pending.origin, kind,
               allow ? mewpaw::sec::PermDecision::Allow
@@ -4766,6 +4766,7 @@ class ShellHandler : public CefMessageRouterBrowserSide::Handler {
             g_perm_expiry.Grant(pending.container+"|"+pending.origin+"|"+
                 mewpaw::sec::PermKindName(kind), (int64_t)time(nullptr),
                 pending.is_private ? 0 : g_perm_minutes);
+        }
         if (remember && !pending.is_private) SaveSettings();
         auto cb = g_perm_cbs.find(pending.request_id);
         if (cb != g_perm_cbs.end()) {
