@@ -5006,6 +5006,7 @@ class ShellHandler : public CefMessageRouterBrowserSide::Handler {
     else if (action.rfind("doc-",0)==0 || action.rfind("print-",0)==0) DocAction(action,arg);
     else if (action.rfind("a11y-",0)==0 || action.rfind("listen-",0)==0) A11yAction(action,arg);
     else if (action.rfind("dev-",0)==0 || action.rfind("doctor-",0)==0) DevAction(action,arg);
+    else if (action == "palette-open") OpenPanel("palette", 560);
     else if (action.rfind("study-",0)==0) StudyAction(action,arg);
     else if (action == "tab") ShowTab(atoi(arg.c_str()));
     else if (action == "closetab") {
@@ -5811,7 +5812,8 @@ class Client : public CefClient, public CefLifeSpanHandler,
     if (alt && !mod && key == 'R') { A11yAction("listen-open",""); return done(); }  // Alt+R Smart Listen
     if (mod && shift && key == 'A') { StudyAction("study-vault-open",""); return done(); }  // Ctrl+Shift+A Offline Page Vault
     if (mod && shift && key == 'X') { StudyAction("study-capture",""); return done(); }  // Ctrl+Shift+X Capture & Redact
-    if (mod && !shift && key == 'K') { StudyAction("study-open",""); return done(); }  // Ctrl+K Student Suite search
+    if (mod && shift && key == 'K') { StudyAction("study-open",""); return done(); }  // Ctrl+Shift+K Student Suite
+    if (mod && !shift && key == 'K') { OpenPanel("palette", 560); return done(); }  // Ctrl+K command palette
     if ((mod && key == 'R') || key == 0x74) {  // Ctrl+R / F5 (VK_F5)
       if (b) b->Reload();
       return done();
@@ -6747,7 +6749,7 @@ static void StudyAction(const std::string& action,const std::string& arg){
   if(action=="study-open"||action=="study-vault-open"){
     OpenPanel("study",560); g_scroll_to="studyPanel";
     g_study_msg=action=="study-vault-open"
-      ?"Offline Page Vault: save this page, search it offline from here or Ctrl+K."
+      ?"Offline Page Vault: save this page, search it offline from here or Ctrl+Shift+K."
       :"Student Suite: citations, bibliography, study lock, vault and daily-driver tools. All local.";
   } else if(action=="study-cite"){
     // arg = style|author|year  (title/url grabbed from active tab)
@@ -6776,7 +6778,7 @@ static void StudyAction(const std::string& action,const std::string& arg){
     g_study_lock.until=0; g_study_msg="Deep Study Lock off.";
   } else if(action=="study-vault-save"){
     g_study_vault+=title+"\t"+url+"\n";
-    g_study_msg="Saved to Offline Page Vault (searchable offline, Ctrl+K).";
+    g_study_msg="Saved to Offline Page Vault (searchable offline, Ctrl+Shift+K).";
   } else if(action=="study-snapshot"){
     g_study_snapshot.clear();
     for(auto&t:g_tabs)if(!t.is_private&&!t.sandbox)

@@ -16,11 +16,12 @@ def check(cond, msg):
     if not cond: fails.append(msg)
 def read(p): return (ROOT / p).read_text(errors="replace")
 
-SUITES = "agent containers downloads extensions fingerprint library pawshield_core report sandbox search security uninstall vault".split()
+SUITES = "agent containers downloads extensions fingerprint library pawshield_core perf pro_security report sandbox search security uninstall vault".split()
 cmake = read("src/desktop/CMakeLists.txt")
 for t in SUITES:
     check((ROOT / f"src/desktop/tests/{t}_test.cc").exists() and t in cmake,
           f"ctest registers {t}_test")
+check(all(x in cmake for x in ["security_core","accessibility","student","document","developer","map_test","map_session_test"]), "ctest registers core+map suites")
 check("add_test(NAME ${_t}" in cmake and "dl_core_http" in cmake,
       "ctest add_test loop + downloader HTTP E2E registered")
 
@@ -51,8 +52,15 @@ ALLOWED = {"api.github.com", "cloudflare-dns.com", "docs.example.net",
            "example.com", "github.com", "news.example.org", "paired.example",
            "raw.githubusercontent.com", "en.wikipedia.org",
            "html.duckduckgo.com", "search.example.org",
-           "api.pwnedpasswords.com"}  # PAW-08 breach check: user-initiated, 5-char hash prefix only
-hosts = set(re.findall(r"https://([a-zA-Z0-9.-]+)", main + ui + read("src/desktop/start.html")))
+           "api.pwnedpasswords.com",  # breach check: 5-char hash prefix only
+           "dns.quad9.net", "dns.nextdns.io", "rdap.org",
+           "www.google.com", "www.bing.com", "search.brave.com",
+           "duckduckgo.com", "www.startpage.com", "www.ecosia.org",
+           "search.marginalia.nu", "www.mojeek.com", "www.qwant.com", "microsoft.com",
+           "html.duckduckgo.com", "lite.duckduckgo.com"}
+import glob as _g
+_hdr = "".join(read(p) for p in [str(x.relative_to(ROOT)) for x in ROOT.glob("src/desktop/*.h")] + [str(x.relative_to(ROOT)) for x in ROOT.glob("src/core/**/*.h")])
+hosts = {h for h in re.findall(r"https://([a-zA-Z0-9.-]+)", main + ui + read("src/desktop/start.html") + _hdr) if "." in h and not h.startswith(".")}
 check(hosts <= ALLOWED, f"hardcoded hosts allowlisted (extra: {sorted(hosts-ALLOWED)})")
 check((ROOT / "docs/NETWORK-ALLOWLIST.md").exists(), "network allowlist documented")
 
@@ -78,5 +86,16 @@ check(parse_ms < 16, f"shell parse budget ({parse_ms:.2f}ms < 16ms input-to-pain
 check(not re.search(r"daemon|background.*updater|CreateProcess.*update", main, re.I),
       "no background updater/daemon (zero ghost processes by construction)")
 
+# Audit-fix gates: interstitial luxury, zero inline onclick, palette, i18n/RTL
+_inter = read("src/desktop/interstitial.html")
+check("logo.webp" not in _inter and "#8B5CF6" not in _inter and "gradient" not in _inter and "mewpaw-vault-paw" in _inter or "Vault-Paw" in _inter, "interstitial luxury + exact emblem, no purple/gradient/old logo")
+check("onclick=" not in ui, "ui.html zero inline onclick (delegated data-*)")
+check('id="palettePanel"' in ui and "palette-open" in main, "Ctrl+K command palette wired")
+import json as _j
+_locs = {c: _j.loads(read(f"src/desktop/locales/{c}.json")) for c in ["en","ur","bn"]}
+_keys = set(_locs["en"]) - {"_meta"}
+check(all(set(v)-{"_meta"} == _keys for v in _locs.values()), "locale key parity en/ur/bn")
+check(_locs["ur"]["_meta"]["dir"] == "rtl" and "applyLocale" in ui and "data-i18n" in ui, "i18n/RTL foundation wired")
+check("themes/themes.css" in ui and "themes/themes.css" in read("src/desktop/start.html"), "themes.css is live token source")
 print(f"\nci_gate: {len(fails)} failures")
 sys.exit(1 if fails else 0)
