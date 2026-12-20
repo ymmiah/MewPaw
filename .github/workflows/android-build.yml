@@ -2,6 +2,9 @@ name: Android build (APK)
 permissions:
   contents: read
 on:
+  workflow_call:
+  pull_request:
+    paths: ["src/android/**", "src/core/downloader/**", "src/design/**", ".github/workflows/android-build.yml"]
   push:
     paths: ["src/android/**", "src/core/downloader/**", "src/design/**", ".github/workflows/android-build.yml"]
   workflow_dispatch:

@@ -2,6 +2,9 @@ name: iOS build (simulator, unsigned)
 permissions:
   contents: read
 on:
+  workflow_call:
+  pull_request:
+    paths: ["src/ios/**", "src/core/downloader/**", "src/design/**", ".github/workflows/ios-build.yml"]
   push:
     paths: ["src/ios/**", "src/core/downloader/**", "src/design/**", ".github/workflows/ios-build.yml"]
   workflow_dispatch:

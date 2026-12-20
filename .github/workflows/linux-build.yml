@@ -81,7 +81,7 @@ jobs:
             "-DCEF_ROOT=$PWD/cef-spike/cef" -DCMAKE_BUILD_TYPE=Release
           cmake --build build/desktop --parallel 3
 
-      - name: Run download-core ctest
+      - name: Run ctest gate (13 C++ suites + downloader E2E)
         run: ctest --test-dir build/desktop --output-on-failure
 
       - name: Stage
