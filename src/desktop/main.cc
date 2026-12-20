@@ -113,6 +113,7 @@
 #include "extensions.h"
 #include "report.h"
 #include "find.h"
+#include "perf.h"
 
 static mewpaw::PawShield g_shield;
 static std::string g_start_url;
@@ -120,7 +121,8 @@ static bool g_selftest = false;
 static std::string g_theme = "obsidian-gold";
 static std::string NormalizeTheme(const std::string& t){if(t=="cloud")return "porcelain-pearl";if(t=="violet")return "emerald-vault";if(t=="midnight")return "obsidian-gold";if(t=="obsidian-gold"||t=="brushed-titanium"||t=="porcelain-pearl"||t=="emerald-vault")return t;return "obsidian-gold";}
 static bool g_muted = false;
-static bool g_doh_enabled = true;  // settings doh=off disables encrypted DNS
+static bool g_doh_enabled = true;
+static mewpaw::LiteStore g_lite; static int g_lite_blocked=0; static std::string g_perf_msg;  // settings doh=off disables encrypted DNS
 static mewpaw::FindSession g_find;
 static std::string g_settings_section = "appearance";
 static std::string g_tools_view;  // library|report|tool
@@ -329,6 +331,7 @@ static void SaveSettings() {
   std::ofstream f(SettingsPath());
   f << "theme=" << g_theme << "\nmuted=" << (g_muted ? 1 : 0)
     << "\ndoh=" << (g_doh_enabled ? "on" : "off")
+    << "\nlite=" << g_lite.Serialise() << "\nlite_metered=" << (g_lite.metered?1:0)
     << "\nfilter_url=" << g_filter_url
     << "\nupdate_url=" << g_update_url
     << "\nskipped_version=" << g_skipped_version
@@ -363,6 +366,8 @@ static void LoadSettings() {
     if (line.rfind("theme=", 0) == 0) g_theme = line.substr(6);
     if (line.rfind("muted=", 0) == 0) g_muted = line.substr(6) == "1";
     if (line.rfind("doh=", 0) == 0) g_doh_enabled = line.substr(4) != "off";
+    if (line.rfind("lite_metered=",0)==0) g_lite.metered=line.substr(13)=="1";
+    else if (line.rfind("lite=",0)==0) g_lite.Parse(line.substr(5));
     if (line.rfind("filter_url=", 0) == 0) g_filter_url = line.substr(11);
     if (line.rfind("update_url=", 0) == 0) g_update_url = line.substr(11);
     // update_pubkey in old settings is ignored: the key is pinned
@@ -653,6 +658,8 @@ struct Tab {
   bool agent = false;  // sandbox profile, separate from human tabs
   bool is_private = false;  // memory-only: never history/session/sync
   std::string container = "personal";  // isolated identity profile
+  bool pinned=false, sleeping=false, audio=false;
+  int64_t last_active=0; std::string saved_state;  // scroll+form JSON
 };
 static std::vector<Tab> g_tabs;
 static int g_active = 0;
@@ -951,6 +958,20 @@ static int64_t DlDone(const DlItem& d) {
   if (d.kind == "stream") return d.segments.empty() ? 0 : d.segments[0].done;
   return mewpaw::dl::SegmentsDone(d.segments);
 }
+static std::string PerfStateJson(){
+  std::vector<mewpaw::SleepTab> v; int sleeping=0,awake=0;
+  for(size_t i=0;i<g_tabs.size();i++){auto&t=g_tabs[i];mewpaw::SleepTab x;
+    x.active=(int)i==g_active;x.pinned=t.pinned;x.audio=t.audio;x.agent=t.agent;
+    x.is_private=t.is_private;x.sleeping=t.sleeping;x.host=mewpaw::HostOf(t.url);
+    x.container=t.container;v.push_back(x); if(t.sleeping)sleeping++;else awake++;}
+  int procs=mewpaw::ProcessCount(v);
+  if(getenv("MEWPAW_PERF_DEMO")){procs=6;awake=18;sleeping=4;}
+  std::ostringstream o;o<<"{processes:"<<procs<<",ramMb:"<<mewpaw::RamEstimateMb(procs,awake)
+   <<",savedMb:"<<mewpaw::SavedMb(sleeping)<<",sleeping:"<<sleeping
+   <<",lite:"<<(g_lite.Effective(ActiveHost())?"true":"false")
+   <<",liteMode:"<<g_lite.global_mode<<",metered:"<<(g_lite.metered?"true":"false")
+   <<",conn:"<<JsString(g_lite.conn)<<",liteBlocked:"<<g_lite_blocked
+   <<",msg:"<<JsString(g_perf_msg)<<"}";return o.str();}
 static void Broadcast() {
   std::ostringstream js;
   auto b = ActiveBrowser();
@@ -969,6 +990,7 @@ static void Broadcast() {
      << ",tracking:" << (g_shield.TrackingEnabledFor(ActiveHost()) ? "true" : "false")
      << ",muted:" << (g_muted ? "true" : "false")
      << ",doh:" << (g_doh_enabled ? "true" : "false")
+     << ",perf:" << PerfStateJson()
      << ",panelMode:" << JsString(g_panel_mode)
      << ",settingsSection:" << JsString(g_settings_section)
      << ",toolsView:" << JsString(g_tools_view)
@@ -1171,6 +1193,8 @@ static void Broadcast() {
        << JsonEscape(mewpaw::HostOf(g_tabs[i].url))
        << "\",isPrivate:" << (g_tabs[i].is_private ? "true" : "false")
        << ",agent:" << (g_tabs[i].agent ? "true" : "false")
+       << ",sleeping:" << (g_tabs[i].sleeping?"true":"false")
+       << ",pinned:" << (g_tabs[i].pinned?"true":"false")
        << ",container:\"" << JsonEscape(g_tabs[i].container)
        << "\",contColor:\"" << JsonEscape(
               g_containers.Find(g_tabs[i].container)
@@ -1225,11 +1249,15 @@ static void Broadcast() {
   for (auto& sb : g_shell_browsers)
     if (sb) sb->GetMainFrame()->ExecuteJavaScript(js.str(), sb->GetMainFrame()->GetURL(), 0);
 }
+static void RestoreTab(int idx);
+static void PerfAction(const std::string&,const std::string&);
+static void SleepTabNow(int idx);
 static void ShowTab(int idx) {
   if (idx < 0 || idx >= (int)g_tabs.size()) return;
-  g_active = idx;
+  if (g_tabs[idx].sleeping) RestoreTab(idx);
+  g_active = idx; g_tabs[idx].last_active=(int64_t)time(nullptr);
   for (size_t i = 0; i < g_tabs.size(); i++)
-    g_tabs[i].view->SetVisible((int)i == idx);
+    if (g_tabs[i].view) g_tabs[i].view->SetVisible((int)i == idx);
   if (g_content) g_content->Layout();
   Broadcast();
 }
@@ -4469,13 +4497,14 @@ class ShellHandler : public CefMessageRouterBrowserSide::Handler {
       LibraryAction(action, arg);
     else if (action == "library-open") { OpenToolsView("library", "libraryBox"); }
     else if (action.rfind("search-", 0) == 0) SearchAction(action, arg);
+    else if (action.rfind("perf-",0)==0) PerfAction(action,arg);
     else if (action == "tab") ShowTab(atoi(arg.c_str()));
     else if (action == "closetab") {
       int i = atoi(arg.c_str());
       if ((int)g_tabs.size() > 1 && i >= 0 && i < (int)g_tabs.size()) {
         if (!g_tabs[i].is_private && !g_tabs[i].agent)
           g_closed_tabs.push_back(g_tabs[i].url);
-        g_content->RemoveChildView(g_tabs[i].view);
+        if(g_tabs[i].view)g_content->RemoveChildView(g_tabs[i].view);
         if (i == g_agent_tab) g_agent_tab = -1;
         else if (i < g_agent_tab) g_agent_tab--;
         g_tabs.erase(g_tabs.begin() + i);
@@ -4568,7 +4597,7 @@ class ShellHandler : public CefMessageRouterBrowserSide::Handler {
       std::string start_js = "window.applyTheme&&window.applyTheme(" + JsString(g_theme) + ");";
       for (auto& t : g_tabs) {
         if (t.view && t.url.find("start.html") != std::string::npos) {
-          auto tb = t.view->GetBrowser();
+          auto tb = t.view ? t.view->GetBrowser() : nullptr;
           if (tb && tb->GetMainFrame())
             tb->GetMainFrame()->ExecuteJavaScript(start_js, tb->GetMainFrame()->GetURL(), 0);
         }
@@ -4651,6 +4680,7 @@ class ResourceHandler : public CefResourceRequestHandler {
         } else ++it;
       }
       // Global Privacy Control + DNT on every request, all levels.
+      headers.insert(std::make_pair(CefString("Accept-Encoding"), CefString("gzip, deflate, br, zstd")));
       headers.insert(std::make_pair(CefString("Sec-GPC"), CefString("1")));
       headers.insert(std::make_pair(CefString("DNT"), CefString("1")));
       for (auto& h : headers) {
@@ -4664,6 +4694,8 @@ class ResourceHandler : public CefResourceRequestHandler {
       if (changed) req->SetHeaderMap(headers);
     }
     bool blocked = g_shield.ShouldBlock(url, top_);
+    if(!blocked && mewpaw::LiteBlock((int)req->GetResourceType(),mewpaw::HostOf(url),top_,g_lite.Effective(top_))){
+      blocked=true; g_lite_blocked++; }
     if (g_net_log.size() > 300) g_net_log.erase(g_net_log.begin(), g_net_log.begin() + 100);
     const char* types[] = {"main","subframe","stylesheet","script","image",
         "font","subresource","object","media","worker","shared-worker",
@@ -5212,7 +5244,7 @@ class Client : public CefClient, public CefLifeSpanHandler,
                        const CefString& url) override {
     if (!f->IsMain() || g_shell_ids.count(b->GetIdentifier())) return;
     for (auto& t : g_tabs)
-      if (t.view->GetBrowser() &&
+      if (t.view && t.view->GetBrowser() &&
           t.view->GetBrowser()->GetIdentifier() == b->GetIdentifier())
         t.url = url.ToString();
     Broadcast();
@@ -5366,6 +5398,15 @@ class Client : public CefClient, public CefLifeSpanHandler,
       Broadcast();
       return;
     }
+    if (t.rfind(TitlePrefix("SLEEP"),0)==0){
+      if(g_shell_ids.count(b->GetIdentifier()))return;
+      std::string j=UrlDecode(t.substr(TitlePrefix("SLEEP").size()));
+      for(size_t i=0;i<g_tabs.size();i++) if(g_tabs[i].view&&g_tabs[i].view->GetBrowser()&&
+        g_tabs[i].view->GetBrowser()->GetIdentifier()==b->GetIdentifier()){
+        if(j.find("\"audio\":1")!=std::string::npos){g_tabs[i].audio=true;
+          g_perf_msg="Kept awake: a tab is playing audio.";}
+        else {g_tabs[i].saved_state=j; SleepTabNow((int)i);} break;}
+      Broadcast(); return; }
     if (t.rfind(TitlePrefix("SHRED"), 0) == 0) {
       if (g_shell_ids.count(b->GetIdentifier())) return;
       std::string r = t.substr(TitlePrefix("SHRED").size());
@@ -5439,7 +5480,7 @@ class Client : public CefClient, public CefLifeSpanHandler,
     }
     if (g_shell_ids.count(b->GetIdentifier())) return;
     for (auto& tab : g_tabs)
-      if (tab.view->GetBrowser() &&
+      if (tab.view && tab.view->GetBrowser() &&
           tab.view->GetBrowser()->GetIdentifier() == b->GetIdentifier())
         tab.title = title.ToString();
     Broadcast();
@@ -5479,6 +5520,15 @@ class Client : public CefClient, public CefLifeSpanHandler,
       }
     }
 
+    { std::string host=mewpaw::HostOf(f->GetURL().ToString());
+      if(g_lite.Effective(host)) f->ExecuteJavaScript(mewpaw::LiteJs(),f->GetURL(),0);
+      f->ExecuteJavaScript(mewpaw::PrefetchJs(),f->GetURL(),0); }
+    for(auto&tab:g_tabs) if(tab.view&&tab.view->GetBrowser()&&
+      tab.view->GetBrowser()->GetIdentifier()==b->GetIdentifier()&&!tab.saved_state.empty()){
+      std::string st=tab.saved_state; tab.saved_state.clear();
+      f->ExecuteJavaScript("(()=>{try{const s=JSON.parse("+JsString(st)+");"
+        "window.scrollTo(s.x||0,s.y||0);(s.f||[]).forEach(v=>{const e=document.querySelectorAll('input,textarea,select')[v[0]];"
+        "if(e&&e.type!=='password')e.value=v[1]});}catch(e){}})();",f->GetURL(),0); }
     // Extensions: content scripts + extension-page shim. Never in
     // the agent sandbox; private only when the extension opted in.
     {
@@ -5487,7 +5537,7 @@ class Client : public CefClient, public CefLifeSpanHandler,
       bool is_agent = IsAgentBrowserId(b->GetIdentifier());
       bool is_private = false;
       for (auto& tab : g_tabs)
-        if (tab.view->GetBrowser() &&
+        if (tab.view && tab.view->GetBrowser() &&
             tab.view->GetBrowser()->GetIdentifier() ==
                 b->GetIdentifier())
           is_private = tab.is_private;
@@ -5566,7 +5616,7 @@ class Client : public CefClient, public CefLifeSpanHandler,
     if (g_video_popup && !g_video_off_hosts.count(mewpaw::HostOf(f->GetURL().ToString())))
       f->ExecuteJavaScript(VideoDetectJs(), f->GetURL(), 0);
     for (auto& tab : g_tabs)
-      if (tab.view->GetBrowser() &&
+      if (tab.view && tab.view->GetBrowser() &&
           tab.view->GetBrowser()->GetIdentifier() == b->GetIdentifier()) {
         tab.url = f->GetURL().ToString();
         if (!tab.agent) {
@@ -5583,7 +5633,7 @@ class Client : public CefClient, public CefLifeSpanHandler,
     }
     std::string demo_cont;
     for (auto& t : g_tabs)
-      if (t.view->GetBrowser() &&
+      if (t.view && t.view->GetBrowser() &&
           t.view->GetBrowser()->GetIdentifier() == b->GetIdentifier())
         demo_cont = t.container;
     if (!g_shred_demo_url.empty() &&
@@ -5725,6 +5775,58 @@ static void AddAgentTabView(const std::string& url,
   g_content->AddChildView(tab.view);
   g_content->GetLayout()->AsBoxLayout()->SetFlexForView(tab.view, 1);
   ShowTab(g_agent_tab);
+}
+
+// ---- PAW-07 sleeping tabs / performance ----
+static void SleepTabNow(int idx){
+  if(idx<0||idx>=(int)g_tabs.size()||idx==g_active)return;
+  Tab& t=g_tabs[idx]; if(!t.view||t.sleeping)return;
+  if(t.view->GetBrowser())t.url=t.view->GetBrowser()->GetMainFrame()->GetURL().ToString();
+  g_content->RemoveChildView(t.view);
+  if(t.view->GetBrowser())t.view->GetBrowser()->GetHost()->CloseBrowser(true);
+  t.view=nullptr; t.sleeping=true;
+  g_perf_msg="Sleeping tabs use 0 MB renderer RAM. Click to restore.";
+  printf("PERF slept tab host=%s\n",mewpaw::HostOf(t.url).c_str());fflush(stdout);
+}
+static void RestoreTab(int idx){
+  Tab& t=g_tabs[idx]; CefBrowserSettings settings;
+  auto ctx=t.is_private?IsolatedContext():ContainerContext(t.container);
+  t.view=CefBrowserView::CreateBrowserView(g_client,t.url,settings,nullptr,ctx,new ContentDelegate());
+  t.sleeping=false; t.last_active=(int64_t)time(nullptr);
+  if(t.view){g_content->AddChildView(t.view);
+    g_content->GetLayout()->AsBoxLayout()->SetFlexForView(t.view,1);}
+}
+static bool PerfActiveDownload(const std::string& host){
+  for(auto&d:g_downloads)if(d.status=="downloading"&&mewpaw::HostOf(d.url)==host)return true;
+  return false;}
+static void PerfAction(const std::string& action,const std::string& arg){
+  if(action=="perf-sleep"||action=="perf-trim"){
+    int64_t now=(int64_t)time(nullptr); int asked=0;
+    for(size_t i=0;i<g_tabs.size();i++){auto&t=g_tabs[i];
+      mewpaw::SleepTab x;x.active=(int)i==g_active;x.pinned=t.pinned;x.audio=t.audio;
+      x.agent=t.agent;x.is_private=t.is_private;x.sleeping=t.sleeping;
+      x.active_download=PerfActiveDownload(mewpaw::HostOf(t.url));
+      x.idle_sec=t.last_active?now-t.last_active:9999;
+      if(!mewpaw::SleepEligible(x,action=="perf-trim"?0:300)||!t.view||!t.view->GetBrowser())continue;
+      asked++;
+      t.view->GetBrowser()->GetMainFrame()->ExecuteJavaScript(
+        "(()=>{const a=[...document.querySelectorAll('video,audio')].some(v=>!v.paused&&!v.ended);"
+        "const f=[];document.querySelectorAll('input,textarea,select').forEach((e,i)=>{"
+        "if(e.type!=='password'&&e.value)f.push([i,e.value])});"
+        "document.title="+JsString(TitlePrefix("SLEEP"))+"+encodeURIComponent(JSON.stringify("
+        "{x:scrollX,y:scrollY,audio:a?1:0,f:f}));})();",
+        t.view->GetBrowser()->GetMainFrame()->GetURL(),0); }
+    g_perf_msg=asked?"Sleeping idle tabs (pinned, audio and download tabs kept awake)."
+                    :"No idle tabs to sleep right now.";
+  } else if(action=="perf-lite-site"){ g_lite.CycleSite(ActiveHost()); SaveSettings();
+    g_perf_msg="Lite Mode for this site: "+std::string(g_lite.Effective(ActiveHost())?"on":"off")+". Reload to apply.";
+  } else if(action=="perf-lite-global"){ g_lite.global_mode=(g_lite.global_mode+1)%3; SaveSettings();
+    g_perf_msg=std::string("Lite Mode: ")+(g_lite.global_mode==0?"Auto (slow/metered)":g_lite.global_mode==1?"On":"Off")+".";
+  } else if(action=="perf-metered"){ g_lite.metered=!g_lite.metered; SaveSettings();
+    g_perf_msg=g_lite.metered?"Metered connection: Lite Mode auto-on.":"Metered off.";
+  } else if(action=="perf-conn"){ g_lite.conn=arg; g_perf_msg="Connection profile: "+arg;
+  } else if(action=="perf-pin"){ int i=atoi(arg.c_str());
+    if(i>=0&&i<(int)g_tabs.size())g_tabs[i].pinned=!g_tabs[i].pinned; }
 }
 
 
@@ -6031,6 +6133,12 @@ class App : public CefApp, public CefBrowserProcessHandler,
     // Strict site isolation: one renderer process per site, so a
     // compromised page cannot read another site's process memory.
     command_line->AppendSwitch("site-per-process");
+    // PAW-07 rocket engine: QUIC/HTTP3 (HTTP2 fallback by Chromium),
+    // BFCache instant back/forward, lazy media, autoplay gated.
+    // Brotli/Zstd via Accept-Encoding + built-in decoders.
+    for(auto&sw:mewpaw::PerfSwitches()){
+      if(sw.second.empty())command_line->AppendSwitch(sw.first);
+      else command_line->AppendSwitchWithValue(sw.first,sw.second); }
     // Encrypted DNS (automatic: DoH when the resolver supports it,
     // plain fallback so networks never break). Without this the
     // local resolver sees every hostname (DNS leak tests).

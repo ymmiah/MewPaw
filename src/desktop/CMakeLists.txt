@@ -259,7 +259,7 @@ endif()
 # is registered below too.
 enable_testing()
 foreach(_t agent containers downloads extensions fingerprint library
-           pawshield_core report sandbox search security uninstall vault)
+           pawshield_core perf report sandbox search security uninstall vault)
   add_executable(${_t}_test tests/${_t}_test.cc)
   target_link_libraries(${_t}_test mewpaw_crypto_lib mewpaw_dl_core)
   if(WIN32)

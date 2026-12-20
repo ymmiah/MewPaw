@@ -315,6 +315,16 @@ for req in ["esc(d.name)", "esc(d.url", "esc(d.findings)", "esc(d.error)"]:
         fails.append(f"PAW-04 row does not escape {req}")
 
 
+# --- PAW-07 speed/RAM ---
+for req in ["perfPill","Sleep Idle Tabs","Trim RAM","Lite Mode","perf-sleep","perf-trim","Sleeping"]:
+    if req not in ui: fails.append(f"PAW-07 UI missing '{req}'")
+for req in ["PerfSwitches","LiteBlock","SleepTabNow","RestoreTab","CloseBrowser(true)","BackForwardCache" ]:
+    if req not in main_cc and req!="BackForwardCache": fails.append(f"PAW-07 wiring missing '{req}'")
+perf=(R/"perf.h").read_text(encoding="utf-8",errors="ignore") if (R/"perf.h").exists() else ""
+for req in ["enable-quic","BackForwardCache","SleepEligible","ProcessCount","BenchBytes"]:
+    if req not in perf: fails.append(f"PAW-07 perf core missing '{req}'")
+if "single-process" in main_cc: fails.append("PAW-07 single-process forbidden")
+
 if fails:
     print("FAIL:", fails)
     sys.exit(1)

@@ -357,6 +357,7 @@ body[data-mode=tools] #slideover{width:560px;max-width:100%;margin-left:auto}
 <footer id="statusBar" role="status" aria-live="polite">
  <div class="stGroup"><span class="stDot" aria-hidden="true"></span><span id="statusShield">PawShield Active</span></div>
  <div class="stGroup" style="flex:1;justify-content:center"><span id="statusUrl">MewPaw Start Page</span></div>
+ <div class="stGroup"><span id="perfPill">Performance · —</span><button data-send="perf-sleep" title="Sleep idle tabs">Sleep idle</button><button data-send="perf-trim" title="Sleep all eligible tabs and trim RAM">Trim RAM</button></div>
  <div class="stGroup"><span id="statusLayout">Horizontal</span><span>·</span><span id="statusTheme">Obsidian Gold</span></div>
 </footer></section>
 
@@ -378,6 +379,7 @@ body[data-mode=tools] #slideover{width:560px;max-width:100%;margin-left:auto}
   <button aria-selected="false" data-set-nav="downloads"><span class="iconTile"><svg class="ic" aria-hidden="true"><use href="#mp-icon-download"/></svg></span>Downloads &amp; Storage</button>
   <button aria-selected="false" data-set-nav="permissions"><span class="iconTile"><svg class="ic" aria-hidden="true"><use href="#mp-icon-vault-lock"/></svg></span>Permissions</button>
   <button aria-selected="false" data-set-nav="security"><span class="iconTile"><svg class="ic" aria-hidden="true"><use href="#mp-icon-globe"/></svg></span>Security &amp; Encrypted DNS</button>
+  <button aria-selected="false" data-set-nav="performance"><span class="iconTile"><svg class="ic" aria-hidden="true"><use href="#mp-icon-shield"/></svg></span>Performance &amp; Lite Mode</button>
   <button aria-selected="false" data-set-nav="shortcuts"><span class="iconTile"><svg class="ic" aria-hidden="true"><use href="#mp-icon-keyboard"/></svg></span>Keyboard Shortcuts</button>
   <button aria-selected="false" data-set-nav="extensions"><span class="iconTile"><svg class="ic" aria-hidden="true"><use href="#mp-icon-extensions"/></svg></span>Extensions</button>
   <button aria-selected="false" data-set-nav="containers"><span class="iconTile"><svg class="ic" aria-hidden="true"><use href="#mp-icon-containers"/></svg></span>Containers</button>
@@ -419,6 +421,17 @@ body[data-mode=tools] #slideover{width:560px;max-width:100%;margin-left:auto}
   <div class="setRow"><span>Encrypted DNS</span><button class="mp-toggle" id="dohToggle" role="switch" aria-checked="true" data-dns-toggle="1" aria-label="Encrypted DNS"></button></div>
   <p id="dohStatus" style="color:var(--mp-text-muted);font-size:12.5px;margin:8px 0 12px">Encrypted DNS is on (automatic DNS-over-HTTPS).</p>
   <button class="mp-btn" data-send="update-filters"><svg class="ic sm" aria-hidden="true"><use href="#mp-icon-shield"/></svg>Update filter list</button>
+  </section>
+  <section class="setSection" data-set-section="performance">
+  <h2 style="font-size:22px">Performance &amp; Lite Mode</h2>
+  <p id="perfSummary" style="color:var(--mp-text-muted);margin:6px 0 12px">MewPaw Performance: —</p>
+  <div class="row"><button class="mp-btn primary" data-send="perf-sleep">Sleep Idle Tabs</button>
+  <button class="mp-btn" data-send="perf-trim">Trim RAM</button>
+  <button class="mp-btn" data-send="perf-lite-global" id="liteGlobalBtn">Lite Mode: Auto</button>
+  <button class="mp-btn" data-send="perf-lite-site" id="liteSiteBtn">Lite for this site</button>
+  <button class="mp-btn" data-send="perf-metered" id="meteredBtn">Metered: off</button></div>
+  <p style="color:var(--mp-text-muted);font-size:12.5px;margin-top:12px">Sleeping tabs terminate their renderer (0 MB) and restore scroll and form state on click. Pinned, audio and active-download tabs stay awake. Lite Mode lazy-loads images and frames, blocks autoplay and heavy third-party scripts, fonts and media before download. RAM is an estimate from process count.</p>
+  <p id="perfMsg" style="font-size:12.5px;margin-top:8px"></p>
   </section>
   <section class="setSection" data-set-section="shortcuts">
   <h2 style="font-size:22px">Keyboard Shortcuts</h2>
@@ -954,12 +967,12 @@ function renderTabs(s){
  const list=s.tabs||[];
  const tabs=document.getElementById('tabs');
  if(tabs){
-  tabs.innerHTML=list.map((t,i)=>`<div class="tab cont cont-${esc(t.contColor||'violet')} ${i===s.active?'active':''}" title="${t.isPrivate?'Private tab':esc(t.container||'personal')+' container'}" data-send="tab|${i}"><span class="contDot"></span><span class="contIc">${icon(t.isPrivate?'private':(t.contIcon||'paw'),'ic sm')}</span><span>${t.isPrivate?'Private · ':''}${esc(t.title||t.host||'New tab')}</span><button class="x" title="Close tab" data-stop="1" data-send="closetab|${i}">${icon('x','ic sm')}</button></div>`).join('')
+  tabs.innerHTML=list.map((t,i)=>`<div class="tab cont cont-${esc(t.contColor||'violet')} ${i===s.active?'active':''}" title="${t.isPrivate?'Private tab':esc(t.container||'personal')+' container'}" data-send="tab|${i}"><span class="contDot"></span><span class="contIc">${icon(t.isPrivate?'private':(t.contIcon||'paw'),'ic sm')}</span><span>${t.sleeping?'Sleeping · ':''}${t.pinned?'Pinned · ':''}${t.isPrivate?'Private · ':''}${esc(t.title||t.host||'New tab')}</span><button class="x" title="Close tab" data-stop="1" data-send="closetab|${i}">${icon('x','ic sm')}</button></div>`).join('')
    +` <button id="newtab" title="New tab" data-send="newtab">${icon('plus')}</button>`;
  }
  const rail=document.getElementById('railTabs');
  if(rail){
-  rail.innerHTML=list.map((t,i)=>`<div class="railTab cont cont-${esc(t.contColor||'violet')} ${i===s.active?'active':''}" title="${t.isPrivate?'Private tab':esc(t.container||'personal')+' container'}" data-send="tab|${i}"><span class="contDot"></span><span class="contIc">${icon(t.isPrivate?'private':(t.contIcon||'paw'),'ic sm')}</span><span class="railTitle">${t.isPrivate?'Private · ':''}${esc(t.title||t.host||'New tab')}</span><button class="x" title="Close tab" data-stop="1" data-send="closetab|${i}">${icon('x','ic sm')}</button></div>`).join('');
+  rail.innerHTML=list.map((t,i)=>`<div class="railTab cont cont-${esc(t.contColor||'violet')} ${i===s.active?'active':''}" title="${t.isPrivate?'Private tab':esc(t.container||'personal')+' container'}" data-send="tab|${i}"><span class="contDot"></span><span class="contIc">${icon(t.isPrivate?'private':(t.contIcon||'paw'),'ic sm')}</span><span class="railTitle">${t.sleeping?'Sleeping · ':''}${t.pinned?'Pinned · ':''}${t.isPrivate?'Private · ':''}${esc(t.title||t.host||'New tab')}</span><button class="x" title="Close tab" data-stop="1" data-send="closetab|${i}">${icon('x','ic sm')}</button></div>`).join('');
  }
  const ws=document.getElementById('railWorkspaces');
  if(ws){
@@ -980,6 +993,13 @@ window.mewpawState=s=>{
  renderTabs(s);
  const stShield=document.getElementById('statusShield');
  if(stShield)stShield.textContent='PawShield '+(s.score!=null?s.score+'/100':'Active')+(s.blocked?' · '+s.blocked+' blocked':'');
+ const pf=s.perf||{};const pp=document.getElementById('perfPill');
+ if(pp)pp.textContent='Performance · '+(pf.processes||0)+' processes · ~'+(pf.ramMb||0)+' MB'+(pf.sleeping?' · '+pf.sleeping+' sleeping, ~'+pf.savedMb+' MB saved':'')+(pf.lite?' · Lite on':'');
+ const ps=document.getElementById('perfSummary');
+ if(ps)ps.textContent='MewPaw Performance: '+(pf.processes||0)+' active processes · ~'+(pf.ramMb||0)+' MB RAM (estimate) · '+(pf.sleeping||0)+' sleeping tabs saving ~'+(pf.savedMb||0)+' MB · Lite '+(pf.lite?'on for this site':'off')+' · '+(pf.liteBlocked||0)+' heavy requests blocked';
+ const lg=document.getElementById('liteGlobalBtn');if(lg)lg.textContent='Lite Mode: '+(['Auto (slow/metered)','On','Off'][pf.liteMode||0]);
+ const mb=document.getElementById('meteredBtn');if(mb)mb.textContent='Metered: '+(pf.metered?'on':'off');
+ const pm=document.getElementById('perfMsg');if(pm)pm.textContent=pf.msg||'';
  const stUrl=document.getElementById('statusUrl');
  if(stUrl)stUrl.textContent=internal?'MewPaw Start Page':rawUrl;
  const stTheme=document.getElementById('statusTheme');
