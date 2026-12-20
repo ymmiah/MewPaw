@@ -111,7 +111,7 @@ jobs:
         timeout-minutes: 20
         run: cmake --build build/desktop --parallel 3
 
-      - name: Run download-core ctest
+      - name: Run ctest gate (13 C++ suites + downloader E2E)
         run: ctest --test-dir build/desktop --output-on-failure
 
       - name: Stage app bundle

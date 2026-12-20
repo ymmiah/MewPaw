@@ -3337,7 +3337,9 @@ struct DlTickTask : CefTask {
     }
     MaybeStartQueue();
     if (any) Broadcast();
-    if (getenv("MEWPAW_SEARCH_DEMO")) {
+    static bool demo_seeded = false;
+    if (!demo_seeded && getenv("MEWPAW_SEARCH_DEMO")) {
+      demo_seeded = true;  // PAW-06: seed once, never duplicate rows
       // Screenshot/demo only: in-memory rows, nothing searched.
       int64_t now = (int64_t)time(nullptr);
       g_library.AddBookmark("https://example.com/", "Example",
