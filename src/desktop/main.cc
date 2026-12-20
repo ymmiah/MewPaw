@@ -118,6 +118,7 @@
 #include "find.h"
 #include "perf.h"
 #include "pro_security.h"
+#include "../core/tts/accessibility.h"
 
 static mewpaw::PawShield g_shield;
 static std::string g_start_url;
@@ -135,6 +136,9 @@ static mewpaw::pro::Expiry g_perm_expiry; static mewpaw::pro::CertPins g_cert_pi
 static std::map<std::string,std::string> g_cont_proxy,g_cont_lock;
 static std::set<std::string> g_cont_unlocked;
 static std::string g_link_label,g_pro_msg,g_clean_url; static int g_cookie_rejected=0;
+static mewpaw::a11y::Prefs g_a11y; static mewpaw::a11y::SiteExcludes g_listen_excl;
+static std::string g_listen_text,g_listen_overview,g_listen_lang="auto",g_listen_msg;
+static double g_listen_rate=1.0;
 static mewpaw::LiteStore g_lite; static int g_lite_blocked=0; static std::string g_perf_msg;  // PAW-07
 static mewpaw::FindSession g_find;
 static std::string g_settings_section = "appearance";
@@ -426,6 +430,9 @@ static void SaveSettings() {
     << "\npro_cert_pins=" << EncodeBlob(g_cert_pins.Serialise())
     << "\npro_cont_proxy=" << EncodeBlob([&]{std::string o;for(auto&kv:g_cont_proxy)o+=kv.first+"\t"+kv.second+"\n";return o;}())
     << "\npro_cont_lock=" << EncodeBlob([&]{std::string o;for(auto&kv:g_cont_lock)o+=kv.first+"\t"+kv.second+"\n";return o;}()) << "\n"
+    << "\na11y=" << g_a11y.Serialise()
+    << "\nlisten_excl=" << EncodeBlob(g_listen_excl.Serialise())
+    << "\nlisten_lang=" << g_listen_lang << "\nlisten_rate=" << g_listen_rate << "\n"
     << g_search.Serialise();  // search_* keys, sanitised in search.h
 }
 static void LoadSettings() {
@@ -481,6 +488,10 @@ static void LoadSettings() {
     if (line.rfind("pro_cert_pins=",0)==0) g_cert_pins.Parse(DecodeBlob(line.substr(14)));
     if (line.rfind("pro_cont_proxy=",0)==0){std::string t=DecodeBlob(line.substr(15));size_t i=0;while(i<t.size()){size_t n=t.find('\n',i);std::string l=t.substr(i,n==std::string::npos?std::string::npos:n-i);size_t tab=l.find('\t');if(tab!=std::string::npos)g_cont_proxy[l.substr(0,tab)]=l.substr(tab+1);if(n==std::string::npos)break;i=n+1;}}
     if (line.rfind("pro_cont_lock=",0)==0){std::string t=DecodeBlob(line.substr(14));size_t i=0;while(i<t.size()){size_t n=t.find('\n',i);std::string l=t.substr(i,n==std::string::npos?std::string::npos:n-i);size_t tab=l.find('\t');if(tab!=std::string::npos)g_cont_lock[l.substr(0,tab)]=l.substr(tab+1);if(n==std::string::npos)break;i=n+1;}}
+    if (line.rfind("a11y=",0)==0) g_a11y.Parse(line.substr(5));
+    if (line.rfind("listen_excl=",0)==0) g_listen_excl.Parse(DecodeBlob(line.substr(12)));
+    if (line.rfind("listen_lang=",0)==0) g_listen_lang=line.substr(12);
+    if (line.rfind("listen_rate=",0)==0) g_listen_rate=mewpaw::a11y::ClampRate(atof(line.substr(12).c_str()));
     g_search.ParseLine(line);  // search_* keys; unknown ids ignored
     if (line.rfind("video_off=", 0) == 0) {
       std::string rest = line.substr(10); size_t pp = 0;
@@ -1125,6 +1136,12 @@ static void Broadcast() {
      << ",muted:" << (g_muted ? "true" : "false")
      << ",doh:" << (g_doh_enabled ? "true" : "false")
      << ",perf:" << PerfStateJson()
+     << ",a11y:{on:" << g_a11y.on << ",zoom:" << g_a11y.zoom_pct
+     << ",filter:" << g_a11y.colour_filter << ",dwell:" << g_a11y.dwell_ms
+     << ",scan:" << g_a11y.scan_ms << ",excl:" << g_listen_excl.For(ActiveHost())
+     << ",lang:" << JsString(g_listen_lang) << ",rate:" << g_listen_rate
+     << ",text:" << JsString(g_listen_text) << ",overview:" << JsString(g_listen_overview)
+     << ",msg:" << JsString(g_listen_msg) << "}"
      << ",pro:{rejectAll:" << (g_reject_all?"true":"false")
      << ",permMinutes:" << g_perm_minutes
      << ",linkLabel:" << JsString(g_link_label)
@@ -1432,6 +1449,7 @@ static void Broadcast() {
 }
 static void RestoreTab(int idx);
 static void PerfAction(const std::string&,const std::string&);
+static void A11yAction(const std::string&,const std::string&);
 static void SleepTabNow(int idx);
 static void ShowTab(int idx) {
   if (idx < 0 || idx >= (int)g_tabs.size()) return;
@@ -1509,7 +1527,31 @@ struct TextVisitor : CefStringVisitor {
   explicit TextVisitor(std::string k) : kind(std::move(k)) {}
   void Visit(const CefString& str) override {
     std::string text = str.ToString();
-    if (kind == "reader") {
+    if (kind == "listen" || kind == "listen-overview") {
+      std::vector<mewpaw::a11y::Section> secs;
+      std::string cur; bool first=true;
+      for (char c : text) {
+        if (c=='\n') { if(cur.size()>2) secs.push_back({first?"heading":"body",cur});
+          cur.clear(); first=false; }
+        else if (c!='\r') cur+=c; }
+      if(cur.size()>2) secs.push_back({"body",cur});
+      auto kept=mewpaw::a11y::FilterSections(secs,g_listen_excl.For(ActiveHost()));
+      g_listen_text.clear();
+      for(auto&x:kept){ if(!g_listen_text.empty())g_listen_text+="\n\n"; g_listen_text+=x.text; }
+      if(g_listen_text.size()>20000)g_listen_text=g_listen_text.substr(0,20000);
+      g_listen_overview=mewpaw::a11y::Overview(ActiveHost(),kept);
+      if(g_listen_lang=="auto")
+        g_listen_msg="Detected language: "+mewpaw::a11y::DetectLang(g_listen_text)+
+          ". Engine: "+
+#if defined(_WIN32)
+          mewpaw::a11y::TtsEngine("windows");
+#elif defined(__APPLE__)
+          mewpaw::a11y::TtsEngine("macos");
+#else
+          mewpaw::a11y::TtsEngine("linux");
+#endif
+      OpenPanel("listen",460); g_scroll_to="listenPanel";
+    } else if (kind == "reader") {
       std::string clean;
       bool blank = false;
       for (char c : text) {
@@ -4688,6 +4730,7 @@ class ShellHandler : public CefMessageRouterBrowserSide::Handler {
     else if (action == "library-open") { OpenToolsView("library", "libraryBox"); }
     else if (action.rfind("search-", 0) == 0) SearchAction(action, arg);
     else if (action.rfind("perf-",0)==0) PerfAction(action,arg);
+    else if (action.rfind("a11y-",0)==0 || action.rfind("listen-",0)==0) A11yAction(action,arg);
     else if (action == "tab") ShowTab(atoi(arg.c_str()));
     else if (action == "closetab") {
       int i = atoi(arg.c_str());
@@ -5489,6 +5532,7 @@ class Client : public CefClient, public CefLifeSpanHandler,
               sb->GetMainFrame()->GetURL(), 0);
       return done();
     }
+    if (alt && !mod && key == 'R') { A11yAction("listen-open",""); return done(); }  // Alt+R Smart Listen
     if ((mod && key == 'R') || key == 0x74) {  // Ctrl+R / F5 (VK_F5)
       if (b) b->Reload();
       return done();
@@ -6363,6 +6407,50 @@ static void RestoreTab(int idx){
 static bool PerfActiveDownload(const std::string& host){
   for(auto&d:g_downloads)if(d.status=="downloading"&&mewpaw::HostOf(d.url)==host)return true;
   return false;}
+// ---- PAW-09 accessibility + Smart Listen ----
+static void A11yAction(const std::string& action,const std::string& arg){
+  auto b=ActiveBrowser();
+  if(action=="a11y-toggle"){ int i=atoi(arg.c_str());
+    if(i>=0&&i<20){ g_a11y.Toggle(1u<<i);
+      g_listen_msg=std::string(mewpaw::a11y::PointName(i))+
+        (g_a11y.Has(1u<<i)?" on.":" off."); }
+  } else if(action=="a11y-preset"){
+    uint32_t bits=mewpaw::a11y::PresetBits(arg);
+    if(bits){ g_a11y.on=bits; g_listen_msg="Preset applied: "+arg+
+      ". Portable preset text is in Settings > Accessibility (Copy)."; }
+  } else if(action=="a11y-zoom"){
+    g_a11y.zoom_pct=mewpaw::a11y::Prefs::ClampZoom(atoi(arg.c_str()));
+    g_zoom=g_a11y.zoom_pct/100.0;
+    if(b)b->GetHost()->SetZoomLevel(log(g_zoom)/log(1.2));
+    g_listen_msg="Text-reflow zoom "+std::to_string(g_a11y.zoom_pct)+"% (max 400%).";
+  } else if(action=="a11y-filter"){
+    g_a11y.colour_filter=std::max(0,std::min(4,atoi(arg.c_str())));
+    g_listen_msg="Colour filter set; shape badges stay on so status is never colour-only.";
+  } else if(action=="listen-open"||action=="listen-read"||action=="listen-overview"){
+    OpenPanel("listen",460); g_scroll_to="listenPanel";
+    if(b)b->GetMainFrame()->GetText(new TextVisitor(
+      action=="listen-overview"?"listen-overview":"listen"));
+    else g_listen_msg="No active page to read.";
+  } else if(action=="listen-exclude"){
+    g_listen_excl.Toggle(ActiveHost(),(uint32_t)atoi(arg.c_str()));
+    g_listen_msg="Exclude chips remembered for "+ActiveHost()+". Read again to apply.";
+  } else if(action=="listen-rate"){
+    g_listen_rate=mewpaw::a11y::ClampRate(atof(arg.c_str()));
+  } else if(action=="listen-lang"){
+    g_listen_lang=arg.empty()?"auto":arg;
+    g_listen_msg="Smart Listen language: "+g_listen_lang+
+      ". Missing voice? "+mewpaw::a11y::MissingPackGuidance(
+#if defined(_WIN32)
+      "windows"
+#elif defined(__APPLE__)
+      "macos"
+#else
+      "linux"
+#endif
+      ,g_listen_lang=="auto"?"this language":g_listen_lang);
+  }
+  SaveSettings();
+}
 static void PerfAction(const std::string& action,const std::string& arg){
   if(action=="perf-sleep"||action=="perf-trim"){
     int64_t now=(int64_t)time(nullptr); int asked=0;
