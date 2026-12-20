@@ -294,3 +294,10 @@ add_test(NAME security_core COMMAND security_core_test)
 add_executable(accessibility_test
   ${CMAKE_CURRENT_SOURCE_DIR}/../core/tts/tests/accessibility_test.cc)
 add_test(NAME accessibility COMMAND accessibility_test)
+
+# PAW-11 student + daily-driver core tests in ctest (citations,
+# bibliography, study lock, vault search, table copier, draft
+# recovery, PawDrop PIN, migration count, sync blob).
+add_executable(student_test
+  ${CMAKE_CURRENT_SOURCE_DIR}/../core/student/tests/student_test.cc)
+add_test(NAME student COMMAND student_test)

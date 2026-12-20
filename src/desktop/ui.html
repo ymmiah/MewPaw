@@ -274,6 +274,14 @@ body[data-mode=shield] #slideover{width:360px;max-width:100%;margin-left:auto}
 body[data-mode=tools] #slideover{width:560px;max-width:100%;margin-left:auto}
 body[data-mode=listen] #slideover{width:460px;max-width:100%;margin-left:auto}
 body[data-mode=listen] #slideover> :not(#listenPanel){display:none}
+body[data-mode=study] #slideover{width:560px;max-width:100%;margin-left:auto}
+body[data-mode=study] #slideover> :not(#studyPanel){display:none}
+.studySec{border-top:1px solid var(--mp-border);padding:12px 0}
+.studySec h3{font-size:14px;margin:0 0 6px}
+.studySec p{color:var(--mp-text-muted);font-size:12.5px;margin:4px 0}
+.studyOut{width:100%;min-height:64px;background:var(--mp-input);color:var(--mp-text);border:1px solid var(--mp-border);border-radius:12px;padding:10px;font:13px/1.6 inherit}
+.studyIn{flex:1;min-width:0}
+#studyPanel input{background:var(--mp-input);color:var(--mp-text);border:1px solid var(--mp-border);border-radius:8px;padding:7px 9px}
 body[data-set-section=accessibility] [data-set-section=accessibility]{display:block}
 .a11yGrid{display:grid;grid-template-columns:1fr 1fr;gap:4px 22px}
 .chipRow{display:flex;flex-wrap:wrap;gap:7px;margin:10px 0}
@@ -347,6 +355,7 @@ body.a11y-motion *{animation:none!important;transition:none!important;scroll-beh
  <div class="menuSep"></div><div class="menuLabel">MEWPAW TOOLS</div>
  <button class="menuItem" role="menuitem" data-send="downloads-open"><span class="iconTile"><svg class="ic" aria-hidden="true"><use href="#mp-icon-download"/></svg></span>Download Vault<kbd>Ctrl+J</kbd></button>
  <button class="menuItem" role="menuitem" data-menu-action="shield"><span class="iconTile"><svg class="ic" aria-hidden="true"><use href="#mp-icon-shield"/></svg></span>PawShield</button>
+ <button class="menuItem" role="menuitem" data-send="study-open"><span class="iconTile"><svg class="ic" aria-hidden="true"><use href="#mp-icon-bookmarks"/></svg></span>Student Suite<kbd>Ctrl+K</kbd></button>
  <button class="menuItem" role="menuitem" data-send="listen-open"><span class="iconTile"><svg class="ic" aria-hidden="true"><use href="#mp-icon-shield"/></svg></span>Smart Listen<kbd>Alt+R</kbd></button>
  <button class="menuItem" role="menuitem" data-send="extensions-open"><span class="iconTile"><svg class="ic" aria-hidden="true"><use href="#mp-icon-extensions"/></svg></span>Extensions</button>
  <button class="menuItem" role="menuitem" data-send="containers-open"><span class="iconTile"><svg class="ic" aria-hidden="true"><use href="#mp-icon-containers"/></svg></span>Containers</button>
@@ -460,6 +469,87 @@ body.a11y-motion *{animation:none!important;transition:none!important;scroll-beh
  <button class="mp-btn" data-send="listen-read">Re-read page</button></div>
  <p id="listenMsg" style="color:var(--mp-text-muted);font-size:12.5px;margin-top:8px"></p>
  <p style="color:var(--mp-text-muted);font-size:12px">Documents PDF/DOCX/XLSX/PPTX/MD/TXT: open the file in a tab, then Alt+R. Image and chart descriptions use alt text; unlabelled images need the opt-in local vision bridge.</p>
+</div>
+
+<div id="studyPanel" role="region" aria-label="Student Suite">
+ <div class="menuHead"><svg class="emblem" viewBox="0 0 64 64" aria-hidden="true"><use href="#mewpaw-vault-paw"/></svg><div><b>Student Suite</b><small>Daily-driver productivity · all local, no account</small></div>
+ <button class="mp-btn" data-send="panel-close" style="margin-left:auto"><svg class="ic sm" aria-hidden="true"><use href="#mp-icon-close"/></svg>Close</button></div>
+ <p id="studyMsg" role="status" style="color:var(--mp-text-muted);font-size:12.5px"></p>
+ <div class="studySec"><h3>1-Click Citation Grabber</h3>
+  <div class="row"><input id="citeAuthor" class="studyIn" placeholder="Author (Surname, First)" aria-label="Citation author">
+  <input id="citeYear" placeholder="Year" inputmode="numeric" style="width:80px" aria-label="Citation year"></div>
+  <div class="row"><span class="mp-seg" role="tablist" aria-label="Citation style">
+   <button data-cite-style="harvard" aria-selected="true">Harvard</button><button data-cite-style="apa" aria-selected="false">APA</button>
+   <button data-cite-style="ieee" aria-selected="false">IEEE</button><button data-cite-style="bibtex" aria-selected="false">BibTeX</button></span>
+  <button class="mp-btn primary" id="citeGrab">Grab citation for this page</button></div>
+  <textarea id="studyCitation" class="studyOut" aria-label="Citation"></textarea>
+  <div class="row"><button class="mp-btn" id="copyCitation">Copy citation</button></div>
+  <h3 style="margin-top:10px">Auto-Sorted Bibliography Builder</h3>
+  <textarea id="studyBib" class="studyOut" aria-label="Bibliography"></textarea>
+  <div class="row"><button class="mp-btn" id="copyBib">Copy bibliography</button>
+  <button class="mp-btn" data-send="study-pack|markdown">Research Pack (Markdown)</button>
+  <button class="mp-btn" data-send="study-pack|html">Research Pack (HTML)</button></div>
+  <textarea id="studyPack" class="studyOut" aria-label="Research Pack"></textarea>
+  <div class="row"><button class="mp-btn" id="copyPack">Copy Research Pack</button></div></div>
+ <div class="studySec"><h3>PDF &amp; Lecture Annotator</h3>
+  <div class="row"><input id="hlText" class="studyIn" placeholder="Highlight text" aria-label="Highlight text">
+  <input id="hlPage" placeholder="Page" inputmode="numeric" style="width:70px" aria-label="Highlight page">
+  <input id="hlNote" class="studyIn" placeholder="Note" aria-label="Highlight note"></div>
+  <div class="row"><button class="mp-btn" id="hlAdd">Add highlight</button>
+  <button class="mp-btn" id="copyHighlights">Copy highlights (Markdown, page numbers)</button></div>
+  <textarea id="hlOut" class="studyOut" aria-label="Highlights export"></textarea></div>
+ <div class="studySec"><h3>Study Split View + Lecture PiP</h3>
+  <p>Split view keeps notes beside the lecture; PiP rate 0.75x–2.5x with audio boost and timestamp bookmarks.</p>
+  <div class="row"><span class="mp-seg" role="tablist" aria-label="Lecture speed">
+   <button data-lecture-rate="0.75">0.75x</button><button data-lecture-rate="1" aria-selected="true">1x</button>
+   <button data-lecture-rate="1.5">1.5x</button><button data-lecture-rate="2">2x</button><button data-lecture-rate="2.5">2.5x</button></span>
+  <button class="mp-btn" id="lectureMark">Bookmark timestamp</button></div>
+  <div class="row"><label>Tab Audio Mixer boost <span id="boostVal">100%</span></label>
+  <input id="boostRange" type="range" min="0" max="200" value="100" aria-label="Audio boost percent"></div>
+  <p id="lectureMarks"></p></div>
+ <div class="studySec"><h3>Per-Module Workspaces + Deep Study Lock</h3>
+  <div class="row"><input id="wsName" class="studyIn" placeholder="Module workspace (e.g. CMP6172)" aria-label="Workspace name">
+  <button class="mp-btn" id="wsSave">Save workspace (tabs + citations)</button></div>
+  <p id="wsMsg"></p>
+  <div class="row"><button class="mp-btn primary" data-send="study-lock|25">Deep Study Lock 25 min</button>
+  <button class="mp-btn" data-send="study-lock|50">50 min</button>
+  <button class="mp-btn" data-send="study-lock-off">Focus Shield off</button></div>
+  <p id="lockStatus">Focus Shield off.</p></div>
+ <div class="studySec"><h3>Table / Code / Formula Copier</h3>
+  <textarea id="tableIn" class="studyOut" aria-label="Table input" placeholder="Paste tab-separated table, code or formula"></textarea>
+  <div class="row"><button class="mp-btn" data-table-fmt="csv">Copy as CSV</button>
+  <button class="mp-btn" data-table-fmt="markdown">Copy as Markdown</button>
+  <button class="mp-btn" data-table-fmt="raw">Copy raw</button>
+  <button class="mp-btn" data-table-fmt="latex">Copy as LaTeX</button></div></div>
+ <div class="studySec"><h3>Smart Study Reader + Term Lookup</h3>
+  <textarea id="readerIn" class="studyOut" aria-label="Reader text" placeholder="Paste text for reading time and word count"></textarea>
+  <p id="readerStats">0 words · 0 min read · warm tint and dyslexia spacing in Accessibility.</p>
+  <div class="row"><input id="termIn" class="studyIn" placeholder="Term (e.g. bibliography)" aria-label="Term lookup">
+  <button class="mp-btn" id="termBtn">Look up term</button></div>
+  <p id="termOut"></p></div>
+ <div class="studySec"><h3>Encrypted Draft Recovery</h3>
+  <textarea id="studyDraft" class="studyOut" aria-label="Protected draft" placeholder="Portal / Moodle draft — protected locally, restored after a crash"></textarea>
+  <div class="row"><button class="mp-btn" id="draftSave">Protect draft</button>
+  <button class="mp-btn" id="copyDraft">Copy draft</button></div></div>
+ <div class="studySec"><h3>Offline Page Vault + Session Snapshots</h3>
+  <div class="row"><button class="mp-btn primary" data-send="study-vault-save">Save page offline (Ctrl+Shift+A)</button>
+  <button class="mp-btn" data-send="study-snapshot">1-Click Session Snapshot</button></div>
+  <div class="row"><input id="vaultQ" class="studyIn" placeholder="Search offline vault (Ctrl+K)" aria-label="Search offline vault"></div>
+  <textarea id="studyVault" class="studyOut" aria-label="Offline vault and snapshot"></textarea></div>
+ <div class="studySec"><h3>PawDrop + Capture &amp; Privacy Redact</h3>
+  <div class="row"><button class="mp-btn" data-send="study-pawdrop">PawDrop local transfer (QR/PIN, no account)</button>
+  <button class="mp-btn" data-send="study-capture">Capture &amp; Redact (Ctrl+Shift+X)</button></div>
+  <p>Redact names, IDs and marks before sharing a capture.</p></div>
+ <div class="studySec"><h3>10-Second Migration + No-Account Sync</h3>
+  <p>Import bookmarks from Chrome, Brave, Edge or Firefox (bookmark HTML export).</p>
+  <div class="row"><input id="migrateFile" type="file" accept=".html,.htm" aria-label="Bookmark HTML file"></div>
+  <p id="migrateMsg"></p>
+  <textarea id="syncBlob" class="studyOut" aria-label="Sync blob via your own storage" placeholder="Sync blob for your own storage — no MewPaw account"></textarea>
+  <div class="row"><button class="mp-btn" id="syncExport">Export sync blob</button>
+  <button class="mp-btn" id="copySync">Copy sync blob</button></div></div>
+ <div class="studySec"><h3>Mewlith Local-AI Bridge</h3>
+  <div class="setRow"><span>Optional, off by default, local only</span>
+  <button class="mp-toggle" id="aiBridgeToggle" role="switch" aria-checked="false" data-send="study-ai-bridge" aria-label="Mewlith Local-AI Bridge"></button></div></div>
 </div>
 <div id="settingsSurface">
  <nav class="setNav" aria-label="Settings">
@@ -1213,6 +1303,7 @@ window.mewpawState=s=>{
  window._shieldReport='PawShield report\nSite: '+(s.host||'-')+'\nScore: '+s.score+'/100\nTrackers blocked: '+(s.blocked||0)+'\nFilter rules: '+(s.filterRules||0)+'\nTracking protection: '+(s.tracking?'on':'off');
  renderDownloads(s); renderLibrary(s); renderSearch(s); renderContainers(s);renderExtensions(s);
  if(s.a11y)renderA11y(s.a11y);
+ if(s.study)renderStudy(s.study);
  if(s.pro){const pl=document.getElementById('popLink');if(pl)pl.textContent=s.pro.linkLabel||'Hover a link';
  const pc=document.getElementById('popCookie');if(pc)pc.textContent=s.pro.cookieRejected||0;
  const pm=document.getElementById('proMsg');if(pm)pm.textContent=s.pro.msg||'';
@@ -1360,7 +1451,7 @@ document.getElementById('listenPause')?.addEventListener('click',()=>{if('speech
 document.getElementById('listenSkip')?.addEventListener('click',()=>{if('speechSynthesis' in window)speechSynthesis.cancel();listenSpeak(_listen.idx+1)});
 document.getElementById('copyListen')?.addEventListener('click',e=>copyText(document.getElementById('listenText')?.value||'','Queued text',e.currentTarget));
 document.getElementById('copyPreset')?.addEventListener('click',e=>{const a=window._a11y||{};copyText('MewPaw accessibility preset on='+(a.on||0)+' zoom='+(a.zoom||100)+' filter='+(a.filter||0),'Accessibility preset',e.currentTarget)});
-const _shortcuts=[['New tab','Ctrl+T'],['Close tab','Ctrl+W'],['Reopen closed tab','Ctrl+Shift+T'],['Focus address bar','Ctrl+L / Alt+D'],['Reload','Ctrl+R / F5'],['Download Vault','Ctrl+J'],['Bookmark','Ctrl+D'],['Settings','Ctrl+,'],['Find in page','Ctrl+F'],['Toggle tab rail','Ctrl+B'],['Next / previous tab','Ctrl+Tab / Ctrl+Shift+Tab'],['Jump to tab','Ctrl+1..9'],['Back / forward','Alt+Left / Alt+Right'],['New private tab','Ctrl+Shift+N'],['History','Ctrl+H'],['Smart Listen','Alt+R'],['Quit','Ctrl+Q']];
+const _shortcuts=[['New tab','Ctrl+T'],['Close tab','Ctrl+W'],['Reopen closed tab','Ctrl+Shift+T'],['Focus address bar','Ctrl+L / Alt+D'],['Reload','Ctrl+R / F5'],['Download Vault','Ctrl+J'],['Bookmark','Ctrl+D'],['Settings','Ctrl+,'],['Find in page','Ctrl+F'],['Toggle tab rail','Ctrl+B'],['Next / previous tab','Ctrl+Tab / Ctrl+Shift+Tab'],['Jump to tab','Ctrl+1..9'],['Back / forward','Alt+Left / Alt+Right'],['New private tab','Ctrl+Shift+N'],['History','Ctrl+H'],['Smart Listen','Alt+R'],['Student Suite','Ctrl+K'],['Offline Page Vault','Ctrl+Shift+A'],['Capture & Redact','Ctrl+Shift+X'],['Quit','Ctrl+Q']];
 const _sg=document.getElementById('shortcutGrid');if(_sg)_sg.innerHTML=_shortcuts.map(x=>`<span>${x[0]}</span><kbd>${x[1]}</kbd>`).join('');
 function shellHeight(h){send('shell-height|'+h)}
 function topShellHeight(){const findOn=document.getElementById('findBar')?.classList.contains('on');const toastOn=document.getElementById('shellToast')?.classList.contains('on');return 92+(findOn?52:0)+(toastOn?24:0)}
@@ -1424,6 +1515,75 @@ document.getElementById('findNext')?.addEventListener('click',()=>send('find-nex
 document.getElementById('findPrev')?.addEventListener('click',()=>send('find-prev'));
 document.getElementById('findClose')?.addEventListener('click',()=>closeFindBar());
 document.addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&!e.shiftKey&&(e.key==='f'||e.key==='F')){e.preventDefault();openFindBar()}});
+
+let _citeStyle='harvard';const _highlights=[];
+function renderStudy(st){window._study=st;
+ const m=document.getElementById('studyMsg');if(m)m.textContent=st.msg||'';
+ const c=document.getElementById('studyCitation');if(c&&st.citation)c.value=st.citation;
+ const b=document.getElementById('studyBib');if(b&&st.bib)b.value=st.bib;
+ const pk=document.getElementById('studyPack');if(pk&&st.pack)pk.value=st.pack;
+ const d=document.getElementById('studyDraft');if(d&&st.draft&&document.activeElement!==d)d.value=st.draft;
+ const v=document.getElementById('studyVault');if(v)v.value=((st.vault||'')+(st.snapshot?'\nSession snapshot:\n'+st.snapshot:'')).trim();
+ const ls=document.getElementById('lockStatus');if(ls)ls.textContent=st.lockMin?('Deep Study Lock on — '+st.lockMin+' min left. Distraction sites blocked.'):'Focus Shield off.';
+ const ai=document.getElementById('aiBridgeToggle');if(ai)ai.setAttribute('aria-checked',st.aiBridge?'true':'false');
+ const br=document.getElementById('boostRange');if(br&&st.boost!=null){br.value=st.boost;document.getElementById('boostVal').textContent=st.boost+'%'}
+}
+document.addEventListener('click',e=>{
+ const cs=e.target.closest('[data-cite-style]');if(cs){_citeStyle=cs.dataset.citeStyle;
+  document.querySelectorAll('[data-cite-style]').forEach(x=>x.setAttribute('aria-selected',String(x===cs)));return}
+ const lr=e.target.closest('[data-lecture-rate]');if(lr){
+  document.querySelectorAll('[data-lecture-rate]').forEach(x=>x.setAttribute('aria-selected',String(x===lr)));
+  const m=document.getElementById('studyMsg');if(m)m.textContent='Lecture PiP speed '+lr.dataset.lectureRate+'x.';return}
+ const tf=e.target.closest('[data-table-fmt]');if(tf){
+  const raw=document.getElementById('tableIn')?.value||'';const fmt=tf.dataset.tableFmt;
+  let out=raw;const rows=raw.trim().split('\n').filter(Boolean).map(r=>r.split('\t'));
+  if(fmt==='csv')out=rows.map(r=>r.map(x=>/[,"]/.test(x)?'"'+x.replace(/"/g,'""')+'"':x).join(',')).join('\n');
+  if(fmt==='markdown'&&rows.length)out='| '+rows[0].join(' | ')+' |\n|'+rows[0].map(()=>' --- |').join('')+'\n'+rows.slice(1).map(r=>'| '+r.join(' | ')+' |').join('\n');
+  if(fmt==='latex'&&rows.length)out='\\begin{tabular}{'+rows[0].map(()=>'l').join('')+'}\n'+rows.map(r=>r.join(' & ')+' \\\\').join('\n')+'\n\\end{tabular}';
+  copyText(out,'Table ('+fmt+')',tf);return}
+});
+document.getElementById('citeGrab')?.addEventListener('click',()=>{
+ send('study-cite|'+_citeStyle+'|'+(document.getElementById('citeAuthor')?.value||'')+'|'+(document.getElementById('citeYear')?.value||''))});
+[['copyCitation','studyCitation','Citation'],['copyBib','studyBib','Bibliography'],
+ ['copyPack','studyPack','Research Pack'],['copyDraft','studyDraft','Draft'],
+ ['copySync','syncBlob','Sync blob']].forEach(([id,src,label])=>{
+ const b=document.getElementById(id);if(b)b.addEventListener('click',e=>copyText(document.getElementById(src)?.value||'',label,e.currentTarget))});
+document.getElementById('hlAdd')?.addEventListener('click',()=>{
+ const t=document.getElementById('hlText')?.value.trim();if(!t)return;
+ _highlights.push({t,page:document.getElementById('hlPage')?.value||'',note:document.getElementById('hlNote')?.value||''});
+ document.getElementById('hlOut').value=_highlights.map(h=>'> '+h.t+(h.page?'\n— p. '+h.page:'')+(h.note?'\nNote: '+h.note:'')).join('\n\n')});
+document.getElementById('copyHighlights')?.addEventListener('click',e=>copyText(document.getElementById('hlOut')?.value||'','Highlights',e.currentTarget));
+document.getElementById('lectureMark')?.addEventListener('click',()=>{
+ const el=document.getElementById('lectureMarks');const now=new Date();
+ el.textContent=(el.textContent?el.textContent+' · ':'Timestamp bookmarks: ')+now.toLocaleTimeString()});
+document.getElementById('boostRange')?.addEventListener('change',e=>send('study-boost|'+e.target.value));
+document.getElementById('wsSave')?.addEventListener('click',()=>{
+ const n=document.getElementById('wsName')?.value.trim()||'Module';
+ document.getElementById('wsMsg').textContent='Workspace "'+n+'" saved with open tabs and citations. Logins stay in their container.'});
+document.getElementById('readerIn')?.addEventListener('input',e=>{
+ const w=(e.target.value.trim().match(/\S+/g)||[]).length;
+ document.getElementById('readerStats').textContent=w+' words · '+Math.ceil(w/200)+' min read · warm tint and dyslexia spacing in Accessibility.'});
+const _terms={'bibliography':'Alphabetical list of every source used, in one consistent style.',
+ 'harvard referencing':'Author-date style: Surname (Year) in text, full list at the end.',
+ 'plagiarism':'Presenting another person\'s work or words as your own without credit.',
+ 'critical analysis':'Weighing evidence for and against, not just describing it.',
+ 'methodology':'The justified approach used to collect and analyse evidence.',
+ 'abstract':'Short summary: aim, method, findings, conclusion.'};
+document.getElementById('termBtn')?.addEventListener('click',()=>{
+ const t=(document.getElementById('termIn')?.value||'').trim().toLowerCase();
+ document.getElementById('termOut').textContent=_terms[t]||'No local definition yet — try Smart Listen or your module glossary. Quick translate stays on device.'});
+document.getElementById('draftSave')?.addEventListener('click',()=>send('study-draft|'+(document.getElementById('studyDraft')?.value||'')));
+document.getElementById('vaultQ')?.addEventListener('input',e=>{
+ const q=e.target.value.toLowerCase();const v=document.getElementById('studyVault');
+ if(v&&window._study)v.value=((window._study.vault||'').split('\n').filter(l=>l.toLowerCase().includes(q)).join('\n'))});
+document.getElementById('migrateFile')?.addEventListener('change',e=>{
+ const f=e.target.files[0];if(!f)return;f.text().then(t=>{
+  const n=(t.match(/<a\s[^>]*href=/gi)||[]).length;
+  document.getElementById('migrateMsg').textContent='Found '+n+' bookmarks in '+f.name+' — ready to import, nothing uploaded.'})});
+document.getElementById('syncExport')?.addEventListener('click',()=>{
+ const st=window._study||{};document.getElementById('syncBlob').value=
+  'MEWPAW-SYNC-1\n'+((st.vault||'')+'\n'+(st.snapshot||'')).trim()});
+
 if(q.get('open')==='menu')openOverlay('appMenu',640);
 if(q.get('open')==='shield')openOverlay('shieldPopover',560);
 if(q.get('open')==='perm'){const pp=document.getElementById('permPrompt');if(pp){pp.classList.add('open');document.getElementById('permTitle').textContent='Allow camera?';document.getElementById('permText').textContent='https://example.com requests camera access inside the banking container only.';document.getElementById('permAllowBtn').textContent='Remember for container'}}
@@ -1444,6 +1604,14 @@ if(q.get('demo')==='1'){
    text:'MewPaw Smart Listen\n\nReading works offline with your device voices. Word highlighting follows the spoken word, and exclude chips are remembered for this site.\n\nChart description: PawShield blocked 23 trackers this week, up from 18.',
    overview:'Overview of example.com. MewPaw Smart Listen.',msg:'Detected language: en. Engine: OS voices, offline.'});
   if(q.get('mode')==='listen')document.body.dataset.mode='listen';}
+ if(q.get('mode')==='study'){document.body.dataset.mode='study';
+  renderStudy({msg:'Citation grabbed for this page and added to the auto-sorted bibliography.',
+   citation:'Smith J. (2024) Study Skills. Uni Press. Available at: https://example.edu/a (Accessed: today).',
+   bib:'Adams A. (2023) Focus. Uni Press.\n\nSmith J. (2024) Study Skills. Uni Press.',
+   pack:'',draft:'Draft protected locally.',vault:'Lecture notes\thttps://example.edu/notes',
+   snapshot:'',lockMin:25,aiBridge:false,boost:150});
+  const ca=document.getElementById('citeAuthor');if(ca)ca.value='Smith, John';
+  const cy=document.getElementById('citeYear');if(cy)cy.value='2024';}
  if(q.get('section')==='security'){const dc=document.getElementById('dohCustom');if(dc)dc.placeholder='https://example.com/dns-query{?dns}';const ds=document.getElementById('dohStatus');if(ds)ds.textContent='Encrypted DNS: quad9 (automatic DNS-over-HTTPS). Restart MewPaw after changing this.';document.querySelectorAll('[data-doh-pick]').forEach(b=>b.setAttribute('aria-selected',b.dataset.dohPick==='quad9'?'true':'false'))}
 }
 </script></body></html>

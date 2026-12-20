@@ -119,6 +119,7 @@
 #include "perf.h"
 #include "pro_security.h"
 #include "../core/tts/accessibility.h"
+#include "../core/student/student.h"
 
 static mewpaw::PawShield g_shield;
 static std::string g_start_url;
@@ -139,6 +140,13 @@ static std::string g_link_label,g_pro_msg,g_clean_url; static int g_cookie_rejec
 static mewpaw::a11y::Prefs g_a11y; static mewpaw::a11y::SiteExcludes g_listen_excl;
 static std::string g_listen_text,g_listen_overview,g_listen_lang="auto",g_listen_msg;
 static double g_listen_rate=1.0;
+// PAW-11 student + daily-driver state (all local, no account)
+static std::string g_study_msg,g_study_citation,g_study_bib,g_study_pack;
+static std::string g_study_draft,g_study_vault,g_study_snapshot;
+static mewpaw::student::StudyLock g_study_lock;
+static std::vector<mewpaw::student::Citation> g_study_cites;
+static bool g_study_ai_bridge=false;  // off by default
+static int g_study_boost=100;
 static mewpaw::LiteStore g_lite; static int g_lite_blocked=0; static std::string g_perf_msg;  // PAW-07
 static mewpaw::FindSession g_find;
 static std::string g_settings_section = "appearance";
@@ -433,6 +441,11 @@ static void SaveSettings() {
     << "\na11y=" << g_a11y.Serialise()
     << "\nlisten_excl=" << EncodeBlob(g_listen_excl.Serialise())
     << "\nlisten_lang=" << g_listen_lang << "\nlisten_rate=" << g_listen_rate << "\n"
+    << "study_draft=" << EncodeBlob(mewpaw::student::DraftPack(g_study_draft)) << "\n"
+    << "study_vault=" << EncodeBlob(g_study_vault) << "\n"
+    << "study_snapshot=" << EncodeBlob(g_study_snapshot) << "\n"
+    << "study_lock_until=" << g_study_lock.until << "\n"
+    << "study_ai_bridge=" << (g_study_ai_bridge?1:0) << "\n"
     << g_search.Serialise();  // search_* keys, sanitised in search.h
 }
 static void LoadSettings() {
@@ -492,6 +505,11 @@ static void LoadSettings() {
     if (line.rfind("listen_excl=",0)==0) g_listen_excl.Parse(DecodeBlob(line.substr(12)));
     if (line.rfind("listen_lang=",0)==0) g_listen_lang=line.substr(12);
     if (line.rfind("listen_rate=",0)==0) g_listen_rate=mewpaw::a11y::ClampRate(atof(line.substr(12).c_str()));
+    if (line.rfind("study_draft=",0)==0) mewpaw::student::DraftUnpack(DecodeBlob(line.substr(12)),&g_study_draft);
+    if (line.rfind("study_vault=",0)==0) g_study_vault=DecodeBlob(line.substr(12));
+    if (line.rfind("study_snapshot=",0)==0) g_study_snapshot=DecodeBlob(line.substr(15));
+    if (line.rfind("study_lock_until=",0)==0) g_study_lock.until=atoll(line.substr(17).c_str());
+    if (line.rfind("study_ai_bridge=",0)==0) g_study_ai_bridge=line.substr(16)=="1";
     g_search.ParseLine(line);  // search_* keys; unknown ids ignored
     if (line.rfind("video_off=", 0) == 0) {
       std::string rest = line.substr(10); size_t pp = 0;
@@ -1149,6 +1167,16 @@ static void Broadcast() {
      << ",cleanUrl:" << JsString(g_clean_url)
      << ",cookieRejected:" << g_cookie_rejected
      << ",sandbox:" << ((g_active>=0&&g_active<(int)g_tabs.size()&&g_tabs[g_active].sandbox)?"true":"false") << "}"
+     << ",study:{msg:" << JsString(g_study_msg)
+     << ",citation:" << JsString(g_study_citation)
+     << ",bib:" << JsString(g_study_bib)
+     << ",pack:" << JsString(g_study_pack)
+     << ",draft:" << JsString(g_study_draft)
+     << ",vault:" << JsString(g_study_vault)
+     << ",snapshot:" << JsString(g_study_snapshot)
+     << ",lockMin:" << g_study_lock.RemainingMin((int64_t)time(nullptr))
+     << ",aiBridge:" << (g_study_ai_bridge?"true":"false")
+     << ",boost:" << g_study_boost << "}"
      << ",dohProvider:" << JsString(g_doh_provider)
      << ",dohCustom:" << JsString(g_doh_custom)
      << ",jitless:" << (mewpaw::sec::WantJitless(g_jitless, g_jitless_launch)
@@ -1450,6 +1478,7 @@ static void Broadcast() {
 static void RestoreTab(int idx);
 static void PerfAction(const std::string&,const std::string&);
 static void A11yAction(const std::string&,const std::string&);
+static void StudyAction(const std::string&,const std::string&);
 static void SleepTabNow(int idx);
 static void ShowTab(int idx) {
   if (idx < 0 || idx >= (int)g_tabs.size()) return;
@@ -4731,6 +4760,7 @@ class ShellHandler : public CefMessageRouterBrowserSide::Handler {
     else if (action.rfind("search-", 0) == 0) SearchAction(action, arg);
     else if (action.rfind("perf-",0)==0) PerfAction(action,arg);
     else if (action.rfind("a11y-",0)==0 || action.rfind("listen-",0)==0) A11yAction(action,arg);
+    else if (action.rfind("study-",0)==0) StudyAction(action,arg);
     else if (action == "tab") ShowTab(atoi(arg.c_str()));
     else if (action == "closetab") {
       int i = atoi(arg.c_str());
@@ -5533,6 +5563,9 @@ class Client : public CefClient, public CefLifeSpanHandler,
       return done();
     }
     if (alt && !mod && key == 'R') { A11yAction("listen-open",""); return done(); }  // Alt+R Smart Listen
+    if (mod && shift && key == 'A') { StudyAction("study-vault-open",""); return done(); }  // Ctrl+Shift+A Offline Page Vault
+    if (mod && shift && key == 'X') { StudyAction("study-capture",""); return done(); }  // Ctrl+Shift+X Capture & Redact
+    if (mod && !shift && key == 'K') { StudyAction("study-open",""); return done(); }  // Ctrl+K Student Suite search
     if ((mod && key == 'R') || key == 0x74) {  // Ctrl+R / F5 (VK_F5)
       if (b) b->Reload();
       return done();
@@ -5610,6 +5643,12 @@ class Client : public CefClient, public CefLifeSpanHandler,
     if (!frame->IsMain() || g_shell_ids.count(browser->GetIdentifier()))
       return false;
     std::string url = request->GetURL().ToString();
+    if (g_study_lock.Blocks(mewpaw::HostOf(url),(int64_t)time(nullptr))) {
+      g_toast = "Deep Study Lock: " + mewpaw::HostOf(url) + " is blocked for " +
+        std::to_string(g_study_lock.RemainingMin((int64_t)time(nullptr))) + " more minutes.";
+      Broadcast();
+      return true;
+    }
     if (request->GetMethod() == "POST") {
       RecentPost rp;
       rp.url = url;
@@ -6448,6 +6487,71 @@ static void A11yAction(const std::string& action,const std::string& arg){
       "linux"
 #endif
       ,g_listen_lang=="auto"?"this language":g_listen_lang);
+  }
+  SaveSettings();
+}
+
+// ---- PAW-11 Student Suite + Daily-Driver Productivity ----
+static void StudyAction(const std::string& action,const std::string& arg){
+  int64_t now=(int64_t)time(nullptr);
+  std::string url=(g_active>=0&&g_active<(int)g_tabs.size())?g_tabs[g_active].url:"";
+  std::string title=(g_active>=0&&g_active<(int)g_tabs.size())?g_tabs[g_active].title:"";
+  if(action=="study-open"||action=="study-vault-open"){
+    OpenPanel("study",560); g_scroll_to="studyPanel";
+    g_study_msg=action=="study-vault-open"
+      ?"Offline Page Vault: save this page, search it offline from here or Ctrl+K."
+      :"Student Suite: citations, bibliography, study lock, vault and daily-driver tools. All local.";
+  } else if(action=="study-cite"){
+    // arg = style|author|year  (title/url grabbed from active tab)
+    auto parts=mewpaw::student::Split(arg,'|');
+    mewpaw::student::Citation c;
+    c.author=parts.size()>1&&!parts[1].empty()?parts[1]:ActiveHost();
+    c.title=title.empty()?url:title; c.url=url;
+    c.year=parts.size()>2?atoi(parts[2].c_str()):0;
+    std::string style=parts.empty()?"harvard":parts[0];
+    g_study_citation=mewpaw::student::FormatCitation(c,style);
+    g_study_cites.push_back(c);
+    g_study_bib=mewpaw::student::Bibliography(g_study_cites,style);
+    g_study_msg="Citation grabbed for this page and added to the auto-sorted bibliography.";
+  } else if(action=="study-pack"){
+    g_study_pack=mewpaw::student::ResearchPack(
+      title.empty()?"Research Pack":title,g_study_cites,{},arg=="html");
+    g_study_msg="Research Pack ready to copy ("+arg+").";
+  } else if(action=="study-lock"){
+    int mins=std::max(1,std::min(480,atoi(arg.c_str())));
+    g_study_lock.until=now+mins*60;
+    if(g_study_lock.blocked.empty())
+      g_study_lock.blocked={"youtube.com","facebook.com","instagram.com","x.com","tiktok.com","reddit.com"};
+    g_study_msg="Deep Study Lock on for "+std::to_string(mins)+
+      " minutes. Distraction sites are blocked; draft is protected.";
+  } else if(action=="study-lock-off"){
+    g_study_lock.until=0; g_study_msg="Deep Study Lock off.";
+  } else if(action=="study-vault-save"){
+    g_study_vault+=title+"\t"+url+"\n";
+    g_study_msg="Saved to Offline Page Vault (searchable offline, Ctrl+K).";
+  } else if(action=="study-snapshot"){
+    g_study_snapshot.clear();
+    for(auto&t:g_tabs)if(!t.is_private&&!t.sandbox)
+      g_study_snapshot+=t.title+"\t"+t.url+"\n";
+    g_study_msg="Session snapshot saved ("+
+      std::to_string(mewpaw::student::WordCount(g_study_snapshot))+" words of tabs).";
+  } else if(action=="study-draft"){
+    g_study_draft=arg;
+    g_study_msg="Draft protected locally with checksum recovery.";
+  } else if(action=="study-boost"){
+    g_study_boost=mewpaw::student::ClampBoost(atoi(arg.c_str()));
+    g_study_msg="Tab audio boost set to "+std::to_string(g_study_boost)+"% (max 200%).";
+  } else if(action=="study-ai-bridge"){
+    g_study_ai_bridge=!g_study_ai_bridge;
+    g_study_msg=g_study_ai_bridge
+      ?"Mewlith Local-AI Bridge on (local only)."
+      :"Mewlith Local-AI Bridge off (default).";
+  } else if(action=="study-capture"){
+    OpenPanel("study",560); g_scroll_to="studyPanel";
+    g_study_msg="Capture & Privacy Redact: mark regions in the panel before sharing a screenshot.";
+  } else if(action=="study-pawdrop"){
+    g_study_msg="PawDrop PIN "+mewpaw::student::PawDropPin((uint32_t)now)+
+      " - share it on your local network only, no account needed.";
   }
   SaveSettings();
 }
