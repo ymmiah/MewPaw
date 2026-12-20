@@ -205,7 +205,7 @@ for req in ['body[data-mode=tools]', 'id="toolsHead"',
             'legacyDup', 'data-set-section="appearance"',
             'data-set-section="shortcuts"', 'data-set-section="security"',
             'data-set-nav="appearance"', 'data-set-nav="shortcuts"',
-            'id="trackingToggle"', 'id="soundsToggle"', 'id="dohToggle"',
+            'id="trackingToggle"', 'id="soundsToggle"', 'data-doh-pick',
             'Encrypted DNS', 'showSettingsSection', 'mountSettingsBoxes']:
     if req not in ui:
         fails.append(f"settings/tools surface missing '{req}'")
@@ -324,10 +324,57 @@ perf=(R/"perf.h").read_text(encoding="utf-8",errors="ignore") if (R/"perf.h").ex
 for req in ["enable-quic","BackForwardCache","SleepEligible","ProcessCount","BenchBytes"]:
     if req not in perf: fails.append(f"PAW-07 perf core missing '{req}'")
 if "single-process" in main_cc: fails.append("PAW-07 single-process forbidden")
+# PAW-05 privacy & security hardening wiring
+privacy_h = (R / "privacy.h").read_text(encoding="utf-8")
+sec_core = (R.parent / "core/security/security_core.h").read_text(encoding="utf-8") \
+    if (R.parent / "core/security/security_core.h").exists() else ""
+for req in ["permPrompt", "perm-decide|deny", "perm-decide|once",
+            "perm-decide|allow", "Allow Once", "httpsPrompt",
+            "https-fallback|allow", "https-fallback|dismiss",
+            "protoPrompt", "proto-decide|deny", "proto-decide|allow",
+            "jitlessBtn",
+            "data-doh-pick=\"cloudflare\"", "data-doh-pick=\"quad9\"",
+            "data-doh-pick=\"nextdns\"", "data-doh-pick=\"system\"",
+            "dohCustom", "permSavedList", "Ask first",
+            "Content-Security-Policy", "default-src 'none'"]:
+    if req not in ui:
+        fails.append(f"PAW-05 ui missing '{req}'")
+if "Content-Security-Policy" not in start:
+    fails.append("PAW-05 start.html missing strict CSP")
+for req in ["TabNetStore", "g_tab_net", "QueuePermissionPrompt",
+            "CEF_PERMISSION_TYPE_CAMERA_STREAM",
+            "CEF_MEDIA_PERMISSION_DEVICE_VIDEO_CAPTURE",
+            "HttpsFailureEligible", "ResolveDoh",
+            "IsForbiddenSwitch",
+            "HardenedSwitches", "IsLocalHostExact",
+            "perm-decide", "https-fallback", "dns-custom",
+            "OnDismissPermissionPrompt", "PermissionPromptQueue",
+            "EraseTabSecurity", "ClassifyNavigationScheme",
+            "WantJitless", "proto-decide", "jitless-toggle"]:
+    if req not in main_cc:
+        fails.append(f"PAW-05 main.cc missing '{req}'")
+for bad in ["g_net_log", "g_main_headers", "g_shield.blocked_count",
+            "172.2"]:
+    if bad in main_cc or bad in privacy_h:
+        fails.append(f"PAW-05 leftover global/bug '{bad}'")
+for req in ["RegistrableDomain", "TrimReferrerPsl", "IsLocalHostExact",
+            "PermissionStore", "HttpsFallbackStore", "TabNetStore",
+            "remote-debugging-port", "site-per-process",
+            "force-webrtc-ip-handling-policy"]:
+    if req not in sec_core:
+        fails.append(f"PAW-05 security_core missing '{req}'")
+if "security_core_test" not in cmake:
+    fails.append("PAW-05 security_core_test not wired in CMake/ctest")
+# Permission prompt must not use inline onclick
+import re as _re
+perm_seg = ui[ui.find('id="permPrompt"'):ui.find('id="httpsPrompt"')]
+if "onclick" in perm_seg:
+    fails.append("PAW-05 permission prompt uses inline onclick")
+
 
 if fails:
     print("FAIL:", fails)
     sys.exit(1)
 
-print(f"ui_luxury {len(icons)} icons ({len(mp_refs)} wired), 4 themes, CSS/rail/statusBar/masking/theme-sync + PAW-02 panels/menu/shortcuts + PAW-03 download core + PAW-04 download drawer OK")
+print(f"ui_luxury {len(icons)} icons ({len(mp_refs)} wired), 4 themes, CSS/rail/statusBar/masking/theme-sync + PAW-02 panels/menu/shortcuts + PAW-03 download core + PAW-04 download drawer + PAW-05 privacy/security + PAW-07 speed/RAM OK")
 sys.exit(0)
