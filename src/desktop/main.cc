@@ -119,6 +119,7 @@
 #include "perf.h"
 #include "pro_security.h"
 #include "../core/tts/accessibility.h"
+#include "../core/document/document.h"
 
 static mewpaw::PawShield g_shield;
 static std::string g_start_url;
@@ -139,6 +140,7 @@ static std::string g_link_label,g_pro_msg,g_clean_url; static int g_cookie_rejec
 static mewpaw::a11y::Prefs g_a11y; static mewpaw::a11y::SiteExcludes g_listen_excl;
 static std::string g_listen_text,g_listen_overview,g_listen_lang="auto",g_listen_msg;
 static double g_listen_rate=1.0;
+static mewpaw::doc::DocState g_doc; static mewpaw::doc::PrintPlan g_print; static std::string g_doc_msg;
 static mewpaw::LiteStore g_lite; static int g_lite_blocked=0; static std::string g_perf_msg;  // PAW-07
 static mewpaw::FindSession g_find;
 static std::string g_settings_section = "appearance";
@@ -1142,6 +1144,7 @@ static void Broadcast() {
      << ",lang:" << JsString(g_listen_lang) << ",rate:" << g_listen_rate
      << ",text:" << JsString(g_listen_text) << ",overview:" << JsString(g_listen_overview)
      << ",msg:" << JsString(g_listen_msg) << "}"
+     << ",doc:{name:" << JsString(g_doc.name) << ",format:" << JsString(g_doc.format) << ",pages:" << g_doc.pages << ",notes:" << (int)g_doc.notes.size() << ",redactions:" << g_doc.Redactions() << ",highlights:" << JsString(g_doc.ExportHighlights()) << ",printSummary:" << JsString(g_print.Summary()) << ",msg:" << JsString(g_doc_msg) << "}"
      << ",pro:{rejectAll:" << (g_reject_all?"true":"false")
      << ",permMinutes:" << g_perm_minutes
      << ",linkLabel:" << JsString(g_link_label)
@@ -1448,8 +1451,67 @@ static void Broadcast() {
     if (sb) sb->GetMainFrame()->ExecuteJavaScript(js.str(), sb->GetMainFrame()->GetURL(), 0);
 }
 static void RestoreTab(int idx);
+
+struct PdfDone : CefPdfPrintCallback {
+  void OnPdfPrintFinished(const CefString& path, bool ok) override {
+    g_doc_msg = ok ? ("Saved searchable PDF: " + path.ToString())
+                   : "Save PDF failed - nothing changed.";
+    Broadcast();
+  }
+  IMPLEMENT_REFCOUNTING(PdfDone);
+};
+// ---- PAW-10 document + print studio ----
+static void DocAction(const std::string& action,const std::string& arg){
+  auto b=ActiveBrowser();
+  if(action=="doc-open"||action=="print-open"){
+    OpenPanel("document",640); g_scroll_to="docPanel";
+    if(b){ std::string u=b->GetMainFrame()->GetURL().ToString();
+      if(mewpaw::doc::Supported(u)){ g_doc.name=u; g_doc.format=mewpaw::doc::FormatOf(u); }
+      if(g_print.pages.empty()) g_print.pages=mewpaw::doc::ParsePages("",g_doc.pages); }
+    g_doc_msg="Fully local: no cloud upload. Open PDF/DOCX/XLSX/PPTX/MD/TXT below.";
+  } else if(action=="doc-file"){
+    if(!mewpaw::doc::Supported(arg)){ g_doc_msg="Unsupported document type."; return; }
+    g_doc.name=arg; g_doc.format=mewpaw::doc::FormatOf(arg); g_doc.pages=1;
+    g_print.pages={1}; AddTab(arg.rfind("file:",0)==0?arg:("file://"+arg));
+    g_doc_msg="Opened locally in a tab: "+g_doc.format;
+  } else if(action=="doc-pages"){ g_doc.pages=std::max(1,atoi(arg.c_str()));
+    g_print.pages=mewpaw::doc::ParsePages("",g_doc.pages);
+  } else if(action=="doc-annotate"){
+    auto p=arg.find('|'); auto q=p==std::string::npos?p:arg.find('|',p+1);
+    if(p!=std::string::npos&&q!=std::string::npos)
+      g_doc.Add(atoi(arg.substr(0,p).c_str()),arg.substr(p+1,q-p-1),arg.substr(q+1));
+    g_doc_msg="Saved locally. Redactions are permanent on export.";
+  } else if(action=="doc-signature"){ g_doc.signature=arg; g_doc_msg="Signature saved locally for form fill.";
+  } else if(action=="print-pages"){ g_print.pages=mewpaw::doc::ParsePages(arg,g_doc.pages);
+  } else if(action=="print-nup"){ int n=atoi(arg.c_str()); g_print.booklet=(n==0); g_print.per_sheet=n?n:2;
+  } else if(action=="print-toggle"){
+    if(arg=="ink")g_print.ink_saver=!g_print.ink_saver;
+    else if(arg=="headers")g_print.strip_headers=!g_print.strip_headers;
+    else if(arg=="numbers")g_print.page_numbers=!g_print.page_numbers;
+    else if(arg=="password")g_print.password=!g_print.password;
+  } else if(action=="print-margin"){ g_print.margin_mm=std::max(0,std::min(50,atoi(arg.c_str())));
+  } else if(action=="print-watermark"){ g_print.watermark=arg;
+  } else if(action=="print-remove"){
+    if(b&&mewpaw::doc::RemoveBlock(arg)) b->GetMainFrame()->ExecuteJavaScript(
+      "document.querySelectorAll('[data-print-remove=\""+arg+"\"]').forEach(e=>e.remove());",
+      b->GetMainFrame()->GetURL(),0);
+    g_doc_msg="Removed "+arg+" block from print preview.";
+  } else if(action=="print-hardware"){
+    if(b) b->GetHost()->Print(); g_doc_msg="Sent to system print dialog: "+g_print.Summary();
+  } else if(action=="print-pdf"){
+    if(b){ CefPdfPrintSettings st; st.header_footer_enabled=!g_print.strip_headers;
+      st.backgrounds_enabled=!g_print.ink_saver; st.selection_only=false;
+      std::string path=arg.empty()?"mewpaw-print.pdf":arg;
+      b->GetHost()->PrintToPDF(path,st,new PdfDone());
+      g_doc_msg="Saving optimized searchable PDF"+std::string(g_print.password?" (password set in Save dialog)":"")+"...";
+    }
+  }
+  if(action.rfind("print-",0)==0&&action!="print-open")
+    g_doc_msg=g_print.Summary()+". "+g_doc_msg;
+}
 static void PerfAction(const std::string&,const std::string&);
 static void A11yAction(const std::string&,const std::string&);
+static void DocAction(const std::string&,const std::string&);
 static void SleepTabNow(int idx);
 static void ShowTab(int idx) {
   if (idx < 0 || idx >= (int)g_tabs.size()) return;
@@ -4730,6 +4792,7 @@ class ShellHandler : public CefMessageRouterBrowserSide::Handler {
     else if (action == "library-open") { OpenToolsView("library", "libraryBox"); }
     else if (action.rfind("search-", 0) == 0) SearchAction(action, arg);
     else if (action.rfind("perf-",0)==0) PerfAction(action,arg);
+    else if (action.rfind("doc-",0)==0 || action.rfind("print-",0)==0) DocAction(action,arg);
     else if (action.rfind("a11y-",0)==0 || action.rfind("listen-",0)==0) A11yAction(action,arg);
     else if (action == "tab") ShowTab(atoi(arg.c_str()));
     else if (action == "closetab") {
@@ -5537,6 +5600,7 @@ class Client : public CefClient, public CefLifeSpanHandler,
       if (b) b->Reload();
       return done();
     }
+    if (mod && !shift && key == 'P') { DocAction("print-open",""); return done(); }  // Ctrl+P Print Studio
     if (mod && key == 'J') { OpenPanel("downloads", 600); return done(); }  // Ctrl+J
     if (mod && key == 'D') {  // Ctrl+D bookmark
       LibraryAction("lib-bookmark-toggle", "Bookmarks");

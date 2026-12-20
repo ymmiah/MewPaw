@@ -394,5 +394,13 @@ if fails:
     print("FAIL:", fails)
     sys.exit(1)
 
-print(f"ui_luxury {len(icons)} icons ({len(mp_refs)} wired), 4 themes, CSS/rail/statusBar/masking/theme-sync + PAW-02 panels/menu/shortcuts + PAW-03 download core + PAW-04 download drawer + PAW-05 privacy/security + PAW-07 speed/RAM + PAW-08 pro security + PAW-09 accessibility/Smart Listen OK")
+# PAW-10 document + print studio wiring
+for req in ["docPanel","Document &amp; Print Studio","Ctrl+P","docFile","printPages","pageThumbs","Ink-Saver","Save searchable PDF","data-print-remove"]:
+    if req not in ui: fails.append(f"PAW-10 ui missing '{req}'")
+for req in ["document.h","DocAction","doc-open","print-open","PrintToPDF","ParsePages","g_print"]:
+    if req not in main_cc: fails.append(f"PAW-10 main.cc missing '{req}'")
+if "document_test" not in cmake: fails.append("PAW-10 document_test not in CMake")
+doc_seg = ui[ui.find('id="docPanel"'):ui.find('id="settingsSurface"')]
+if "onclick" in doc_seg: fails.append("PAW-10 doc panel uses inline onclick")
+print(f"ui_luxury {len(icons)} icons ({len(mp_refs)} wired), 4 themes, CSS/rail/statusBar/masking/theme-sync + PAW-02 panels/menu/shortcuts + PAW-03 download core + PAW-04 download drawer + PAW-05 privacy/security + PAW-07 speed/RAM + PAW-08 pro security + PAW-09 accessibility/Smart Listen + PAW-10 document/print OK")
 sys.exit(0)
