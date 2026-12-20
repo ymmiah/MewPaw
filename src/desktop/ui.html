@@ -533,7 +533,7 @@ body[data-mode=tools] #slideover{width:560px;max-width:100%;margin-left:auto}
   <div class="row"><input id="dlSpeed" type="number" min="0" placeholder="Global limit KB/s (0 = none)">
   <input id="dlFrom" type="number" min="-1" max="23" placeholder="From hour">
   <input id="dlTo" type="number" min="-1" max="23" placeholder="To hour"></div>
-  <div class="row"><label class="dlCheck"><input id="dlWifiOnly" type="checkbox"> Wi-Fi only (hold queue on desktop)</label>
+  <div class="row"><label class="dlCheck"><input id="dlWifiOnly" type="checkbox"> Wi-Fi only (queue waits until this computer is on Wi-Fi)</label>
   <input id="dlParallel" type="number" min="1" max="8" placeholder="Parallel downloads"></div>
   <button class="act" style="width:100%" id="dlSettingsBtn">Save download settings</button>
   <button class="act" style="width:100%" id="videoToggleBtn" onclick="send(window._videoPopup?'video-off-global':'video-on')"></button>
@@ -837,6 +837,7 @@ function renderDownloads(s){
     <small>${esc(d.category)}${d.mirrors?' · '+d.mirrors+' mirror'+(d.mirrors>1?'s':''):''}${d.streams>1?' · '+d.streams+' streams':''} · exact resume offset ${Number(d.done||0).toLocaleString('en-GB')} bytes</small>
     <small title="${esc(d.url||'')}">${esc(d.url||'')}</small>
     ${d.expired?`<div class="row"><input id="fresh-${esc(d.id)}" placeholder="Paste a fresh link — downloaded bytes are kept"><button data-fresh="${esc(d.id)}">${icon('resume','ic sm')}Resume with fresh link</button></div>`:''}
+    ${d.expired&&d.pageUrl?`<div class="row"><button data-send="dl-reopen-source|${esc(enc(d.id))}">${icon('globe','ic sm')}Re-open source page</button></div>`:''}
     ${d.status!=='done'?`<div class="row"><input id="mirror-${esc(d.id)}" placeholder="Mirror address (fallback)"><button data-mirror="${esc(d.id)}">${icon('mirror','ic sm')}Add mirror</button></div>`:''}
     ${d.status!=='done'?`<div class="row"><input id="cap-${esc(d.id)}" type="number" min="0" placeholder="Speed cap KB/s (0 = none)"><button data-cap="${esc(d.id)}">${icon('check','ic sm')}Set cap</button></div>`:''}
    </details>

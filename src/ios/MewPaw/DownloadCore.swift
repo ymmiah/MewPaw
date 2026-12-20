@@ -12,6 +12,8 @@ final class DownloadCore: NSObject, URLSessionDownloadDelegate {
     static let shared = DownloadCore()
     private var session: URLSession!
     var onNote: ((String) -> Void)?
+    private var backgroundCompletion: (() -> Void)?
+    private var resumeStore: [String: Data] = [:]
 
     private override init() {
         super.init()
@@ -22,6 +24,12 @@ final class DownloadCore: NSObject, URLSessionDownloadDelegate {
         config.waitsForConnectivity = true // auto-resume after drops
         session = URLSession(configuration: config, delegate: self,
                              delegateQueue: nil)
+    }
+
+    func handleBackgroundEvents(completion: @escaping () -> Void) {
+        backgroundCompletion = completion
+        // Recreate/attach the background session so queued events drain.
+        _ = session
     }
 
     private func partURL(name: String) -> URL {
@@ -35,7 +43,35 @@ final class DownloadCore: NSObject, URLSessionDownloadDelegate {
         return dir.appendingPathComponent(name + ".part")
     }
 
+    private func uniqueQuarantineURL(name: String) -> URL {
+        let quarantine = FileManager.default.urls(
+            for: .documentDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("quarantine", isDirectory: true)
+        try? FileManager.default.createDirectory(
+            at: quarantine, withIntermediateDirectories: true)
+        var candidate = name
+        var n = 2
+        while FileManager.default.fileExists(
+            atPath: quarantine.appendingPathComponent(candidate).path) {
+            let ext = (name as NSString).pathExtension
+            let stem = (name as NSString).deletingPathExtension
+            candidate = ext.isEmpty ? "\(stem) (\(n))" : "\(stem) (\(n)).\(ext)"
+            n += 1
+            if n > 1000 { break }
+        }
+        return quarantine.appendingPathComponent(candidate)
+    }
+
     func start(url: URL, name: String) {
+        if let resume = resumeStore.removeValue(forKey: name) ??
+            UserDefaults.standard.data(forKey: "dl-resume:\(name)") {
+            UserDefaults.standard.removeObject(forKey: "dl-resume:\(name)")
+            let task = session.downloadTask(withResumeData: resume)
+            task.taskDescription = name
+            task.resume()
+            startLiveActivity(name: name)
+            return
+        }
         let part = partURL(name: name)
         let disk = (try? FileManager.default.attributesOfItem(
             atPath: part.path)[.size] as? NSNumber)?.int64Value ?? -1
@@ -49,6 +85,7 @@ final class DownloadCore: NSObject, URLSessionDownloadDelegate {
             request.setValue(etag, forHTTPHeaderField: "If-Range")
         }
         request.timeoutInterval = 15 // stall watchdog window
+        UserDefaults.standard.set(url.absoluteString, forKey: "dl-url:\(name)")
         let task = session.downloadTask(with: request)
         task.taskDescription = name
         task.resume()
@@ -57,8 +94,24 @@ final class DownloadCore: NSObject, URLSessionDownloadDelegate {
 
     func pauseAll() {
         session.getAllTasks { tasks in
-            tasks.forEach { ($0 as? URLSessionDownloadTask)?.cancel(
-                byProducingResumeData: { _ in }) }
+            tasks.forEach { task in
+                let name = task.taskDescription ?? "download.bin"
+                (task as? URLSessionDownloadTask)?.cancel(
+                    byProducingResumeData: { data in
+                        if let data {
+                            self.resumeStore[name] = data
+                            UserDefaults.standard.set(data, forKey: "dl-resume:\(name)")
+                        }
+                    })
+            }
+        }
+        onNote?("Downloads paused — resume data and .part bytes are kept.")
+    }
+
+    func resume(name: String) {
+        if let urlText = UserDefaults.standard.string(forKey: "dl-url:\(name)"),
+           let url = URL(string: urlText) {
+            start(url: url, name: name)
         }
     }
 
@@ -88,38 +141,64 @@ final class DownloadCore: NSObject, URLSessionDownloadDelegate {
             return
         case 1: // restart single-stream cleanly
             try? FileManager.default.removeItem(at: part)
-            try? FileManager.default.moveItem(at: location, to: part)
+            streamCopy(from: location, to: part, append: false)
         default: // append validated continuation
-            if disk > 0, let handle = try? FileHandle(forWritingTo: part),
-               let data = try? Data(contentsOf: location) {
-                handle.seekToEndOfFile()
-                handle.write(data)
-                try? handle.close()
+            if disk > 0 {
+                streamCopy(from: location, to: part, append: true)
             } else {
                 try? FileManager.default.removeItem(at: part)
-                try? FileManager.default.moveItem(at: location, to: part)
+                streamCopy(from: location, to: part, append: false)
             }
         }
         if let etag = headers["ETag"] as? String {
             UserDefaults.standard.set(etag, forKey: "dl-etag:\(name)")
         }
+        let written = (try? FileManager.default.attributesOfItem(
+            atPath: part.path)[.size] as? NSNumber)?.int64Value ?? 0
+        UserDefaults.standard.set(Int(written), forKey: "dl-done:\(name)")
         finishToQuarantine(part: part, name: name)
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask,
                     didCompleteWithError error: Error?) {
         guard let error else { return }
+        let ns = error as NSError
+        if let data = ns.userInfo[NSURLSessionDownloadTaskResumeData] as? Data {
+            let name = task.taskDescription ?? "download.bin"
+            resumeStore[name] = data
+            UserDefaults.standard.set(data, forKey: "dl-resume:\(name)")
+        }
         let name = task.taskDescription ?? "download"
         onNote?("Download interrupted (\(error.localizedDescription)) — "
                 + "resume keeps downloaded bytes for \(name).")
     }
 
+    func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {
+        DispatchQueue.main.async {
+            self.backgroundCompletion?()
+            self.backgroundCompletion = nil
+        }
+    }
+
+    private func streamCopy(from source: URL, to dest: URL, append: Bool) {
+        if !append {
+            FileManager.default.createFile(atPath: dest.path, contents: nil)
+        } else if !FileManager.default.fileExists(atPath: dest.path) {
+            FileManager.default.createFile(atPath: dest.path, contents: nil)
+        }
+        guard let input = try? FileHandle(forReadingFrom: source),
+              let output = try? FileHandle(forWritingTo: dest) else { return }
+        if append { output.seekToEndOfFile() }
+        while true {
+            let chunk = input.readData(ofLength: 256 * 1024)
+            if chunk.isEmpty { break }
+            output.write(chunk)
+        }
+        try? input.close()
+        try? output.close()
+    }
+
     private func finishToQuarantine(part: URL, name: String) {
-        let quarantine = FileManager.default.urls(
-            for: .documentDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("quarantine", isDirectory: true)
-        try? FileManager.default.createDirectory(
-            at: quarantine, withIntermediateDirectories: true)
         var hasher = SHA256()
         var head = Data()
         if let handle = try? FileHandle(forReadingFrom: part) {
@@ -134,13 +213,13 @@ final class DownloadCore: NSObject, URLSessionDownloadDelegate {
         let sha = hasher.finalize().map { String(format: "%02x", $0) }
             .joined()
         let finding = DlCoreBridge.magicFinding(forName: name, head: head)
-        let dest = quarantine.appendingPathComponent(name)
-        try? FileManager.default.removeItem(at: dest)
+        let dest = uniqueQuarantineURL(name: name)
         try? FileManager.default.moveItem(at: part, to: dest)
         UserDefaults.standard.removeObject(forKey: "dl-done:\(name)")
+        UserDefaults.standard.removeObject(forKey: "dl-resume:\(name)")
         onNote?(finding.isEmpty
-            ? "\(name) in quarantine — SHA-256 \(String(sha.prefix(12)))…"
-            : "\(name) held: \(finding)")
+            ? "\(dest.lastPathComponent) in quarantine — SHA-256 \(String(sha.prefix(12)))…"
+            : "\(dest.lastPathComponent) held: \(finding)")
         endLiveActivity()
     }
 

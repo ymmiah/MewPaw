@@ -99,13 +99,14 @@ if(APPLE)
   # below); linking libcef.so here was the macOS build #1 failure.
   target_link_libraries(mewpaw libcef_dll_wrapper
     "${CEF_BINARY_DIR_RELEASE}/Chromium Embedded Framework.framework/Chromium Embedded Framework"
-    ${CEF_STANDARD_LIBS})
+    ${CEF_STANDARD_LIBS}
+    "-framework SystemConfiguration")
   set_target_properties(mewpaw PROPERTIES
     BUILD_RPATH "@executable_path/../Frameworks"
     INSTALL_RPATH "@executable_path/../Frameworks"
     MACOSX_RPATH TRUE)
 elseif(WIN32)
-  target_link_libraries(mewpaw libcef_dll_wrapper ${CEF_LIB_RELEASE} ${CEF_STANDARD_LIBS} winmm ws2_32)
+  target_link_libraries(mewpaw libcef_dll_wrapper ${CEF_LIB_RELEASE} ${CEF_STANDARD_LIBS} winmm ws2_32 iphlpapi)
   # Production process sandbox: link the engine sandbox library so
   # renderer processes run restricted. Without it the app fails
   # closed at startup (labelled) rather than running unsandboxed.
@@ -261,6 +262,7 @@ target_link_libraries(dl_core_test mewpaw_dl_core)
 if(WIN32)
   target_link_libraries(dl_core_test ws2_32)
 endif()
+add_test(NAME dl_core_unit COMMAND dl_core_test --unit ${CMAKE_CURRENT_BINARY_DIR})
 find_package(Python3 COMPONENTS Interpreter)
 if(Python3_FOUND)
   add_test(NAME dl_core_http

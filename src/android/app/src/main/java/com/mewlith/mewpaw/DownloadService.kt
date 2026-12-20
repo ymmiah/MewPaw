@@ -27,35 +27,71 @@ import kotlin.concurrent.thread
 class DownloadService : Service() {
     @Volatile private var paused = false
     @Volatile private var running = false
+    @Volatile private var currentId: String = ""
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val id = intent?.getStringExtra(EXTRA_ID)
+            ?: getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_ACTIVE, "")
+            ?: ""
         when (intent?.action) {
-            ACTION_PAUSE -> { paused = true; updateNotification("Paused — progress kept") }
+            ACTION_PAUSE -> {
+                paused = true
+                if (id.isNotEmpty()) {
+                    DownloadStore.load(this, id)?.let {
+                        DownloadStore.save(this, it.copy(status = "paused"))
+                    }
+                }
+                updateNotification(id, "Paused — progress kept")
+            }
             ACTION_RESUME -> {
                 paused = false
-                val url = intent.getStringExtra(EXTRA_URL)
-                val name = intent.getStringExtra(EXTRA_NAME) ?: "download.bin"
-                if (url != null && !running) startDownload(url, name)
+                val rec = resolve(intent, id)
+                if (rec != null && !running) startDownload(rec)
             }
             else -> {
-                val url = intent?.getStringExtra(EXTRA_URL)
-                val name = intent?.getStringExtra(EXTRA_NAME) ?: "download.bin"
-                if (url != null && !running) startDownload(url, name)
+                val rec = resolve(intent, id)
+                if (rec != null && rec.url.isNotEmpty() && !running) startDownload(rec)
+                else if (rec == null) {
+                    // START_STICKY restart with a null intent: resume any
+                    // unfinished persisted download instead of dropping it.
+                    val pending = DownloadStore.all(this).firstOrNull {
+                        it.status == "downloading" || it.status == "queued" || it.status == "paused"
+                    }
+                    if (pending != null && pending.url.isNotEmpty() && !running)
+                        startDownload(pending)
+                }
             }
         }
         return START_STICKY
     }
 
-    private fun startDownload(url: String, name: String) {
+    private fun resolve(intent: Intent?, id: String): DownloadStore.Record? {
+        if (id.isNotEmpty()) DownloadStore.load(this, id)?.let { return it }
+        val url = intent?.getStringExtra(EXTRA_URL) ?: return null
+        val name = intent.getStringExtra(EXTRA_NAME) ?: "download.bin"
+        val cookie = intent.getStringExtra(EXTRA_COOKIE) ?: ""
+        val newId = if (id.isNotEmpty()) id else DownloadStore.newId()
+        val rec = DownloadStore.Record(newId, url, name, cookie, status = "queued")
+        DownloadStore.save(this, rec)
+        return rec
+    }
+
+    private fun startDownload(rec: DownloadStore.Record) {
         running = true
-        startForeground(NOTIF_ID, buildNotification("Downloading $name"))
+        paused = false
+        currentId = rec.id
+        getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit().putString(KEY_ACTIVE, rec.id).apply()
+        DownloadStore.save(this, rec.copy(status = "downloading"))
+        startForeground(notifId(rec.id), buildNotification(rec, "Downloading ${rec.name}"))
         thread {
             try {
-                download(url, name)
+                download(rec)
             } catch (e: Exception) {
-                updateNotification("Download problem: ${e.message} — resume to retry")
+                DownloadStore.updateProgress(this, rec.id, rec.done, rec.etag, "error")
+                updateNotification(rec.id, "Download problem: ${e.message} — resume to retry")
             } finally {
                 running = false
                 stopForeground(STOP_FOREGROUND_DETACH)
@@ -64,84 +100,115 @@ class DownloadService : Service() {
         }
     }
 
-    private fun download(url: String, name: String) {
-        val prefs = getSharedPreferences("downloads", Context.MODE_PRIVATE)
-        val dir = File(filesDir, "downloads/${DlCore.nativeCategoryRoute(name)}")
+    private fun download(rec: DownloadStore.Record) {
+        val dir = File(filesDir, "downloads/${DlCore.nativeCategoryRoute(rec.name)}")
             .apply { mkdirs() }
-        val part = File(dir, "$name.part")
+        val part = File(dir, "${rec.id}.part")
         var done = DlCore.nativeReconcileDone(
-            prefs.getLong("done:$name", 0),
-            if (part.exists()) part.length() else -1, -1)
-        val etag = prefs.getString("etag:$name", "") ?: ""
-        val conn = URL(url).openConnection() as HttpURLConnection
-        conn.setRequestProperty("Range", "bytes=$done-")
-        if (etag.isNotEmpty()) conn.setRequestProperty("If-Range", etag)
-        conn.connectTimeout = 15000
-        conn.readTimeout = 15000 // stall watchdog: 15s zero bytes
+            rec.done, if (part.exists()) part.length() else -1, -1)
+        val conn = open(rec, done)
         val status = conn.responseCode
         val verdict = DlCore.nativeValidateAppend(
             status, conn.getHeaderField("Content-Range") ?: "", done, -1)
         when (verdict) {
             DlCore.EXPIRED_LINK -> {
-                updateNotification("Link expired — bytes kept, open the page again to resume")
+                DownloadStore.updateProgress(this, rec.id, done, rec.etag, "paused")
+                updateNotification(rec.id, "Link expired — bytes kept, open the page again to resume")
                 return
             }
             DlCore.REJECT -> {
-                updateNotification("Server error (HTTP $status) — nothing written, resume to retry")
+                DownloadStore.updateProgress(this, rec.id, done, rec.etag, "error")
+                updateNotification(rec.id, "Server error (HTTP $status) — nothing written, resume to retry")
                 return
             }
             DlCore.RESTART_SINGLE -> {
                 part.delete(); done = 0
-                downloadFresh(url, name, part, prefs)
+                downloadFresh(rec, part)
                 return
             }
         }
-        conn.getHeaderField("ETag")?.let {
-            prefs.edit().putString("etag:$name", it).apply()
-        }
+        val etag = conn.getHeaderField("ETag") ?: rec.etag
         RandomAccessFile(part, "rw").use { raf ->
             raf.seek(done)
             conn.inputStream.use { input ->
                 val buf = ByteArray(256 * 1024)
                 var lastFlush = System.currentTimeMillis()
+                var sinceFlush = 0L
                 while (true) {
                     if (paused) {
-                        prefs.edit().putLong("done:$name", raf.filePointer).apply()
+                        DownloadStore.updateProgress(this, rec.id, raf.filePointer, etag, "paused")
                         return
                     }
                     val n = input.read(buf)
                     if (n < 0) break
                     raf.write(buf, 0, n)
                     done += n
+                    sinceFlush += n
                     val now = System.currentTimeMillis()
-                    if (now - lastFlush >= 2000) { // manifest flush 2s/1MiB
-                        prefs.edit().putLong("done:$name", done).apply()
-                        updateNotification("Downloading $name — $done bytes")
+                    if (sinceFlush >= 1024 * 1024 || now - lastFlush >= 2000) {
+                        DownloadStore.updateProgress(this, rec.id, done, etag, "downloading")
+                        updateNotification(rec.id, "Downloading ${rec.name} — $done bytes")
                         lastFlush = now
+                        sinceFlush = 0
                     }
                 }
             }
         }
-        finishToQuarantine(part, name, prefs)
+        finishToQuarantine(part, rec)
     }
 
-    private fun downloadFresh(
-        url: String, name: String, part: File,
-        prefs: android.content.SharedPreferences
-    ) {
-        val conn = URL(url).openConnection() as HttpURLConnection
-        conn.inputStream.use { input ->
-            part.outputStream().use { input.copyTo(it, 256 * 1024) }
+    private fun downloadFresh(rec: DownloadStore.Record, part: File) {
+        val conn = open(rec, 0, withRange = false)
+        val status = conn.responseCode
+        if (status !in 200..299) {
+            DownloadStore.updateProgress(this, rec.id, 0, rec.etag, "error")
+            updateNotification(rec.id, "Server error (HTTP $status) — nothing written")
+            conn.disconnect()
+            return
         }
-        finishToQuarantine(part, name, prefs)
+        conn.inputStream.use { input ->
+            part.outputStream().use { out ->
+                val buf = ByteArray(256 * 1024)
+                var done = 0L
+                var lastFlush = System.currentTimeMillis()
+                var sinceFlush = 0L
+                while (true) {
+                    if (paused) {
+                        DownloadStore.updateProgress(this, rec.id, done, rec.etag, "paused")
+                        return
+                    }
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    out.write(buf, 0, n)
+                    done += n
+                    sinceFlush += n
+                    val now = System.currentTimeMillis()
+                    if (sinceFlush >= 1024 * 1024 || now - lastFlush >= 2000) {
+                        DownloadStore.updateProgress(this, rec.id, done, rec.etag, "downloading")
+                        lastFlush = now
+                        sinceFlush = 0
+                    }
+                }
+            }
+        }
+        finishToQuarantine(part, rec)
     }
 
-    private fun finishToQuarantine(
-        part: File, name: String,
-        prefs: android.content.SharedPreferences
-    ) {
+    private fun open(rec: DownloadStore.Record, done: Long, withRange: Boolean = true): HttpURLConnection {
+        val conn = URL(rec.url).openConnection() as HttpURLConnection
+        if (withRange) conn.setRequestProperty("Range", "bytes=$done-")
+        if (rec.etag.isNotEmpty()) conn.setRequestProperty("If-Range", rec.etag)
+        if (rec.cookie.isNotEmpty()) conn.setRequestProperty("Cookie", rec.cookie)
+        conn.connectTimeout = 15000
+        conn.readTimeout = 15000
+        conn.instanceFollowRedirects = true
+        return conn
+    }
+
+    private fun finishToQuarantine(part: File, rec: DownloadStore.Record) {
         val quarantine = File(filesDir, "quarantine").apply { mkdirs() }
-        val dest = File(quarantine, name)
+        val destName = DownloadStore.uniqueName(quarantine, rec.name)
+        val dest = File(quarantine, destName)
         val digest = MessageDigest.getInstance("SHA-256")
         var head = ByteArray(0)
         part.inputStream().use { input ->
@@ -155,24 +222,41 @@ class DownloadService : Service() {
             }
         }
         val sha = digest.digest().joinToString("") { "%02x".format(it) }
-        val finding = DlCore.nativeMagicFinding(name, head)
-        if (dest.exists()) dest.delete()
+        val finding = DlCore.nativeMagicFinding(destName, head)
         part.renameTo(dest)
-        prefs.edit().remove("done:$name").apply()
+        DownloadStore.updateProgress(this, rec.id, 0, rec.etag, "quarantine")
+        getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString("quarantine:${rec.id}", dest.absolutePath)
+            .putString("sha:${rec.id}", sha)
+            .putString("finding:${rec.id}", finding)
+            .apply()
+        sendBroadcast(Intent(ACTION_QUARANTINE).setPackage(packageName)
+            .putExtra(EXTRA_ID, rec.id)
+            .putExtra(EXTRA_NAME, destName)
+            .putExtra(EXTRA_PATH, dest.absolutePath)
+            .putExtra(EXTRA_SHA, sha)
+            .putExtra(EXTRA_FINDING, finding))
         updateNotification(
-            if (finding.isEmpty()) "$name in quarantine — SHA-256 ${sha.take(12)}…"
-            else "$name held: $finding")
+            rec.id,
+            if (finding.isEmpty()) "$destName in quarantine — SHA-256 ${sha.take(12)}…"
+            else "$destName held: $finding")
     }
 
-    private fun buildNotification(text: String): Notification {
+    private fun buildNotification(rec: DownloadStore.Record?, text: String): Notification {
         val manager = getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(
             NotificationChannel(CHANNEL, "Downloads",
                 NotificationManager.IMPORTANCE_LOW))
         fun action(act: String, label: String, code: Int): NotificationCompat.Action {
             val intent = Intent(this, DownloadService::class.java).setAction(act)
+            rec?.let {
+                intent.putExtra(EXTRA_ID, it.id)
+                    .putExtra(EXTRA_URL, it.url)
+                    .putExtra(EXTRA_NAME, it.name)
+                    .putExtra(EXTRA_COOKIE, it.cookie)
+            }
             val pi = PendingIntent.getService(
-                this, code, intent,
+                this, code + (rec?.id?.hashCode() ?: 0), intent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
             return NotificationCompat.Action(0, label, pi)
         }
@@ -186,22 +270,36 @@ class DownloadService : Service() {
             .build()
     }
 
-    private fun updateNotification(text: String) {
+    private fun updateNotification(id: String, text: String) {
+        val rec = if (id.isNotEmpty()) DownloadStore.load(this, id) else null
         getSystemService(NotificationManager::class.java)
-            .notify(NOTIF_ID, buildNotification(text))
+            .notify(notifId(id), buildNotification(rec, text))
     }
+
+    private fun notifId(id: String) = if (id.isEmpty()) 42 else 1000 + (id.hashCode() and 0x0fff)
 
     companion object {
         const val ACTION_PAUSE = "com.mewlith.mewpaw.DL_PAUSE"
         const val ACTION_RESUME = "com.mewlith.mewpaw.DL_RESUME"
+        const val ACTION_QUARANTINE = "com.mewlith.mewpaw.DL_QUARANTINE"
         const val EXTRA_URL = "url"
         const val EXTRA_NAME = "name"
+        const val EXTRA_ID = "id"
+        const val EXTRA_COOKIE = "cookie"
+        const val EXTRA_PATH = "path"
+        const val EXTRA_SHA = "sha"
+        const val EXTRA_FINDING = "finding"
         private const val CHANNEL = "downloads"
-        private const val NOTIF_ID = 42
+        private const val PREFS = "downloads"
+        private const val KEY_ACTIVE = "active_id"
 
-        fun start(context: Context, url: String, name: String) {
+        fun start(context: Context, rec: DownloadStore.Record) {
+            DownloadStore.save(context, rec.copy(status = "queued"))
             val intent = Intent(context, DownloadService::class.java)
-                .putExtra(EXTRA_URL, url).putExtra(EXTRA_NAME, name)
+                .putExtra(EXTRA_ID, rec.id)
+                .putExtra(EXTRA_URL, rec.url)
+                .putExtra(EXTRA_NAME, rec.name)
+                .putExtra(EXTRA_COOKIE, rec.cookie)
             context.startForegroundService(intent)
         }
     }

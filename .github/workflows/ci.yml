@@ -27,3 +27,7 @@ jobs:
         run: python3 src/desktop/tests/ui_luxury_test.py
       - name: Download core HTTP tests (PAW-03)
         run: python3 src/core/downloader/tests/dl_core_http_test.py
+      - name: Download core unit tests
+        run: |
+          c++ -std=c++17 -O1 -o /tmp/dl_core_test src/core/downloader/tests/dl_core_test.cc
+          /tmp/dl_core_test --unit /tmp

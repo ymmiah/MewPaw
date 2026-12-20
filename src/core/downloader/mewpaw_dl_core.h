@@ -11,10 +11,13 @@
 #pragma once
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
+#include <numeric>
 #include <string>
 #include <vector>
 
@@ -135,6 +138,80 @@ inline int SplitSlowest(std::vector<Segment>& segs,
   if (donor.Complete()) donor.state = SegState::Done;
   segs.push_back(tail);
   return (int)segs.size() - 1;
+}
+
+// Donor of the most recent split: the segment whose end is tail.start-1.
+inline int DonorIndexForTail(const std::vector<Segment>& segs, int tail) {
+  if (tail < 0 || tail >= (int)segs.size()) return -1;
+  int64_t want_end = segs[tail].start - 1;
+  for (size_t i = 0; i < segs.size(); i++) {
+    if ((int)i == tail) continue;
+    if (segs[i].end == want_end) return (int)i;
+  }
+  return -1;
+}
+
+// Assembly order is start-offset order, never list/append order.
+// Work-stealing appends the new tail at the end of the vector, so
+// concatenating .part files in list order would scramble the file.
+inline std::vector<size_t> SegmentOrderByStart(
+    const std::vector<Segment>& segs) {
+  std::vector<size_t> idx(segs.size());
+  std::iota(idx.begin(), idx.end(), 0);
+  std::sort(idx.begin(), idx.end(), [&](size_t a, size_t b) {
+    if (segs[a].start != segs[b].start) return segs[a].start < segs[b].start;
+    return a < b;
+  });
+  return idx;
+}
+
+// Bytes this segment is still allowed to accept. -1 = unbounded.
+inline int64_t WritableRoom(const Segment& s) {
+  if (s.end < 0) return -1;
+  return std::max<int64_t>(0, s.end - s.start + 1 - s.done);
+}
+
+// Steady millisecond clock for stall watchdog, token-bucket refill
+// and manifest flush. time(nullptr)*1000 only has 1-second resolution.
+inline int64_t NowMs() {
+  using clock = std::chrono::steady_clock;
+  return std::chrono::duration_cast<std::chrono::milliseconds>(
+             clock::now().time_since_epoch())
+      .count();
+}
+
+inline bool TruncateFile(const std::string& path, int64_t length) {
+  if (length < 0) return true;
+  std::error_code ec;
+  if (!std::filesystem::exists(path, ec)) return length == 0;
+  std::filesystem::resize_file(path, (uintmax_t)length, ec);
+  return !ec;
+}
+
+inline bool PathExists(const std::string& path) {
+  std::error_code ec;
+  return std::filesystem::exists(path, ec);
+}
+
+// Unique filename in dir: name, then "name (2).ext", never overwrite.
+inline std::string UniqueFileName(const std::string& dir,
+                                  const std::string& name) {
+  std::string candidate = name.empty() ? "download.bin" : name;
+  if (!PathExists(dir + "/" + candidate)) return candidate;
+  auto dot = candidate.find_last_of('.');
+  std::string ext = (dot == std::string::npos || dot == 0)
+                        ? ""
+                        : candidate.substr(dot + 1);
+  std::string stem =
+      ext.empty() ? candidate
+                  : candidate.substr(0, candidate.size() - ext.size() - 1);
+  for (int i = 2; i < 1000; i++) {
+    std::string c = stem + " (" + std::to_string(i) + ")" +
+                    (ext.empty() ? "" : "." + ext);
+    if (!PathExists(dir + "/" + c)) return c;
+  }
+  return stem + " (" + std::to_string(NowMs()) + ")" +
+         (ext.empty() ? "" : "." + ext);
 }
 
 // ------------------------------------------------------------------
@@ -372,7 +449,8 @@ struct Sha256 {
 // the SHA-256 hex, or "" on any I/O failure (parts are kept then).
 inline std::string StreamAssemble(const std::vector<std::string>& parts,
                                   const std::string& final_path,
-                                  int64_t* bytes_out = nullptr) {
+                                  int64_t* bytes_out = nullptr,
+                                  const std::vector<int64_t>* lengths = nullptr) {
   std::string tmp = final_path + ".assembling";
   Sha256 sha;
   int64_t total = 0;
@@ -380,16 +458,31 @@ inline std::string StreamAssemble(const std::vector<std::string>& parts,
     std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
     if (!out) return "";
     std::vector<char> chunk(256 * 1024);
-    for (auto& part : parts) {
+    for (size_t pi = 0; pi < parts.size(); pi++) {
+      const std::string& part = parts[pi];
+      int64_t limit = -1;
+      if (lengths && pi < lengths->size()) limit = (*lengths)[pi];
+      if (limit >= 0 && !TruncateFile(part, limit)) {
+        std::remove(tmp.c_str());
+        return "";
+      }
       std::ifstream in(part, std::ios::binary);
       if (!in) { std::remove(tmp.c_str()); return ""; }
+      int64_t taken = 0;
       while (in) {
-        in.read(chunk.data(), (std::streamsize)chunk.size());
+        std::streamsize want = (std::streamsize)chunk.size();
+        if (limit >= 0) {
+          int64_t left = limit - taken;
+          if (left <= 0) break;
+          if (left < (int64_t)want) want = (std::streamsize)left;
+        }
+        in.read(chunk.data(), want);
         std::streamsize got = in.gcount();
         if (got > 0) {
           out.write(chunk.data(), got);
           sha.Update(chunk.data(), (size_t)got);
           total += got;
+          taken += got;
         }
       }
     }

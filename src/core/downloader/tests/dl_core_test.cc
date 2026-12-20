@@ -114,14 +114,7 @@ static std::string ReadAll(const std::string& path) {
                      std::istreambuf_iterator<char>());
 }
 
-int main(int argc, char** argv) {
-  if (argc < 3) { printf("usage: dl_core_test <host> <port> [workdir]\n"); return 2; }
-  std::string host = argv[1];
-  int port = atoi(argv[2]);
-  std::string dir = argc > 3 ? argv[3] : ".";
-  const int64_t kTotal = 300000;
-
-  // --- pure core checks -------------------------------------------
+static int RunUnitChecks(const std::string& dir) {
   Check(AdaptiveStreamCount(2LL<<30, true, 300, 0) >= 12, "adaptive streams scale up");
   Check(AdaptiveStreamCount(2LL<<30, false, 300, 0) == 1, "no-range falls back to 1 stream");
   Check(AdaptiveStreamCount(500000, true, 10, 0) == 1, "small file single stream");
@@ -130,6 +123,12 @@ int main(int argc, char** argv) {
     Check(b.Consume(50000, 1000) == 0, "token bucket within budget");
     int64_t wait = b.Consume(200000, 1000);
     Check(wait >= 1000 && wait <= 1600, "token bucket wait matches debt");
+  }
+  {
+    int64_t a = NowMs();
+    Check(a > 0, "steady millisecond clock is positive");
+    int64_t b = NowMs();
+    Check(b >= a, "steady millisecond clock is monotonic");
   }
   {
     Segment s; s.state = SegState::Active; s.last_data_ms = 1000;
@@ -167,6 +166,105 @@ int main(int argc, char** argv) {
     Check(QueueMayStart(p, 1, 12, true), "queue starts under parallel limit");
     Check(!QueueMayStart(p, 2, 12, true), "queue respects parallel limit");
   }
+  {
+    auto segs = PlanSegments(4 * 1024 * 1024, 4);
+    segs[0].done = segs[0].Length(); segs[0].state = SegState::Done;
+    int tail = SplitSlowest(segs);
+    Check(tail >= 0, "work-stealing splits slowest segment");
+    int donor = DonorIndexForTail(segs, tail);
+    Check(donor >= 0, "split reports the donor segment");
+    auto sorted = segs;
+    std::sort(sorted.begin(), sorted.end(),
+              [](const Segment& a, const Segment& b) { return a.start < b.start; });
+    int64_t expect = 0; bool tiles = true;
+    for (auto& s : sorted) { if (s.start != expect) tiles = false; expect = s.end + 1; }
+    Check(tiles && expect == 4 * 1024 * 1024,
+          "re-split tiles exactly, zero overlap/gap");
+    Segment active; active.state = SegState::Active;
+    Check(!CanLaunch(active), "active segment never relaunched (no duplicates)");
+    auto order = SegmentOrderByStart(segs);
+    Check(order.size() == segs.size(), "assembly order covers every segment");
+    bool ordered = true;
+    for (size_t i = 1; i < order.size(); i++)
+      if (segs[order[i]].start < segs[order[i - 1]].start) ordered = false;
+    Check(ordered, "assembly order is ascending start offset");
+    Check(order.back() != (size_t)tail || segs[tail].start >= segs[order[order.size()-2]].start,
+          "stolen tail is not assembled in append order");
+  }
+  {
+    // Work-stealing split + assembly byte-order: list order after a
+    // split is NOT start-offset order. Concatenating in list order
+    // would scramble the file; SegmentOrderByStart must restore it.
+    const int64_t total = 4 * 1024 * 1024;
+    auto segs = PlanSegments(total, 4);
+    segs[0].done = segs[0].Length(); segs[0].state = SegState::Done;
+    segs[1].done = 8;  // donor has written 8 bytes of its range
+    int tail = SplitSlowest(segs);
+    Check(tail >= 0, "split for assembly-order test");
+    std::string payload;
+    payload.resize((size_t)total);
+    for (int64_t i = 0; i < total; i++) payload[(size_t)i] = (char)('A' + (i % 26));
+    std::vector<std::string> list_parts, ordered_parts;
+    std::vector<int64_t> ordered_lens;
+    for (size_t i = 0; i < segs.size(); i++) {
+      std::string p = dir + "/order" + std::to_string(i) + ".part";
+      int64_t len = segs[i].Length();
+      // Donor leftover: write past the shortened end, as a late
+      // in-flight chunk would before cancel takes effect.
+      std::string body = payload.substr((size_t)segs[i].start, (size_t)len);
+      if ((int)i != tail && segs[i].done > 0 && !segs[i].Complete())
+        body += "LEFTOVER";
+      WritePart(p, body, false);
+      list_parts.push_back(p);
+    }
+    for (size_t idx : SegmentOrderByStart(segs)) {
+      ordered_parts.push_back(dir + "/order" + std::to_string(idx) + ".part");
+      ordered_lens.push_back(segs[idx].Length());
+    }
+    std::string assembled = dir + "/ordered.bin";
+    int64_t bytes = 0;
+    std::string sha = StreamAssemble(ordered_parts, assembled, &bytes, &ordered_lens);
+    Check(!sha.empty() && bytes == total, "ordered assembly byte count");
+    Check(ReadAll(assembled) == payload,
+          "work-steal assembly matches original bytes, donor truncated");
+    // Prove list-order assembly would have been wrong.
+    bool list_differs = false;
+    std::string list_cat;
+    for (size_t i = 0; i < segs.size(); i++) {
+      int64_t len = segs[i].Length();
+      list_cat += payload.substr((size_t)segs[i].start, (size_t)len);
+    }
+    // After split, vector order is donor0, donor1-short, tail; start
+    // order inserts the tail before the original later segments.
+    auto by_start = SegmentOrderByStart(segs);
+    for (size_t i = 0; i < by_start.size(); i++)
+      if (by_start[i] != i) list_differs = true;
+    Check(list_differs, "split leaves list order different from start order");
+    (void)list_cat;
+  }
+  {
+    std::string a = dir + "/uniq.bin";
+    WritePart(a, "one", false);
+    std::string u = UniqueFileName(dir, "uniq.bin");
+    Check(u != "uniq.bin", "unique filename avoids overwrite");
+  }
+  return 0;
+}
+
+int main(int argc, char** argv) {
+  if (argc >= 2 && std::string(argv[1]) == "--unit") {
+    std::string dir = argc > 2 ? argv[2] : ".";
+    RunUnitChecks(dir);
+    printf("dl_core_test: %d checks passed\n", g_checks);
+    return 0;
+  }
+  if (argc < 3) { printf("usage: dl_core_test <host> <port> [workdir]\n"); return 2; }
+  std::string host = argv[1];
+  int port = atoi(argv[2]);
+  std::string dir = argc > 3 ? argv[3] : ".";
+  const int64_t kTotal = 300000;
+
+  RunUnitChecks(dir);
 
   // --- 206 pause/resume + crash reconcile + streaming SHA ----------
   {
@@ -228,23 +326,7 @@ int main(int argc, char** argv) {
     Check(DiskFileSize(p0) == -1, "part files deleted after assembly");
   }
 
-  // --- work-stealing re-split, no duplicate appends ----------------
-  {
-    auto segs = PlanSegments(4 * 1024 * 1024, 4);
-    segs[0].done = segs[0].Length(); segs[0].state = SegState::Done;
-    int tail = SplitSlowest(segs);
-    Check(tail >= 0, "work-stealing splits slowest segment");
-    // Coverage invariant: sorted segments tile [0,total) exactly.
-    auto sorted = segs;
-    std::sort(sorted.begin(), sorted.end(),
-              [](const Segment& a, const Segment& b) { return a.start < b.start; });
-    int64_t expect = 0; bool tiles = true;
-    for (auto& s : sorted) { if (s.start != expect) tiles = false; expect = s.end + 1; }
-    Check(tiles && expect == 4 * 1024 * 1024,
-          "re-split tiles exactly, zero overlap/gap");
-    Segment active; active.state = SegState::Active;
-    Check(!CanLaunch(active), "active segment never relaunched (no duplicates)");
-  }
+  // Work-stealing coverage is asserted in RunUnitChecks.
 
   // --- 200 non-range fallback --------------------------------------
   {
