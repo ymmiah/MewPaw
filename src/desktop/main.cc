@@ -1451,6 +1451,7 @@ static void Broadcast() {
     if (sb) sb->GetMainFrame()->ExecuteJavaScript(js.str(), sb->GetMainFrame()->GetURL(), 0);
 }
 static void RestoreTab(int idx);
+void AddTab(const std::string& url);
 
 struct PdfDone : CefPdfPrintCallback {
   void OnPdfPrintFinished(const CefString& path, bool ok) override {
