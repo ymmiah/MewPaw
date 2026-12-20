@@ -50,7 +50,8 @@ for name, text in [("main.cc", main), ("ui.html", ui), ("start.html", read("src/
 ALLOWED = {"api.github.com", "cloudflare-dns.com", "docs.example.net",
            "example.com", "github.com", "news.example.org", "paired.example",
            "raw.githubusercontent.com", "en.wikipedia.org",
-           "html.duckduckgo.com", "search.example.org"}
+           "html.duckduckgo.com", "search.example.org",
+           "api.pwnedpasswords.com"}  # PAW-08 breach check: user-initiated, 5-char hash prefix only
 hosts = set(re.findall(r"https://([a-zA-Z0-9.-]+)", main + ui + read("src/desktop/start.html")))
 check(hosts <= ALLOWED, f"hardcoded hosts allowlisted (extra: {sorted(hosts-ALLOWED)})")
 check((ROOT / "docs/NETWORK-ALLOWLIST.md").exists(), "network allowlist documented")

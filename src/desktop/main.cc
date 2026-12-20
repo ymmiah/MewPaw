@@ -88,6 +88,9 @@
 #include "include/cef_string_visitor.h"
 #include "include/cef_urlrequest.h"
 #include "include/cef_values.h"
+#include "include/cef_navigation_entry.h"
+#include "include/cef_ssl_status.h"
+#include "include/cef_x509_certificate.h"
 #include "include/views/cef_box_layout.h"
 #include "include/views/cef_browser_view.h"
 #include "include/views/cef_browser_view_delegate.h"
@@ -114,6 +117,7 @@
 #include "report.h"
 #include "find.h"
 #include "perf.h"
+#include "pro_security.h"
 
 static mewpaw::PawShield g_shield;
 static std::string g_start_url;
@@ -126,6 +130,11 @@ static std::string g_doh_provider = "cloudflare";  // PAW-05 selector
 static std::string g_doh_custom;  // custom DoH template (https only)
 static bool g_jitless = false;  // process-wide --jitless (CEF launch flag)
 static bool g_jitless_launch = false;  // --mewpaw-jitless
+static bool g_reject_all=true; static int g_perm_minutes=15;
+static mewpaw::pro::Expiry g_perm_expiry; static mewpaw::pro::CertPins g_cert_pins;
+static std::map<std::string,std::string> g_cont_proxy,g_cont_lock;
+static std::set<std::string> g_cont_unlocked;
+static std::string g_link_label,g_pro_msg,g_clean_url; static int g_cookie_rejected=0;
 static mewpaw::LiteStore g_lite; static int g_lite_blocked=0; static std::string g_perf_msg;  // PAW-07
 static mewpaw::FindSession g_find;
 static std::string g_settings_section = "appearance";
@@ -411,7 +420,12 @@ static void SaveSettings() {
     << "\nfp_level=" << mewpaw::FpLevelName(g_fp.global)
     << "\nfp_sites=" << g_fp.SerialiseSites()
     << "\nfp_jsoff=" << g_fp.SerialiseJsOff()
-    << "\nuninstall_pin=" << g_uninstall_pin_hash << "\n"
+    << "\nuninstall_pin=" << g_uninstall_pin_hash
+    << "\npro_reject_all=" << (g_reject_all?1:0)
+    << "\npro_perm_minutes=" << g_perm_minutes
+    << "\npro_cert_pins=" << EncodeBlob(g_cert_pins.Serialise())
+    << "\npro_cont_proxy=" << EncodeBlob([&]{std::string o;for(auto&kv:g_cont_proxy)o+=kv.first+"\t"+kv.second+"\n";return o;}())
+    << "\npro_cont_lock=" << EncodeBlob([&]{std::string o;for(auto&kv:g_cont_lock)o+=kv.first+"\t"+kv.second+"\n";return o;}()) << "\n"
     << g_search.Serialise();  // search_* keys, sanitised in search.h
 }
 static void LoadSettings() {
@@ -462,6 +476,11 @@ static void LoadSettings() {
     if (line.rfind("fp_sites=", 0) == 0) g_fp.LoadSites(line.substr(9));
     if (line.rfind("fp_jsoff=", 0) == 0) g_fp.LoadJsOff(line.substr(9));
     if (line.rfind("uninstall_pin=", 0) == 0) g_uninstall_pin_hash = line.substr(14);
+    if (line.rfind("pro_reject_all=",0)==0) g_reject_all=line.substr(15)=="1";
+    if (line.rfind("pro_perm_minutes=",0)==0) g_perm_minutes=atoi(line.substr(17).c_str());
+    if (line.rfind("pro_cert_pins=",0)==0) g_cert_pins.Parse(DecodeBlob(line.substr(14)));
+    if (line.rfind("pro_cont_proxy=",0)==0){std::string t=DecodeBlob(line.substr(15));size_t i=0;while(i<t.size()){size_t n=t.find('\n',i);std::string l=t.substr(i,n==std::string::npos?std::string::npos:n-i);size_t tab=l.find('\t');if(tab!=std::string::npos)g_cont_proxy[l.substr(0,tab)]=l.substr(tab+1);if(n==std::string::npos)break;i=n+1;}}
+    if (line.rfind("pro_cont_lock=",0)==0){std::string t=DecodeBlob(line.substr(14));size_t i=0;while(i<t.size()){size_t n=t.find('\n',i);std::string l=t.substr(i,n==std::string::npos?std::string::npos:n-i);size_t tab=l.find('\t');if(tab!=std::string::npos)g_cont_lock[l.substr(0,tab)]=l.substr(tab+1);if(n==std::string::npos)break;i=n+1;}}
     g_search.ParseLine(line);  // search_* keys; unknown ids ignored
     if (line.rfind("video_off=", 0) == 0) {
       std::string rest = line.substr(10); size_t pp = 0;
@@ -729,7 +748,8 @@ struct Tab {
   bool agent = false;  // sandbox profile, separate from human tabs
   bool is_private = false;  // memory-only: never history/session/sync
   std::string container = "personal";  // isolated identity profile
-  bool pinned=false, sleeping=false, audio=false;
+  bool pinned=false, sleeping=false, audio=false, sandbox=false;
+  CefRefPtr<CefRequestContext> sandbox_ctx;
   int64_t last_active=0; std::string saved_state;  // scroll+form JSON
 };
 static std::vector<Tab> g_tabs;
@@ -774,6 +794,12 @@ static CefRefPtr<CefRequestContext> ContainerContext(
   rcs.persist_session_cookies = true;
   auto ctx = CefRequestContext::CreateContext(rcs, nullptr);
   BlockThirdPartyCookies(ctx);
+  if (ctx) { auto px=g_cont_proxy.find(cid);
+    if(px!=g_cont_proxy.end()&&!px->second.empty()){
+      auto v=CefValue::Create(); auto d=CefDictionaryValue::Create();
+      d->SetString("mode","fixed_servers"); d->SetString("server",px->second);
+      v->SetDictionary(d); CefString err;
+      ctx->SetPreference("proxy",v,err); } }
   if (ctx) g_cont_ctx[cid] = ctx;
   return ctx;
 }
@@ -1099,6 +1125,13 @@ static void Broadcast() {
      << ",muted:" << (g_muted ? "true" : "false")
      << ",doh:" << (g_doh_enabled ? "true" : "false")
      << ",perf:" << PerfStateJson()
+     << ",pro:{rejectAll:" << (g_reject_all?"true":"false")
+     << ",permMinutes:" << g_perm_minutes
+     << ",linkLabel:" << JsString(g_link_label)
+     << ",msg:" << JsString(g_pro_msg)
+     << ",cleanUrl:" << JsString(g_clean_url)
+     << ",cookieRejected:" << g_cookie_rejected
+     << ",sandbox:" << ((g_active>=0&&g_active<(int)g_tabs.size()&&g_tabs[g_active].sandbox)?"true":"false") << "}"
      << ",dohProvider:" << JsString(g_doh_provider)
      << ",dohCustom:" << JsString(g_doh_custom)
      << ",jitless:" << (mewpaw::sec::WantJitless(g_jitless, g_jitless_launch)
@@ -1255,7 +1288,9 @@ static void Broadcast() {
     js << "{id:\"" << JsonEscape(d.id) << "\",name:\""
        << JsonEscape(d.name) << "\",color:\"" << JsonEscape(d.color)
        << "\",icon:\"" << JsonEscape(d.icon) << "\",tabs:" << tabs
-       << "}";
+       << ",proxy:" << JsString(g_cont_proxy.count(d.id)?g_cont_proxy[d.id]:"")
+       << ",locked:" << (g_cont_lock.count(d.id)&&!g_cont_unlocked.count(d.id)?"true":"false")
+       << ",hasLock:" << (g_cont_lock.count(d.id)?"true":"false") << "}";
   }
   js << "],bookmarks:[";
   {
@@ -1412,7 +1447,9 @@ static void ReportAction(const std::string& action,
                          const std::string& arg);
 void AddTabJs(const std::string& url, bool js_off);
 void AddPrivateTab();
+void AddSandboxTab(const std::string& url);
 void AddTabInContainer(const std::string& url, const std::string& cid);
+static void ProAction(const std::string& action,const std::string& arg);
 static void ContainerAction(const std::string& action,
                             const std::string& arg);
 
@@ -2064,6 +2101,9 @@ static void VaultAction(const std::string& action, const std::string& arg) {
       g_vault_msg = "Passkeys are used by the site sign-in prompt, not filled.";
       return;
     }
+    { auto la=mewpaw::pro::CheckLookalike(ActiveHost());
+      if(la.suspicious){ g_vault_msg="Fill blocked: lookalike site ("+la.reason+"). Password autofill is refused here.";
+        PlaySoundFile("mewpaw-security-alert.wav"); return; } }
     { std::string site=e->site; auto pp=site.find("://"); if(pp!=std::string::npos)site=site.substr(pp+3); auto sl=site.find('/'); if(sl!=std::string::npos)site=site.substr(0,sl);
       std::string cur=b->GetMainFrame()->GetURL().ToString();
       if(cur.rfind("https://",0)!=0 || mewpaw::HostOf(cur)!=site){ g_vault_msg="Fill refused: entry is for "+site+" but this page is "+mewpaw::HostOf(cur)+" (https required, exact host)."; PlaySoundFile("mewpaw-security-alert.wav"); return; } }
@@ -4633,6 +4673,8 @@ class ShellHandler : public CefMessageRouterBrowserSide::Handler {
     else if (action == "reload" && b) b->Reload();
     else if (action == "newtab") AddTab(StartPageUrl());
     else if (action == "newprivate") AddPrivateTab();
+    else if (action == "newsandbox") AddSandboxTab(StartPageUrl());
+    else if (action.rfind("pro-",0)==0) ProAction(action,arg);
     else if (action.rfind("cont-", 0) == 0 ||
              action.rfind("shred-", 0) == 0 ||
              action == "containers-open")
@@ -4714,12 +4756,17 @@ class ShellHandler : public CefMessageRouterBrowserSide::Handler {
       if (g_perm_prompts.TakeFront(bid, &pending)) {
         bool allow = arg == "allow" || arg == "once";
         bool remember = arg != "once";
-        for (auto kind : pending.kinds)
+        for (auto kind : pending.kinds) {
           g_permissions.Decide(pending.container,
               pending.origin, kind,
               allow ? mewpaw::sec::PermDecision::Allow
                     : mewpaw::sec::PermDecision::Deny,
               remember, pending.is_private);
+          if (remember && allow)
+            g_perm_expiry.Grant(pending.container+"|"+pending.origin+"|"+
+                mewpaw::sec::PermKindName(kind), (int64_t)time(nullptr),
+                pending.is_private ? 0 : g_perm_minutes);
+        }
         if (remember && !pending.is_private) SaveSettings();
         auto cb = g_perm_cbs.find(pending.request_id);
         if (cb != g_perm_cbs.end()) {
@@ -5031,6 +5078,9 @@ class Client : public CefClient, public CefLifeSpanHandler,
     }
     model->AddSeparator();
     model->AddItem(26550, "Shred this site...");
+    model->AddItem(26551, "Open in Sandbox tab");
+    model->AddItem(26552, "Copy clean URL");
+    model->AddItem(26553, "Burn this site now");
   }
   bool OnContextMenuCommand(CefRefPtr<CefBrowser> browser,
                             CefRefPtr<CefFrame>,
@@ -5044,6 +5094,12 @@ class Client : public CefClient, public CefLifeSpanHandler,
                           g_containers.defs[command_id - 26500].id);
       return true;
     }
+    if (command_id == 26551) {
+      std::string link=params->GetLinkUrl().ToString();
+      AddSandboxTab(link.empty()?browser->GetMainFrame()->GetURL().ToString():link);
+      return true; }
+    if (command_id == 26552) { ProAction("pro-clean-url",""); return true; }
+    if (command_id == 26553) { ProAction("pro-burn",""); return true; }
     if (command_id == 26550) {
       ContainerAction("shred-site", "");
       OpenSettingsSection("containers", "containersBox");
@@ -5112,9 +5168,19 @@ class Client : public CefClient, public CefLifeSpanHandler,
     const Tab* tab = TabForBrowser(browser->GetIdentifier());
     std::string container = tab ? tab->container : "personal";
     bool is_private = tab && tab->is_private;
+    if (tab && tab->sandbox) {  // sandbox: devices/clipboard always blocked
+      if (prompt_cb) prompt_cb->Continue(CEF_PERMISSION_RESULT_DENY);
+      if (media_cb) media_cb->Cancel();
+      g_toast="Sandbox tab blocked a device/clipboard permission.";
+      Broadcast(); return false; }
     bool all_allow = true, any_deny = false;
     for (auto k : kinds) {
       auto d = g_permissions.Lookup(container, origin, k, is_private);
+      if (d == mewpaw::sec::PermDecision::Allow &&
+          !g_perm_expiry.Live(container+"|"+origin+"|"+mewpaw::sec::PermKindName(k),
+                              (int64_t)time(nullptr))) {
+        g_permissions.ForgetOrigin(container, origin);
+        d = mewpaw::sec::PermDecision::Ask; }
       if (d != mewpaw::sec::PermDecision::Allow) all_allow = false;
       if (d == mewpaw::sec::PermDecision::Deny) any_deny = true;
     }
@@ -5394,6 +5460,7 @@ class Client : public CefClient, public CefLifeSpanHandler,
       return done();
     }
     if (mod && shift && key == 'N') { AddPrivateTab(); return done(); }  // Ctrl+Shift+N
+    if (mod && shift && key == 'S') { AddSandboxTab(StartPageUrl()); return done(); }  // Ctrl+Shift+S sandbox
     if (mod && !shift && key == 'T') { AddTab(StartPageUrl()); return done(); }  // Ctrl+T
     if (mod && !shift && key == 'W') {  // Ctrl+W close tab
       if ((int)g_tabs.size() > 1 && g_active >= 0 &&
@@ -5801,6 +5868,22 @@ class Client : public CefClient, public CefLifeSpanHandler,
       Broadcast();
       return;
     }
+    if (t.rfind(TitlePrefix("LINK"),0)==0){
+      if(g_shell_ids.count(b->GetIdentifier()))return;
+      std::string u=UrlDecode(t.substr(TitlePrefix("LINK").size()));
+      g_link_label=u.empty()?"":mewpaw::pro::InspectLink(u).label;
+      Broadcast(); return; }
+    if (t.rfind(TitlePrefix("CLIP"),0)==0){
+      if(g_shell_ids.count(b->GetIdentifier()))return;
+      g_toast="Clipboard guard: this page changed what you copied. Paste carefully.";
+      g_pro_msg=g_toast; PlaySoundFile("mewpaw-security-alert.wav");
+      Broadcast(); return; }
+    if (t.rfind(TitlePrefix("COOKIE"),0)==0){
+      if(g_shell_ids.count(b->GetIdentifier()))return;
+      g_cookie_rejected++;
+      g_pro_msg="Cookie banner rejected silently ("+
+          std::to_string(g_cookie_rejected)+" this session).";
+      Broadcast(); return; }
     if (t.rfind(TitlePrefix("SLEEP"),0)==0){
       if(g_shell_ids.count(b->GetIdentifier()))return;
       std::string j=UrlDecode(t.substr(TitlePrefix("SLEEP").size()));
@@ -5943,6 +6026,43 @@ class Client : public CefClient, public CefLifeSpanHandler,
     { std::string host=mewpaw::HostOf(f->GetURL().ToString());
       if(g_lite.Effective(host)) f->ExecuteJavaScript(mewpaw::LiteJs(),f->GetURL(),0);
       f->ExecuteJavaScript(mewpaw::PrefetchJs(),f->GetURL(),0); }
+    { // PAW-08: link inspector, clipboard guard, silent Reject All,
+      // lookalike warning, TLS cert pin for sensitive hosts.
+      std::string host=mewpaw::HostOf(f->GetURL().ToString());
+      auto la=mewpaw::pro::CheckLookalike(host);
+      if(la.suspicious){ g_toast="Lookalike warning: "+host+" ("+la.reason+
+          "). Password autofill is blocked here.";
+        g_pro_msg=g_toast; PlaySoundFile("mewpaw-security-alert.wav"); }
+      std::string js="(()=>{if(window.__mpPro)return;window.__mpPro=1;"
+        "const T=k=>"+JsString(TitlePrefix(""))+"+k;"
+        "document.addEventListener('mouseover',e=>{const a=e.target.closest&&e.target.closest('a[href]');"
+        "document.title=T('LINK:')+encodeURIComponent(a?a.href:'')},true);"
+        "document.addEventListener('copy',e=>{const sel=String(getSelection()||'');"
+        "setTimeout(()=>{},0);const dt=e.clipboardData;"
+        "if(dt){const got=dt.getData('text/plain');"
+        "if(sel&&got&&sel!==got)document.title=T('CLIP:1')}},true);";
+      if(g_reject_all) js+=
+        "const rej=()=>{const els=[...document.querySelectorAll('button,a,[role=button]')];"
+        "const pats=['reject all','decline all','only necessary','necessary only','essential only','only essential','refuse all','deny all','reject cookies','reject optional'];"
+        "for(const el of els){const t=(el.innerText||el.textContent||'').trim().toLowerCase();"
+        "if(pats.some(p=>t.includes(p))||t==='reject'||t==='decline'){el.click();"
+        "document.title=T('COOKIE:1');return}}};"
+        "rej();setTimeout(rej,800);setTimeout(rej,2500);";
+      js+="})();";
+      f->ExecuteJavaScript(js,f->GetURL(),0);
+      if(b->GetHost()&&b->GetHost()->GetVisibleNavigationEntry()){
+        auto ssl=b->GetHost()->GetVisibleNavigationEntry()->GetSSLStatus();
+        if(ssl&&ssl->GetX509Certificate()){
+          CefRefPtr<CefBinaryValue> der=
+              ssl->GetX509Certificate()->GetDEREncoded();
+          if(der){ std::string raw; raw.resize(der->GetSize());
+            der->GetData(&raw[0],raw.size(),0);
+            std::string warn=g_cert_pins.Observe(host,
+                mewpaw::Sha256Hex(raw));
+            if(!warn.empty()){ g_toast=warn; g_pro_msg=warn;
+              PlaySoundFile("mewpaw-security-alert.wav"); }
+            SaveSettings(); } } }
+    }
     for(auto&tab:g_tabs) if(tab.view&&tab.view->GetBrowser()&&
       tab.view->GetBrowser()->GetIdentifier()==b->GetIdentifier()&&!tab.saved_state.empty()){
       std::string st=tab.saved_state; tab.saved_state.clear();
@@ -6129,6 +6249,10 @@ class SizedDelegate : public CefBrowserViewDelegate {
 };
 
 void AddTabInContainer(const std::string& url, const std::string& cid) {
+  if(g_cont_lock.count(cid)&&!g_cont_unlocked.count(cid)){
+    g_pro_msg="Container "+cid+" is locked. Unlock it in Settings > Containers.";
+    g_toast=g_pro_msg; OpenSettingsSection("containers","containersBox");
+    Broadcast(); return; }
   CefBrowserSettings settings;
   Tab tab; tab.url = url;
   tab.container = g_containers.Find(cid) ? cid : "personal";
@@ -6163,6 +6287,23 @@ void AddTabJs(const std::string& url, bool js_off) {
   g_content->AddChildView(tab.view);
   g_content->GetLayout()->AsBoxLayout()->SetFlexForView(tab.view, 1);
   ShowTab((int)g_tabs.size() - 1);
+}
+void AddSandboxTab(const std::string& url) {
+  CefBrowserSettings settings;
+  Tab tab; tab.url=url.empty()?StartPageUrl():url; tab.title="Sandbox tab";
+  tab.is_private=true; tab.sandbox=true; tab.container="sandbox";
+  CefRequestContextSettings rcs; CefString(&rcs.accept_language_list)="en";
+  rcs.persist_session_cookies=false;
+  tab.sandbox_ctx=CefRequestContext::CreateContext(rcs,nullptr);
+  BlockThirdPartyCookies(tab.sandbox_ctx);
+  tab.view=CefBrowserView::CreateBrowserView(g_client,tab.url,settings,
+      nullptr,tab.sandbox_ctx,new ContentDelegate());
+  if(!tab.view){g_toast="Sandbox tab could not be created.";return;}
+  g_tabs.push_back(tab); g_content->AddChildView(tab.view);
+  g_content->GetLayout()->AsBoxLayout()->SetFlexForView(tab.view,1);
+  ShowTab((int)g_tabs.size()-1);
+  g_toast="Sandbox tab: sealed session, camera/mic/clipboard blocked, shredded on close.";
+  Broadcast();
 }
 void AddPrivateTab() {
   CefBrowserSettings settings;
@@ -6406,6 +6547,113 @@ static void NewIdentityNow() {
   printf("SHRED identity history=%d\n", hist);
   fflush(stdout);
   PlaySoundFile("mewpaw-security-alert.wav");
+}
+// PAW-08 actions. Breach check sends only a 5-char SHA-1 prefix.
+struct BreachFetch : CefURLRequestClient {
+  std::string data, suffix, title;
+  void OnDownloadData(CefRefPtr<CefURLRequest>, const void* d, size_t n) override {
+    data.append((const char*)d, n);
+    if (data.size() > 1024 * 1024) data.resize(1024 * 1024);
+  }
+  void OnRequestComplete(CefRefPtr<CefURLRequest> req) override {
+    if (req->GetRequestStatus() == UR_SUCCESS &&
+        mewpaw::pro::BreachSuffixInRange(suffix, data)) {
+      g_pro_msg = "Breach alert: the saved password for " + title +
+          " appears in known breaches. Change it on the real site.";
+      PlaySoundFile("mewpaw-security-alert.wav");
+    } else if (req->GetRequestStatus() == UR_SUCCESS) {
+      g_pro_msg = "No breach match for " + title +
+          " (only a 5-character hash prefix was sent).";
+    } else g_pro_msg = "Breach check could not reach the service.";
+    g_toast = g_pro_msg; Broadcast();
+  }
+  void OnUploadProgress(CefRefPtr<CefURLRequest>, int64_t, int64_t) override {}
+  void OnDownloadProgress(CefRefPtr<CefURLRequest>, int64_t, int64_t) override {}
+  bool GetAuthCredentials(bool, const CefString&, int, const CefString&,
+                          const CefString&, CefRefPtr<CefAuthCallback>) override {
+    return false;
+  }
+  IMPLEMENT_REFCOUNTING(BreachFetch);
+};
+static void ProAction(const std::string& action, const std::string& arg) {
+  auto f = SplitFields(arg);
+  if (action == "pro-reject-toggle") {
+    g_reject_all = !g_reject_all; SaveSettings();
+    g_pro_msg = std::string("Silent Reject All cookie banners: ") +
+                (g_reject_all ? "on." : "off.");
+  } else if (action == "pro-perm-minutes" && !f.empty()) {
+    int m = atoi(f[0].c_str());
+    g_perm_minutes = m == 0 ? 0 : m == 60 ? 60 : 15; SaveSettings();
+    g_pro_msg = g_perm_minutes == 0
+        ? "Site permissions now last this session only."
+        : "Site permissions now expire after " +
+              std::to_string(g_perm_minutes) + " minutes.";
+  } else if (action == "pro-clean-url") {
+    auto b = ActiveBrowser();
+    std::string url = b ? b->GetMainFrame()->GetURL().ToString() : "";
+    g_clean_url = mewpaw::pro::CleanUrl(url);
+    g_pro_msg = "Clean URL ready to copy (tracking parameters removed).";
+  } else if (action == "pro-burn") {
+    ShredSiteNow();  // 1-click, no confirm: this tab/container only
+    g_pro_msg = g_cont_msg;
+  } else if (action == "pro-sandbox") {
+    auto b = ActiveBrowser();
+    AddSandboxTab(b ? b->GetMainFrame()->GetURL().ToString() : "");
+    return;
+  } else if (action == "pro-proxy" && f.size() >= 2) {
+    std::string why;
+    if (!mewpaw::pro::ValidProxy(f[1], &why)) {
+      g_pro_msg = "Proxy refused: " + why;
+    } else {
+      if (f[1].empty()) g_cont_proxy.erase(f[0]);
+      else g_cont_proxy[f[0]] = f[1];
+      g_cont_ctx.erase(f[0]); SaveSettings();
+      g_pro_msg = f[1].empty() ? "Proxy removed for " + f[0] + "."
+          : "Proxy set for " + f[0] + " only: " + f[1] +
+                " (applies to new tabs in that container).";
+    }
+  } else if (action == "pro-lock-set" && f.size() >= 2) {
+    if (!mewpaw::pro::ValidPin(f[1])) {
+      g_pro_msg = "Container PIN must be 4-12 digits.";
+    } else {
+      g_cont_lock[f[0]] = mewpaw::Sha256Hex("mewpaw-lock:" + f[0] + ":" + f[1]);
+      g_cont_unlocked.insert(f[0]); SaveSettings();
+      g_pro_msg = "Container " + f[0] +
+          " locked with PIN (unlock once per session; OS biometric "
+          "prompts are not exposed to CEF, PIN is the fallback).";
+    }
+  } else if (action == "pro-lock-unlock" && f.size() >= 2) {
+    if (g_cont_lock.count(f[0]) &&
+        g_cont_lock[f[0]] ==
+            mewpaw::Sha256Hex("mewpaw-lock:" + f[0] + ":" + f[1])) {
+      g_cont_unlocked.insert(f[0]);
+      g_pro_msg = "Container " + f[0] + " unlocked for this session.";
+    } else {
+      g_pro_msg = "Wrong PIN for " + f[0] + ".";
+      PlaySoundFile("mewpaw-security-alert.wav");
+    }
+  } else if (action == "pro-lock-now" && !f.empty()) {
+    g_cont_unlocked.erase(f[0]);
+    g_pro_msg = "Container " + f[0] + " locked.";
+  } else if (action == "pro-breach" && !f.empty()) {
+    const mewpaw::VaultEntry* e = g_vault.Find(f[0]);
+    if (!e || !g_vault.unlocked || e->password.empty()) {
+      g_pro_msg = "Unlock the vault and pick a password entry first.";
+    } else {
+      std::string hash = mewpaw::pro::Sha1Hex(e->password);
+      auto* fetch = new BreachFetch();
+      fetch->suffix = hash.substr(5); fetch->title = e->title;
+      auto req = CefRequest::Create();
+      req->SetURL("https://api.pwnedpasswords.com/range/" +
+                  hash.substr(0, 5));
+      req->SetMethod("GET");
+      CefURLRequest::Create(req, fetch, IsolatedContext());
+      g_pro_msg = "Checking breaches for " + e->title +
+                  " (only a 5-character hash prefix leaves this device)...";
+    }
+  }
+  g_toast = g_pro_msg;
+  Broadcast();
 }
 static void ContainerAction(const std::string& action,
                             const std::string& arg) {

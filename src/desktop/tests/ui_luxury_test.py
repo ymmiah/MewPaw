@@ -371,10 +371,16 @@ perm_seg = ui[ui.find('id="permPrompt"'):ui.find('id="httpsPrompt"')]
 if "onclick" in perm_seg:
     fails.append("PAW-05 permission prompt uses inline onclick")
 
+# PAW-08 pro security wiring
+for req in ["newsandbox","Ctrl+Shift+S","pro-burn","copyCleanUrl","popLink","rejectToggle","data-perm-min","data-proxy-save","data-lock-set","pro-breach","Burn Site"]:
+    if req not in ui: fails.append(f"PAW-08 ui missing '{req}'")
+for req in ["AddSandboxTab","pro_security.h","CheckLookalike","CleanUrl","InspectLink","CertPins","BreachFetch","ValidProxy","g_reject_all","g_perm_expiry","Open in Sandbox tab"]:
+    if req not in main_cc: fails.append(f"PAW-08 main.cc missing '{req}'")
+if "pro_security" not in cmake: fails.append("PAW-08 pro_security_test not in CMake")
 
 if fails:
     print("FAIL:", fails)
     sys.exit(1)
 
-print(f"ui_luxury {len(icons)} icons ({len(mp_refs)} wired), 4 themes, CSS/rail/statusBar/masking/theme-sync + PAW-02 panels/menu/shortcuts + PAW-03 download core + PAW-04 download drawer + PAW-05 privacy/security + PAW-07 speed/RAM OK")
+print(f"ui_luxury {len(icons)} icons ({len(mp_refs)} wired), 4 themes, CSS/rail/statusBar/masking/theme-sync + PAW-02 panels/menu/shortcuts + PAW-03 download core + PAW-04 download drawer + PAW-05 privacy/security + PAW-07 speed/RAM + PAW-08 pro security OK")
 sys.exit(0)

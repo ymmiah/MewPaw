@@ -320,6 +320,7 @@ body[data-mode=tools] #slideover{width:560px;max-width:100%;margin-left:auto}
  <div class="menuHead"><svg class="emblem" viewBox="0 0 64 64" aria-hidden="true"><use href="#mewpaw-vault-paw"/></svg><div><b>MewPaw</b><span class="updateDot" id="menuUpdateDot" title="Update status"></span><small>Version <span id="menuVersion">0.1.0</span> · <span id="menuUpdate">Up to date</span></small></div></div>
  <div class="menuLabel">BROWSE</div>
  <button class="menuItem" role="menuitem" data-send="newtab"><span class="iconTile"><svg class="ic" aria-hidden="true"><use href="#mp-icon-new-tab"/></svg></span>New tab<kbd>Ctrl+T</kbd></button>
+ <button class="menuItem" role="menuitem" data-send="newsandbox"><span class="iconTile"><svg class="ic" aria-hidden="true"><use href="#mp-icon-shield"/></svg></span>New sandbox tab<kbd>Ctrl+Shift+S</kbd></button>
  <button class="menuItem" role="menuitem" data-send="newprivate"><span class="iconTile"><svg class="ic" aria-hidden="true"><use href="#mp-icon-private"/></svg></span>New private tab<kbd>Ctrl+Shift+N</kbd></button>
  <button class="menuItem" role="menuitem" data-send="library-open"><span class="iconTile"><svg class="ic" aria-hidden="true"><use href="#mp-icon-history"/></svg></span>History &amp; bookmarks<kbd>Ctrl+H</kbd></button>
  <button class="menuItem" role="menuitem" data-menu-action="rail"><span class="iconTile"><svg class="ic" aria-hidden="true"><use href="#mp-icon-rail"/></svg></span>Toggle tab rail<kbd>Ctrl+B</kbd></button>
@@ -344,6 +345,12 @@ body[data-mode=tools] #slideover{width:560px;max-width:100%;margin-left:auto}
  <div class="siteRow"><span>HTTPS-Only</span><b>Enforced</b></div>
  <div class="siteRow"><span>Site permissions</span><b>Ask first</b></div>
  <div class="siteRow"><span>Referrer</span><b>eTLD+1 trimmed</b></div>
+ <div class="siteRow"><span>Link inspector</span><b id="popLink">Hover a link</b></div>
+ <div class="siteRow"><span>Cookie banners rejected</span><b id="popCookie">0</b></div>
+ <div class="row" style="margin-top:10px"><button class="mp-btn" data-send="pro-sandbox">Open in Sandbox</button>
+ <button class="mp-btn" id="copyCleanUrl"><svg class="ic sm" aria-hidden="true"><use href="#mp-icon-copy"/></svg>Copy Clean URL</button>
+ <button class="mp-btn crimson" data-send="pro-burn">Burn Site</button></div>
+ <p id="proMsg" style="font-size:12px;color:var(--mp-text-muted);margin-top:8px"></p>
  <div class="row" style="margin-top:14px"><button class="mp-btn primary" id="copyShieldReport"><svg class="ic sm" aria-hidden="true"><use href="#mp-icon-copy"/></svg>Copy Shield Report</button>
  <button class="mp-btn crimson" data-send="clear-site-data"><svg class="ic sm" aria-hidden="true"><use href="#mp-icon-trash"/></svg>Clear Site Data</button></div>
  <div id="siteClearConfirm"><b>Clear site data?</b><p id="siteClearText">Cookies, storage and history for this site are wiped, and the HTTP cache for this container is cleared.</p>
@@ -453,6 +460,13 @@ body[data-mode=tools] #slideover{width:560px;max-width:100%;margin-left:auto}
   <div class="siteRow"><span>Process sandbox</span><b id="sandboxStatus2">On</b></div>
   <div class="setRow"><span>JIT-restricted mode</span><button class="mp-btn" id="jitlessBtn" data-send="jitless-toggle">Off</button></div>
   <p id="jitlessStatus" style="color:var(--mp-text-muted);font-size:12.5px;margin:8px 0 12px">JIT-restricted mode applies --jitless to the whole browser process on restart. CEF has no per-tab JIT switch, so Emerald Vault and Disposable Sandbox tabs inherit this process setting.</p>
+  <h3 style="margin-top:16px">Pro Security &amp; Privacy</h3>
+  <div class="setRow"><span>Silent Reject All cookie banners</span><button class="mp-toggle" id="rejectToggle" role="switch" aria-checked="true" data-send="pro-reject-toggle" aria-label="Silent Reject All"></button></div>
+  <div class="setRow"><span>Site permissions expire</span><span class="mp-seg" role="tablist" aria-label="Permission expiry"><button data-perm-min="0">This session</button><button data-perm-min="15">15 minutes</button><button data-perm-min="60">1 hour</button></span></div>
+  <div class="row"><button class="mp-btn" data-send="newsandbox">New Sandbox Tab (Ctrl+Shift+S)</button>
+  <button class="mp-btn" id="copyCleanUrl2">Copy Clean URL</button>
+  <button class="mp-btn crimson" data-send="pro-burn">Burn This Site</button></div>
+  <p id="proMsg2" style="color:var(--mp-text-muted);font-size:12.5px;margin-top:8px"></p>
   <button class="mp-btn" data-send="update-filters"><svg class="ic sm" aria-hidden="true"><use href="#mp-icon-shield"/></svg>Update filter list</button>
   </section>
   <section class="setSection" data-set-section="performance">
@@ -788,11 +802,12 @@ function renderVault(){const q=(document.getElementById('vaultSearch').value||''
  const list=_entries.filter(e=>!q||(e.title+' '+e.site+' '+e.username).toLowerCase().includes(q));
  document.getElementById('vaultEntries').innerHTML=list.length?list.map(e=>
   `<div class="entry"><div><b>${icon(e.type==='passkey'?'key':'lock','ic sm')} ${esc(e.title)}</b><small>${esc(e.site)} · ${esc(e.username)}</small></div>`+
-  (e.type==='passkey'?'':`<button data-send="vault-fill|${esc(enc(e.id))}">Fill</button>`)+
+  (e.type==='passkey'?'':`<button data-send="vault-fill|${esc(enc(e.id))}">Fill</button><button data-send="pro-breach|${esc(enc(e.id))}">Breach check</button>`)+
   `<button class="del" data-send="vault-delete|${esc(enc(e.id))}">Delete</button></div>`).join('')
   :'<p>No entries yet.</p>'}
 function flashCopied(btn,label){if(!btn)return;const prev=btn.getAttribute('aria-label')||label||'Copy';btn.classList.add('copied');btn.setAttribute('aria-label','Copied');btn.title='Copied';clearTimeout(btn._copyT);btn._copyT=setTimeout(()=>{btn.classList.remove('copied');btn.setAttribute('aria-label',prev);btn.title=prev},1400)}
-function copyText(t,label,btn){const done=()=>{const m=document.getElementById('dlMsg');if(m)m.textContent=label+' copied.';flashCopied(btn,label)};
+function copyText(t,label,btn){const done=()=>{const m=document.getElementById('dlMsg');if(m)m.textContent=label+' copied.';flashCopied(btn,label);
+ if(/password|secret|vault/i.test(label||'')){const keep=t;setTimeout(async()=>{try{const now=await navigator.clipboard.readText();if(now===keep)await navigator.clipboard.writeText('')}catch(e){}},30000)}};
  if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(t).then(done).catch(()=>fallbackCopy(t,done));else fallbackCopy(t,done)}
 function fallbackCopy(t,done){const ta=document.createElement('textarea');ta.value=t;document.body.appendChild(ta);ta.select();try{document.execCommand('copy');done()}catch(e){}ta.remove()}
 function dlImport(){const t=document.getElementById('dlImport').value.trim();if(t)send('dl-import|'+enc(t));document.getElementById('dlImport').value=''}
@@ -928,7 +943,11 @@ function renderContainers(s){
   `<div class="acts"><button data-send="cont-newtab|${esc(c.id)}">New tab</button>`+
   `<button data-send="cont-open|${esc(c.id)}">Open this site here</button>`+
   `<button data-send="cont-assign|${esc(c.id)}">Always open this site here</button>`+
-  `<button class="danger" data-send="shred-container|${esc(c.id)}">${icon('shred','ic sm')}Shred</button></div></div>`).join('');
+  `<button class="danger" data-send="shred-container|${esc(c.id)}">${icon('shred','ic sm')}Shred</button></div>`+
+  `<div class="acts"><input id="proxy-${esc(c.id)}" placeholder="Proxy socks5://host:port (blank = none)" value="${esc(c.proxy||'')}" style="flex:2;min-width:0"><button data-proxy-save="${esc(c.id)}">Save proxy</button></div>`+
+  `<div class="acts"><input id="lock-${esc(c.id)}" type="password" inputmode="numeric" placeholder="${c.hasLock?(c.locked?'PIN to unlock':'PIN set - enter to lock now / change'):'Set container PIN'}" style="flex:2;min-width:0">`+
+  (c.hasLock&&c.locked?`<button data-lock-unlock="${esc(c.id)}">Unlock</button>`:c.hasLock?`<button data-send="pro-lock-now|${esc(c.id)}">Lock now</button><button data-lock-set="${esc(c.id)}">Change PIN</button>`:`<button data-lock-set="${esc(c.id)}">Set PIN</button>`)+
+  `</div></div>`).join('');
  document.getElementById('contMsg').textContent=s.contMsg||'';
  const sc=document.getElementById('shredConfirm');
  sc.classList.toggle('on',!!s.shredPending);
@@ -1090,7 +1109,7 @@ window.mewpawState=s=>{
  document.querySelectorAll('[data-doh-pick]').forEach(b=>b.setAttribute('aria-selected',b.dataset.dohPick===(s.dohProvider||'cloudflare')?'true':'false'));
  const dc=document.getElementById('dohCustom');if(dc&&document.activeElement!==dc)dc.value=s.dohCustom||'';
  const ds=document.getElementById('dohStatus');if(ds)ds.textContent=(s.dohProvider==='system'||s.doh===false)?'Encrypted DNS is off (system resolver). Restart MewPaw after changing this.':'Encrypted DNS: '+(s.dohProvider||'cloudflare')+' (automatic DNS-over-HTTPS). Restart MewPaw after changing this.';
- const pp=document.getElementById('permPrompt');if(pp){pp.classList.toggle('open',!!s.permPrompt);if(s.permPrompt){document.getElementById('permTitle').textContent='Allow '+s.permPrompt.label+'?';document.getElementById('permText').textContent=s.permPrompt.origin+' requests '+s.permPrompt.label+' access'+(s.permPrompt.isPrivate?' in this private tab. Remembering lasts only for this private session.':' inside the '+s.permPrompt.container+' container only.');document.getElementById('permAllowBtn').textContent=s.permPrompt.isPrivate?'Allow for session':'Remember for container';if(panel==='top')shellHeight(560)}}
+ const pp2=document.getElementById('permPrompt');if(pp2){pp2.classList.toggle('open',!!s.permPrompt);if(s.permPrompt){document.getElementById('permTitle').textContent='Allow '+s.permPrompt.label+'?';document.getElementById('permText').textContent=s.permPrompt.origin+' requests '+s.permPrompt.label+' access'+(s.permPrompt.isPrivate?' in this private tab. Remembering lasts only for this private session.':' inside the '+s.permPrompt.container+' container only.');document.getElementById('permAllowBtn').textContent=s.permPrompt.isPrivate?'Allow for session':'Remember for container';if(panel==='top')shellHeight(560)}}
  const hp=document.getElementById('httpsPrompt');if(hp){hp.classList.toggle('open',!!s.httpsPrompt&&!s.permPrompt);if(s.httpsPrompt){document.getElementById('httpsText').textContent='MewPaw upgraded '+s.httpsPrompt.host+' to HTTPS, but the secure connection failed. This may be a legacy HTTP-only site. Continuing sends this site over plain HTTP.';if(panel==='top')shellHeight(560)}}
  const prp=document.getElementById('protoPrompt');if(prp){prp.classList.toggle('open',!!s.protoPrompt&&!s.permPrompt&&!s.httpsPrompt);if(s.protoPrompt){document.getElementById('protoText').textContent='This page wants to open '+s.protoPrompt.url+' in another app. MewPaw will not launch it unless you confirm.';if(panel==='top')shellHeight(560)}}
  const jb=document.getElementById('jitlessBtn');if(jb)jb.textContent=s.jitless?'On (restart to apply)':'Off';
@@ -1111,6 +1130,13 @@ window.mewpawState=s=>{
  const pt=document.getElementById('popTracking');if(pt)pt.textContent=s.tracking?'On':'Off';
  window._shieldReport='PawShield report\nSite: '+(s.host||'-')+'\nScore: '+s.score+'/100\nTrackers blocked: '+(s.blocked||0)+'\nFilter rules: '+(s.filterRules||0)+'\nTracking protection: '+(s.tracking?'on':'off');
  renderDownloads(s); renderLibrary(s); renderSearch(s); renderContainers(s);renderExtensions(s);
+ if(s.pro){const pl=document.getElementById('popLink');if(pl)pl.textContent=s.pro.linkLabel||'Hover a link';
+ const pc=document.getElementById('popCookie');if(pc)pc.textContent=s.pro.cookieRejected||0;
+ const pm=document.getElementById('proMsg');if(pm)pm.textContent=s.pro.msg||'';
+ const pm2=document.getElementById('proMsg2');if(pm2)pm2.textContent=s.pro.msg||'';
+ const rt=document.getElementById('rejectToggle');if(rt)rt.setAttribute('aria-checked',s.pro.rejectAll?'true':'false');
+ document.querySelectorAll('[data-perm-min]').forEach(b=>b.setAttribute('aria-selected',String(+b.dataset.permMin===s.pro.permMinutes)));
+ window._cleanUrl=s.pro.cleanUrl||'';}
  const ag=s.agent||{};
  document.getElementById('agentStatus').textContent=ag.status||'';
  document.getElementById('agentMsg').textContent=ag.msg||'';
@@ -1140,7 +1166,7 @@ send('ready|'+(reducedMotion()?'reduced':'motion'));
 </script>
 <script>
 document.addEventListener('click',e=>{
- const el=e.target.closest('[data-send],[data-copy],[data-mirror],[data-fresh],[data-cap],[data-sug],[data-bm-move]');
+ const el=e.target.closest('[data-send],[data-copy],[data-mirror],[data-fresh],[data-cap],[data-sug],[data-bm-move],[data-perm-min],[data-proxy-save],[data-lock-set],[data-lock-unlock]');
  if(!el)return;
  if(el.dataset.stop)e.stopPropagation();
  if(el.dataset.send!==undefined){send(el.dataset.send);return;}
@@ -1150,8 +1176,13 @@ document.addEventListener('click',e=>{
  if(el.dataset.cap!==undefined){dlCap(el.dataset.cap);return;}
  if(el.dataset.sug!==undefined){const it=(window._sug||[])[Number(el.dataset.sug)];if(it)send('navigate|'+it.url);return;}
  if(el.dataset.bmMove!==undefined){send('lib-bookmark-move|'+el.dataset.bmMove+'|'+enc(document.getElementById('libFolder')?.value||'Bookmarks'));return;}
+ if(el.dataset.permMin!==undefined){send('pro-perm-minutes|'+el.dataset.permMin);return;}
+ if(el.dataset.proxySave!==undefined){const i=document.getElementById('proxy-'+el.dataset.proxySave);send('pro-proxy|'+enc(el.dataset.proxySave)+'|'+enc(i?i.value.trim():''));return;}
+ if(el.dataset.lockSet!==undefined){const i=document.getElementById('lock-'+el.dataset.lockSet);send('pro-lock-set|'+enc(el.dataset.lockSet)+'|'+enc(i?i.value:''));if(i)i.value='';return;}
+ if(el.dataset.lockUnlock!==undefined){const i=document.getElementById('lock-'+el.dataset.lockUnlock);send('pro-lock-unlock|'+enc(el.dataset.lockUnlock)+'|'+enc(i?i.value:''));if(i)i.value='';return;}
 });
 document.querySelectorAll('.dots button,[data-theme-btn]').forEach(b=>b.addEventListener('click',()=>send('theme|'+(b.dataset.t||b.dataset.themeBtn))));
+['copyCleanUrl','copyCleanUrl2'].forEach(id=>{const b=document.getElementById(id);if(b)b.addEventListener('click',()=>{send('pro-clean-url');setTimeout(()=>{const u=window._cleanUrl||document.getElementById('url')?.value||'';const clean=u.replace(/([?&])(utm_[^=&]*|fbclid|gclid|dclid|msclkid|mc_cid|mc_eid|igshid)=[^&]*&?/g,'$1').replace(/[?&]$/,'');copyText(clean,'Clean URL',b)},350)})});
 const _cu=document.getElementById('copyUrl');if(_cu)_cu.addEventListener('click',()=>{const u=document.getElementById('url');if(u&&u.value){const done=()=>flashCopied(_cu,'Copy URL');if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(u.value).then(done).catch(()=>fallbackCopy(u.value,done));else fallbackCopy(u.value,done);}});
 const _tl=document.getElementById('tabLayout');
 function applyTabLayout(v){

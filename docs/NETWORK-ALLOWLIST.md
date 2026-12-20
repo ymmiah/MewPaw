@@ -9,6 +9,9 @@ User-initiated / user-configured only:
 - Signed update manifest check (never silent install, never forced restart)
 - Search engine the user picks; suggestions off by default
 - Encrypted DNS provider the user picks
+- Password breach check the user runs (k-anonymity: only the first 5
+  characters of the SHA-1 hash are sent to api.pwnedpasswords.com;
+  the password and full hash never leave the device)
 - Sites the user visits, downloads the user starts, agent endpoints the user pairs
 
 Hardcoded hosts in the desktop shell are limited to the examples and
