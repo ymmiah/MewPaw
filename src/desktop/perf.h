@@ -19,12 +19,14 @@ struct LiteStore{
  void CycleSite(const std::string& host){ std::string h=PerfLow(host);
    int cur=site.count(h)?site[h]:0; site[h]=(cur+1)%3; if(site[h]==0)site.erase(h); }
  std::string Serialise() const { std::string o=std::to_string(global_mode);
-   for(auto&kv:site)o+=","+kv.first+"="+std::to_string(kv.second); return o; }
+   for(auto&kv:site){ o+=","+kv.first+"="+std::to_string(kv.second); }
+   return o; }
  void Parse(const std::string& s){ site.clear(); size_t p=0;
    while(p<s.size()){ size_t c=s.find(',',p); std::string t=s.substr(p,c==std::string::npos?std::string::npos:c-p);
      if(p==0&&t.find('=')==std::string::npos)global_mode=std::clamp(atoi(t.c_str()),0,2);
      else { size_t e=t.find('='); if(e!=std::string::npos)site[PerfLow(t.substr(0,e))]=std::clamp(atoi(t.substr(e+1).c_str()),0,2); }
-     if(c==std::string::npos)break; p=c+1; } }
+     if(c==std::string::npos){ break; }
+     p=c+1; } }
 };
 // Resource types mirror CEF order used in main.cc.
 enum PerfRes{PR_MAIN=0,PR_SUBFRAME=1,PR_STYLE=2,PR_SCRIPT=3,PR_IMAGE=4,PR_FONT=5,PR_SUB=6,PR_OBJECT=7,PR_MEDIA=8,PR_WORKER=9,PR_SHARED=10,PR_PREFETCH=11,PR_FAVICON=12,PR_XHR=13,PR_PING=14};
