@@ -128,6 +128,8 @@
 #include "ipc_render.h"
 #include "download_guard.h"
 #include "disk_worker.h"
+#include "shell_codec.h"
+#include "asset_path.h"
 
 static mewpaw::PawShield g_shield;
 static std::string g_start_url;
@@ -138,6 +140,7 @@ static bool g_muted = false;
 static bool g_doh_enabled = true;  // derived: provider != system
 static std::string g_doh_provider = "cloudflare";  // PAW-05 selector
 static std::string g_doh_custom;  // custom DoH template (https only)
+static std::string g_doh_mode = "automatic";  // automatic | strict (PAW-15 S5)
 static bool g_jitless = false;  // process-wide --jitless (CEF launch flag)
 static bool g_jitless_launch = false;  // --mewpaw-jitless
 static bool g_reject_all=true; static int g_perm_minutes=15;
@@ -369,7 +372,9 @@ static void EnsureDownloadBrowser() {
 static bool IsAgentBrowserId(int id);
 static std::string ExtDir();
 
-static bool FileExists(const std::string& p) { std::ifstream f(p); return f.good(); }
+static bool FileExists(const std::string& p) {
+  return mewpaw::asset::FileExists(p);
+}
 static std::string ExeDir() {
   CefString path; CefGetPath(PK_DIR_EXE, path);
   return path.ToString();
@@ -377,28 +382,16 @@ static std::string ExeDir() {
 static std::string FindAsset(const std::string& name) {
   // Install/bundle directory only - never the working directory,
   // so a prepared folder cannot supply a fake privileged shell.
-  std::vector<std::string> dirs = {ExeDir(), ExeDir() + "/assets",
-      ExeDir() + "/../Resources", ExeDir() + "/../src/desktop",
-      ExeDir() + "/../../src/desktop", ExeDir() + "/../../app/assets"};
-  for (auto& d : dirs) {
-    std::string p = d + "/" + name;
-    if (FileExists(p)) return p;
-  }
-  return name;
+  return mewpaw::asset::FindInDirs(mewpaw::asset::SearchDirs(ExeDir()), name);
 }
 static std::string FileUrl(const std::string& path) {
-  std::string abs = path;
-  if (abs.empty() || abs[0] != '/') {
-#ifdef _WIN32
-    if (!(abs.size() > 2 && abs[1] == ':')) abs = ExeDir() + "/" + abs;
-#else
-    char cwd[4096];
-    if (getcwd(cwd, sizeof(cwd))) abs = std::string(cwd) + "/" + abs;
+  std::string cwd;
+#ifndef _WIN32
+  char buf[4096];
+  if (getcwd(buf, sizeof(buf))) cwd = buf;
 #endif
-  }
-  std::string out = "file://";
-  for (char c : abs) out += (c == '\\' ? '/' : c);
-  return out;
+  return mewpaw::asset::FileUrl(
+      mewpaw::asset::Absolutize(path, ExeDir(), cwd));
 }
 static std::string StartPageUrl() {
   return FileUrl(FindAsset("start.html")) + "?theme=" + NormalizeTheme(g_theme);
@@ -440,31 +433,8 @@ static std::string SettingsPath() {
   return UserDataDirEarly() + "/mewpaw-settings.txt";
 }
 static void EnsureDir(const std::string& dir);
-static std::string EncodeBlob(const std::string& v) {
-  std::string o;
-  for (char c : v) {
-    if (c == '%') o += "%25";
-    else if (c == '\t') o += "%09";
-    else if (c == '\n') o += "%0A";
-    else if (c == '\r') o += "%0D";
-    else o += c;
-  }
-  return o;
-}
-static std::string DecodeBlob(const std::string& v) {
-  std::string o;
-  for (size_t i = 0; i < v.size(); i++) {
-    if (v[i] == '%' && i + 2 < v.size()) {
-      std::string h = v.substr(i + 1, 2);
-      if (h == "25") { o += '%'; i += 2; continue; }
-      if (h == "09") { o += '\t'; i += 2; continue; }
-      if (h == "0A") { o += '\n'; i += 2; continue; }
-      if (h == "0D") { o += '\r'; i += 2; continue; }
-    }
-    o += v[i];
-  }
-  return o;
-}
+using mewpaw::codec::DecodeBlob;
+using mewpaw::codec::EncodeBlob;
 static void SaveSettings() {
   EnsureDir(UserDataDirEarly());
   for (auto* v : {&g_filter_url,&g_update_url,&g_agent_endpoint,&g_skipped_version,&g_theme})
@@ -474,6 +444,8 @@ static void SaveSettings() {
     << "\ndoh=" << (g_doh_enabled ? "on" : "off")
     << "\ndoh_provider=" << g_doh_provider
     << "\ndoh_custom=" << EncodeBlob(g_doh_custom)
+    << "\ndoh_mode=" << (mewpaw::sec::DohModeIsStrict(g_doh_mode) ? "strict"
+                                                                : "automatic")
     << "\njitless=" << (g_jitless ? 1 : 0)
     << "\nperm_saved=" << EncodeBlob(g_permissions.Serialise())
     << "\nhttps_fallback=" << EncodeBlob(g_https_fallback.Serialise())
@@ -529,6 +501,9 @@ static void LoadSettings() {
       g_doh_enabled = g_doh_provider != "system";
     } else if (line.rfind("doh_custom=", 0) == 0) {
       g_doh_custom = DecodeBlob(line.substr(11));
+    } else if (line.rfind("doh_mode=", 0) == 0) {
+      g_doh_mode = mewpaw::sec::DohModeIsStrict(line.substr(9)) ? "strict"
+                                                               : "automatic";
     } else if (line.rfind("jitless=", 0) == 0) {
       g_jitless = line.substr(8) == "1";
     } else if (line.rfind("perm_saved=", 0) == 0) {
@@ -589,29 +564,8 @@ static void LoadSettings() {
   }
   g_theme = NormalizeTheme(g_theme);
 }
-static std::string JsonEscape(const std::string& s) {
-  std::string o;
-  for (char c : s) {
-    if (c == '"' || c == '\\') { o += '\\'; o += c; }
-    else if (c == '\n') o += "\\n";
-    else if (c == '\r') o += "\\r";
-    else if (c == '\t') o += "\\t";
-    else if ((unsigned char)c >= 0x20) o += c;
-  }
-  return o;
-}
-
-// Proper JS string literal (double-quoted, all breakouts escaped).
-static std::string JsString(const std::string& v){
- std::string o="\""; char buf[8];
- for(size_t i=0;i<v.size();i++){unsigned char c=v[i];
-  if(c=='"'||c=='\\'){o+='\\';o+=(char)c;}
-  else if(c=='\n')o+="\\n"; else if(c=='\r')o+="\\r";
-  else if(c=='\t')o+="\\t"; else if(c=='<')o+="\\u003c";
-  else if(c==0xe2&&i+2<v.size()&&(unsigned char)v[i+1]==0x80&&((unsigned char)v[i+2]==0xa8||(unsigned char)v[i+2]==0xa9)){o+=((unsigned char)v[i+2]==0xa8?"\\u2028":"\\u2029");i+=2;}
-  else if(c<0x20){snprintf(buf,sizeof buf,"\\u%04x",c);o+=buf;}
-  else o+=(char)c;}
- return o+"\"";}
+using mewpaw::codec::JsonEscape;
+using mewpaw::codec::JsString;
 static bool IsShellUrl(const std::string& u){
   if (!g_shell_ui_path.empty())
     return mewpaw::shell::IsExactShellUrl(u, g_shell_ui_path);
@@ -1252,6 +1206,9 @@ static void Broadcast() {
      << ",boost:" << g_study_boost << "}"
      << ",dohProvider:" << JsString(g_doh_provider)
      << ",dohCustom:" << JsString(g_doh_custom)
+     << ",dohMode:" << JsString(mewpaw::sec::DohModeIsStrict(g_doh_mode)
+                                    ? "strict"
+                                    : "automatic")
      << ",jitless:" << (mewpaw::sec::WantJitless(g_jitless, g_jitless_launch)
                             ? "true" : "false");
   {
@@ -5118,6 +5075,15 @@ class ShellHandler : public CefMessageRouterBrowserSide::Handler {
       SaveSettings();
       g_toast = "Encrypted DNS: " + g_doh_provider +
                 ". Restart MewPaw to apply.";
+    } else if (action == "dns-doh-mode") {
+      // arg: automatic (DoH with plaintext fallback) | strict|secure
+      // (DoH only, no silent fallback). Default stays automatic.
+      g_doh_mode = mewpaw::sec::DohModeIsStrict(arg) ? "strict" : "automatic";
+      SaveSettings();
+      g_toast = std::string("Encrypted DNS mode: ") +
+                (g_doh_mode == "strict" ? "strict (no plaintext fallback)"
+                                        : "automatic") +
+                ". Restart MewPaw to apply.";
     } else if (action == "dns-custom") {
       std::string t = UrlDecode(arg);
       if (mewpaw::sec::ValidDohTemplate(t)) {
@@ -6372,11 +6338,11 @@ class Client : public CefClient, public CefLifeSpanHandler,
   void OnTitleChange(CefRefPtr<CefBrowser> b, const CefString& title) override {
     std::string t = title.ToString();
     if (t.rfind("MEWPAW_FP_SCORE:", 0) == 0 &&
-        b->GetMainFrame()->GetURL().ToString().find(
-            "/fingerprint-test.html") != std::string::npos &&
-        b->GetMainFrame()->GetURL().ToString().rfind("file://", 0) == 0) {
-      // Only our bundled test page (file://) may report a score;
-      // web pages cannot forge it into the log/UI.
+        mewpaw::shell::IsExactFingerprintTestUrl(
+            b->GetMainFrame()->GetURL().ToString(),
+            FindAsset("fingerprint-test.html"))) {
+      // Only the exact canonical bundled test page may report a score;
+      // suffix tricks and web pages cannot forge it into the log/UI.
       printf("FPTEST %s\n", t.c_str() + 16); fflush(stdout);
       g_fp_msg = "Fingerprint test measured: " + t.substr(16) +
                  " (score:level). Reload after changing level.";
@@ -7391,7 +7357,7 @@ class App : public CefApp, public CefBrowserProcessHandler,
         "BackForwardCache,CompressionDictionaryTransport,"
         "LazyImageLoading,LazyFrameLoading");
     // Encrypted DNS provider chosen in Settings (PAW-05).
-    auto doh = mewpaw::sec::ResolveDoh(g_doh_provider, g_doh_custom);
+    auto doh = mewpaw::sec::ResolveDoh(g_doh_provider, g_doh_custom, g_doh_mode);
     command_line->AppendSwitchWithValue("dns-over-https-mode", doh.mode);
     if (!doh.templates.empty())
       command_line->AppendSwitchWithValue("dns-over-https-templates",

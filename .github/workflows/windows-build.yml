@@ -143,7 +143,7 @@ jobs:
           Copy-Item cef-spike/cef/Resources/* stage/ -Recurse
           Copy-Item cef-spike/demo.html stage/
           # Required shell pages: fail loudly if missing.
-          foreach ($p in @("src/desktop/ui.html", "src/desktop/start.html",
+          foreach ($p in @("src/desktop/ui.html", "src/desktop/ui.js", "src/desktop/start.html",
                            "src/desktop/interstitial.html", "src/desktop/agent-demo.html", "src/desktop/fingerprint-test.html", "src/desktop/leak-test.html",
                            "src/desktop/demo.html")) {
             if (-not (Test-Path $p)) { throw "Required file missing: $p" }
@@ -153,15 +153,6 @@ jobs:
           Copy-Item src/desktop/lists/pawshield-list.txt,src/desktop/lists/pawshield-starter.txt stage/lists/
           Copy-Item src/desktop/icons stage/icons -Recurse -Force
           Copy-Item src/desktop/themes stage/themes -Recurse -Force
-          # Logo (webp): prefer desktop copy, fall back to app/assets.
-          if (Test-Path "src/desktop/logo.webp") {
-            Copy-Item "src/desktop/logo.webp" stage/
-          } elseif (Test-Path "app/assets/logo.webp") {
-            Copy-Item "app/assets/logo.webp" stage/
-            Write-Host "logo.webp staged from app/assets fallback"
-          } else {
-            Write-Warning "logo.webp not found in src/desktop or app/assets - continuing without it"
-          }
           # Optional assets: copy only if present, never fail the stage.
           foreach ($p in @("src/desktop/logo.png",
                            "app/assets/mewpaw-launch.wav",

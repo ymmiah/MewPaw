@@ -145,7 +145,7 @@ jobs:
           test -x "$APP/Contents/Frameworks/MewPaw Helper.app/Contents/MacOS/MewPaw Helper"
           cp -R "cef-spike/cef/Release/Chromium Embedded Framework.framework" \
             "$APP/Contents/Frameworks/"
-          cp src/desktop/ui.html src/desktop/start.html \
+          cp src/desktop/ui.html src/desktop/ui.js src/desktop/start.html \
              src/desktop/interstitial.html src/desktop/agent-demo.html src/desktop/fingerprint-test.html src/desktop/leak-test.html src/desktop/demo.html \
              "$APP/Contents/Resources/"
           cp src/desktop/lists/pawshield-list.txt src/desktop/lists/pawshield-starter.txt \
@@ -153,7 +153,7 @@ jobs:
           cp -R src/desktop/icons "$APP/Contents/Resources/icons"
           cp -R src/desktop/themes "$APP/Contents/Resources/themes"
           # Logo + sounds: optional, never fail the stage.
-          for f in src/desktop/logo.webp src/desktop/logo.png \
+          for f in src/desktop/logo.png \
                    app/assets/mewpaw-launch.wav \
                    app/assets/mewpaw-launch-long.wav \
                    app/assets/mewpaw-security-alert.wav \
@@ -162,10 +162,6 @@ jobs:
             if [ -f "$f" ]; then cp "$f" "$APP/Contents/Resources/";
             else echo "::warning::Optional asset missing, skipping: $f"; fi
           done
-          if [ ! -f "$APP/Contents/Resources/logo.webp" ] && \
-             [ -f app/assets/logo.webp ]; then
-            cp app/assets/logo.webp "$APP/Contents/Resources/"
-          fi
           cp cef-spike/cef/LICENSE.txt stage/CEF-LICENSE.txt
           cp cef-spike/cef/CREDITS.html stage/CEF-CREDITS.html
           cat > "$APP/Contents/Info.plist" <<'PLIST'
