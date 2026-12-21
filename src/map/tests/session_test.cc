@@ -1,6 +1,7 @@
 // MAP session tests: IK/XX handshake, forward secrecy, rekey,
 // pairing, persistence, revoke/rotate live, MITM/tamper/replay, TCP.
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 #include <thread>
@@ -163,19 +164,28 @@ int main() {
   {
     Registry reg; reg.Add(automoto); reg.Add(mewpaw_id);
     reg.Revoke(automoto.Fingerprint());
-    CHECK(SaveRegistry(reg, "/tmp/map-reg-test.txt"));
+    // Portable temp dir: "/tmp" does not exist on Windows runners, and
+    // fprintf on the resulting null FILE* fail-fasts (0xc0000409).
+    const char* tmp = getenv("TMPDIR");
+    if (!tmp || !*tmp) tmp = getenv("TEMP");
+    if (!tmp || !*tmp) tmp = getenv("TMP");
+    std::string dir = (tmp && *tmp) ? tmp : ".";
+    std::string reg_path = dir + "/map-reg-test.txt";
+    std::string id_path = dir + "/map-id-test.txt";
+    CHECK(SaveRegistry(reg, reg_path));
     Registry loaded;
-    CHECK(LoadRegistry("/tmp/map-reg-test.txt", &loaded));
+    CHECK(LoadRegistry(reg_path, &loaded));
     CHECK(loaded.Find("AutoMoto") == nullptr);  // revoked stays revoked
     CHECK(loaded.Find("MewPaw") != nullptr);
-    CHECK(SaveIdentity(mewpaw_id, "/tmp/map-id-test.txt"));
+    CHECK(SaveIdentity(mewpaw_id, id_path));
     Identity back;
-    CHECK(LoadIdentity("/tmp/map-id-test.txt", &back));
+    CHECK(LoadIdentity(id_path, &back));
     CHECK(back.Fingerprint() == mewpaw_id.Fingerprint());
-    FILE* f = fopen("/tmp/map-reg-test.txt", "a");
-    fprintf(f, "Evil|deadbeefdeadbeef|AAAA|AAAA|0|\n"); fclose(f);
+    FILE* f = fopen(reg_path.c_str(), "a");
+    CHECK(f != nullptr);
+    if (f) { fprintf(f, "Evil|deadbeefdeadbeef|AAAA|AAAA|0|\n"); fclose(f); }
     Registry bad;
-    CHECK(!LoadRegistry("/tmp/map-reg-test.txt", &bad));
+    CHECK(!LoadRegistry(reg_path, &bad));
   }
   // --- live revoke closes session; rotate then re-pair works ---
   {
