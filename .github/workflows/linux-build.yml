@@ -88,11 +88,18 @@ jobs:
           cp src/desktop/lists/pawshield-list.txt src/desktop/lists/pawshield-starter.txt stage/lists/
           cp -R src/desktop/icons stage/icons
           cp -R src/desktop/themes stage/themes
-          cp -R src/desktop/locales stage/locales
+          cp src/desktop/locales/* stage/locales/
           cp cef-spike/cef/LICENSE.txt stage/CEF-LICENSE.txt
           cp cef-spike/cef/CREDITS.html stage/
           test -x stage/mewpaw && test -f stage/libcef.so
           du -sh stage
+
+      - name: Startup smoke (packaged sandbox gate)
+        run: |
+          test -x stage/chrome-sandbox
+          test -f stage/locales/en.json
+          test ! -d stage/locales/locales
+          ./stage/mewpaw --startup-check
 
       - name: Package deb + tar.gz
         run: |

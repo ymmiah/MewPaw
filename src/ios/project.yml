@@ -11,8 +11,8 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.mewlith.mewpaw
-        MARKETING_VERSION: "0.2.0"
-        CURRENT_PROJECT_VERSION: "1"
+        MARKETING_VERSION: "0.2.1"
+        CURRENT_PROJECT_VERSION: "2"
         SWIFT_VERSION: "5.9"
         SWIFT_OBJC_BRIDGING_HEADER: MewPaw/MewPaw-Bridging-Header.h
         CLANG_CXX_LANGUAGE_STANDARD: "c++17"

@@ -54,8 +54,9 @@
 #include <iphlpapi.h>
 #endif
 #include "include/cef_app.h"
-#if defined(_WIN32) && defined(MEWPAW_CEF_SANDBOX)
-#include "include/cef_sandbox_win.h"
+#if defined(_WIN32)
+#include "include/cef_sandbox_win.h"  // RunWinMain decl (bootstrap)
+#include <shellapi.h>  // CommandLineToArgvW
 #endif
 #include "include/cef_auth_callback.h"
 #include "include/cef_browser_process_handler.h"
@@ -232,7 +233,7 @@ static mewpaw::sec::TabPromptStore<ProtocolPrompt> g_protocol_prompts;
 static std::set<std::string> g_protocol_allow_once;
 static double g_zoom = 1.0;
 static std::string g_selftest_tool;
-static const char* kVersion = "0.2.0";
+static const char* kVersion = "0.2.1";
 static mewpaw::Vault g_vault;
 static std::string g_vault_msg, g_generated, g_passkey_status;
 static std::string g_update_url, g_skipped_version;
@@ -7806,7 +7807,27 @@ static int RunMapSessionDemo() {
   CloseSocket(listener);
   return live ? 1 : 0;
 }
-int main(int argc, char* argv[]) {
+// CEF >= M138 Windows: cef_sandbox.lib is no longer distributed.
+// The client is a DLL (mewpaw.dll) loaded by CEF's bootstrap.exe
+// (shipped renamed as mewpaw.exe), which owns the sandbox and
+// passes sandbox_info into RunWinMain below. Linking the old
+// static lib / expecting it made every Windows build fail closed
+// at startup (exit 2, console blink, no window).
+static void StartupFailVisible(const std::string& msg) {
+  fprintf(stderr, "MewPaw: %s\n", msg.c_str());
+#ifdef _WIN32
+  // Never fail silently: log beside user data + visible dialog.
+  if (const char* base = getenv("LOCALAPPDATA")) {
+    std::string dir = std::string(base) + "\\MewPaw";
+    CreateDirectoryA(dir.c_str(), nullptr);
+    std::ofstream log(dir + "\\startup.log", std::ios::app);
+    log << msg << "\n";
+  }
+  MessageBoxA(nullptr, msg.c_str(), "MewPaw could not start",
+              MB_OK | MB_ICONERROR);
+#endif
+}
+static int MewPawMain(int argc, char* argv[], void* sandbox_info_ext) {
   for (int i = 1; i < argc; i++) {
     if (std::string(argv[i]) == "--map-demo") return RunMapDemo();
     if (std::string(argv[i]) == "--map-session-demo")
@@ -7834,9 +7855,8 @@ int main(int argc, char* argv[]) {
   std::string helper_path;
 #if defined(_WIN32)
   platform = "windows";
-#ifdef MEWPAW_CEF_SANDBOX
-  facts.sandbox_lib_linked = true;
-#endif
+  // Bootstrap supplied sandbox_info => sandbox available.
+  facts.sandbox_lib_linked = sandbox_info_ext != nullptr;
 #elif defined(__APPLE__)
   platform = "macos";
   helper_path = exe_dir +
@@ -7854,18 +7874,15 @@ int main(int argc, char* argv[]) {
       mewpaw::DecideSandbox(platform, facts);
   g_sandbox_label = sandbox.label;
   g_sandbox_namespace = sandbox.disable_setuid_switch;
-  void* sandbox_info = nullptr;
-#if defined(_WIN32) && defined(MEWPAW_CEF_SANDBOX)
-  CefScopedSandboxInfo scoped_sandbox;
-  sandbox_info = scoped_sandbox.sandbox_info();
-  if (!sandbox_info && sandbox.enabled) {
+  void* sandbox_info = sandbox_info_ext;
+  if (platform == "windows" && sandbox.enabled && !sandbox_info) {
     sandbox.enabled = false;
     sandbox.start_allowed = facts.explicit_override;
     sandbox.mode = "unavailable";
-    g_sandbox_label = "Process sandbox unavailable (initialisation "
-                      "failed) - refusing to start unsandboxed.";
+    g_sandbox_label = "Process sandbox unavailable (bootstrap did "
+                      "not supply sandbox info) - refusing to start "
+                      "unsandboxed.";
   }
-#endif
   for (int i = 1; i < argc; i++) {
     std::string a = argv[i];
     if (a.rfind("--uninstall-prepare=", 0) == 0)
@@ -7873,6 +7890,18 @@ int main(int argc, char* argv[]) {
     if (a == "--list-components") {
       printf("%s", mewpaw::ComponentsText().c_str());
       return 0;
+    }
+    if (a == "--startup-check") {
+      // Packaged-launch smoke gate: proves the sandbox decision
+      // allows start on this platform (Windows bootstrap supplied
+      // sandbox_info, macOS helper present, Linux helper present)
+      // without opening a window. Exit 2 = would blink-and-close.
+      printf("STARTUP-CHECK platform=%s mode=%s enabled=%d "
+             "start_allowed=%d\n", platform.c_str(),
+             sandbox.mode.c_str(), sandbox.enabled ? 1 : 0,
+             sandbox.start_allowed ? 1 : 0);
+      fflush(stdout);
+      return sandbox.start_allowed ? 0 : 2;
     }
     if (a == "--uninstall-pin-set") {  // for uninstaller scripts
       LoadSettings();
@@ -7886,9 +7915,9 @@ int main(int argc, char* argv[]) {
          sandbox.enabled ? 1 : 0);
   fflush(stdout);
   if (is_browser_process && !sandbox.start_allowed) {
-    fprintf(stderr, "MewPaw: %s\nSet MEWPAW_ALLOW_NO_SANDBOX=1 only "
-                    "for development; pages would not be isolated "
-                    "from your files.\n", g_sandbox_label.c_str());
+    StartupFailVisible(g_sandbox_label +
+        " Set MEWPAW_ALLOW_NO_SANDBOX=1 only for development; "
+        "pages would not be isolated from your files.");
     return 2;
   }
   LoadSettings();
@@ -7990,7 +8019,7 @@ int main(int argc, char* argv[]) {
     else if (a.rfind("--agent-endpoint=", 0) == 0) g_agent_endpoint = a.substr(17);
     else if (a.rfind("--agent-task=", 0) == 0) g_agent_cli_task = a.substr(13);
     else if (a == "--update-demo") {
-      g_pending_update.version = "0.2.0";
+      g_pending_update.version = "0.2.1";
       g_pending_update.notes = "Demo popup layout. Real updates are signature + hash verified before this shows.";
       g_update_available = true;
     }
@@ -8034,8 +8063,45 @@ int main(int argc, char* argv[]) {
     CefString(&settings.browser_subprocess_path) = helper_path;
 #endif
   settings.log_severity = LOGSEVERITY_WARNING;
-  if (!CefInitialize(main_args, settings, app, sandbox_info)) return 1;
+  CefString(&settings.log_file) = UserDataDirEarly() + "/cef.log";
+  if (!CefInitialize(main_args, settings, app, sandbox_info)) {
+    StartupFailVisible("Browser engine failed to initialise. "
+                       "See cef.log in the MewPaw data folder.");
+    return 1;
+  }
   CefRunMessageLoop();
   CefShutdown();
   return 0;
 }
+
+#if defined(_WIN32)
+// Exported for CEF bootstrap.exe (renamed mewpaw.exe), which loads
+// mewpaw.dll from its own directory and forwards sandbox_info.
+extern "C" __declspec(dllexport) int RunWinMain(
+    HINSTANCE hInstance, LPTSTR lpCmdLine, int nCmdShow,
+    void* sandbox_info, cef_version_info_t* version_info) {
+  (void)hInstance; (void)lpCmdLine; (void)nCmdShow; (void)version_info;
+  int argc = 0;
+  LPWSTR* wargv = CommandLineToArgvW(GetCommandLineW(), &argc);
+  std::vector<std::string> store;
+  std::vector<char*> argv;
+  if (wargv) {
+    for (int i = 0; i < argc; i++) {
+      int n = WideCharToMultiByte(CP_UTF8, 0, wargv[i], -1,
+                                  nullptr, 0, nullptr, nullptr);
+      std::string a(n > 0 ? n - 1 : 0, '\0');
+      if (n > 1) WideCharToMultiByte(CP_UTF8, 0, wargv[i], -1,
+                                     a.data(), n, nullptr, nullptr);
+      store.push_back(a);
+    }
+    LocalFree(wargv);
+  }
+  if (store.empty()) store.push_back("mewpaw.exe");
+  for (auto& a : store) argv.push_back(a.data());
+  return MewPawMain((int)argv.size(), argv.data(), sandbox_info);
+}
+#else
+int main(int argc, char* argv[]) {
+  return MewPawMain(argc, argv, nullptr);
+}
+#endif

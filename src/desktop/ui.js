@@ -344,7 +344,7 @@ window.mewpawState=s=>{if(s&&s.locale&&window.MewPawI18n&&window.MewPawI18n.curr
  if(s.panelMode)document.body.dataset.mode=s.panelMode;
  if(s.toolsView)document.body.dataset.toolsView=s.toolsView;
  if(s.settingsSection&&window.showSettingsSection)window.showSettingsSection(s.settingsSection);
- const mv=document.getElementById('menuVersion');if(mv)mv.textContent=s.version||'0.2.0';
+ const mv=document.getElementById('menuVersion');if(mv)mv.textContent=s.version||'0.2.1';
  const mu=document.getElementById('menuUpdate');if(mu)mu.textContent=s.updateAvailable?('Update '+s.updateVersion+' ready'):'Up to date';
  const ud=document.getElementById('menuUpdateDot');if(ud)ud.classList.toggle('on',!!s.updateAvailable);
  const tr=document.getElementById('trackingToggle');if(tr)tr.setAttribute('aria-checked',s.tracking?'true':'false');
@@ -735,7 +735,7 @@ if(q.get('demo')==='1'){
    text:'MewPaw Smart Listen\n\nReading works offline with your device voices. Word highlighting follows the spoken word, and exclude chips are remembered for this site.\n\nChart description: PawShield blocked 23 trackers this week, up from 18.',
    overview:'Overview of example.com. MewPaw Smart Listen.',msg:'Detected language: en. Engine: OS voices, offline.'});
   if(q.get('mode')==='listen')document.body.dataset.mode='listen';}
- if(q.get('mode')==='developer'){renderDev({profile:'slow-3g',msg:'Developer Suite + mewpaw://doctor. Local only, secrets redacted in copies.',out:'MewPaw Doctor\n[ok] Version: 0.2.0\n[ok] GPU acceleration: hardware path reported by the engine\n[ok] Encrypted DNS (DoH): on (cloudflare)\n[ok] Process sandbox: on, fail-closed\n[ok] PawShield rules: 137404 rules loaded\n[ok] Download .part health: 0 part files, 0 orphaned\n[ok] Telemetry: 0 bytes sent to MewPaw (CI-proven, no endpoint)\n\nRequest inspector: Copy as curl / fetch / Python (secrets redacted).'});const di=document.getElementById('devInput');if(di)di.value='{"service":"mewpaw","ports":[3000,5173,8080]}'}
+ if(q.get('mode')==='developer'){renderDev({profile:'slow-3g',msg:'Developer Suite + mewpaw://doctor. Local only, secrets redacted in copies.',out:'MewPaw Doctor\n[ok] Version: 0.2.1\n[ok] GPU acceleration: hardware path reported by the engine\n[ok] Encrypted DNS (DoH): on (cloudflare)\n[ok] Process sandbox: on, fail-closed\n[ok] PawShield rules: 137404 rules loaded\n[ok] Download .part health: 0 part files, 0 orphaned\n[ok] Telemetry: 0 bytes sent to MewPaw (CI-proven, no endpoint)\n\nRequest inspector: Copy as curl / fetch / Python (secrets redacted).'});const di=document.getElementById('devInput');if(di)di.value='{"service":"mewpaw","ports":[3000,5173,8080]}'}
  if(q.get('mode')==='study'){document.body.dataset.mode='study';
   renderStudy({msg:'Citation grabbed for this page and added to the auto-sorted bibliography.',
    citation:'Smith J. (2024) Study Skills. Uni Press. Available at: https://example.com/a (Accessed: today).',
