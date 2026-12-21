@@ -310,4 +310,8 @@ target_link_libraries(map_test mewpaw_crypto_lib)
 add_test(NAME map COMMAND map_test)
 add_executable(map_session_test ${CMAKE_CURRENT_SOURCE_DIR}/../map/tests/session_test.cc)
 target_link_libraries(map_session_test mewpaw_crypto_lib)
+if(WIN32)
+  # session.h uses Winsock (accept/send/recv/WSAStartup) directly.
+  target_link_libraries(map_session_test ws2_32)
+endif()
 add_test(NAME map_session COMMAND map_session_test)
