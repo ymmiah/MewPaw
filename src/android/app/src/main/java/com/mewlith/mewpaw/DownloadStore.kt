@@ -77,7 +77,7 @@ object DownloadStore {
     }
 
     fun uniqueName(dir: File, name: String): String {
-        var candidate = name.ifEmpty { "download.bin" }
+        var candidate = DownloadGuard.sanitizeFileName(name)
         if (!File(dir, candidate).exists()) return candidate
         val dot = candidate.lastIndexOf('.')
         val stem = if (dot > 0) candidate.substring(0, dot) else candidate

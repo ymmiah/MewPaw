@@ -21,7 +21,7 @@ cmake = read("src/desktop/CMakeLists.txt")
 for t in SUITES:
     check((ROOT / f"src/desktop/tests/{t}_test.cc").exists() and t in cmake,
           f"ctest registers {t}_test")
-check(all(x in cmake for x in ["security_core","accessibility","student","document","developer","map_test","map_session_test"]), "ctest registers core+map suites")
+check(all(x in cmake for x in ["security_core","accessibility","student","document","developer","map_test","map_session_test","paw13"]), "ctest registers core+map suites")
 check("add_test(NAME ${_t}" in cmake and "dl_core_http" in cmake,
       "ctest add_test loop + downloader HTTP E2E registered")
 

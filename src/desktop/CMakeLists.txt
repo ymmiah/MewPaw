@@ -280,6 +280,14 @@ add_executable(security_core_test
   ${CMAKE_CURRENT_SOURCE_DIR}/../core/security/tests/security_core_test.cc)
 add_test(NAME security_core COMMAND security_core_test)
 
+# PAW-13 Phase 1: isolated IPC helpers, exact shell URL / file://
+# containment, and download redirect host validation.
+add_executable(paw13_test tests/paw13_test.cc)
+if(WIN32)
+  target_link_libraries(paw13_test ws2_32)
+endif()
+add_test(NAME paw13 COMMAND paw13_test)
+
 # PAW-09 accessibility + Smart Listen core tests in ctest
 # (20-point prefs/presets, WCAG contrast, flash guard, exclude
 # chips, overview, language detect, TTS engine guidance).

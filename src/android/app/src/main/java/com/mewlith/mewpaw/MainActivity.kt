@@ -565,8 +565,9 @@ class MainActivity : Activity() {
         w.setDownloadListener { downloadUrl, _, contentDisposition, mime, _ ->
                 // PAW-03: one entry path. WorkManager starts the
                 // foreground service and waits until the transfer ends.
-                val name = android.webkit.URLUtil.guessFileName(
-                    downloadUrl, contentDisposition, mime)
+                val name = DownloadGuard.sanitizeFileName(
+                    android.webkit.URLUtil.guessFileName(
+                        downloadUrl, contentDisposition, mime))
                 val cookie = CookieManager.getInstance().getCookie(downloadUrl) ?: ""
                 DownloadWorker.enqueue(this, downloadUrl, name, wifiOnly = false, cookie = cookie)
                 toast("Downloading $name — pause/resume from the notification")
@@ -2207,9 +2208,14 @@ class MainActivity : Activity() {
         toast("Download held in quarantine for checking…")
         thread {
             try {
-                val name = Uri.parse(url).lastPathSegment?.substringAfterLast('/') ?: "download.bin"
+                if (DownloadGuard.downloadUrlBlocked(url)) {
+                    runOnUiThread { toast("Download refused: private/local address") }
+                    return@thread
+                }
+                val name = DownloadGuard.sanitizeFileName(
+                    Uri.parse(url).lastPathSegment?.substringAfterLast('/') ?: "download.bin")
                 val dir = File(filesDir, "quarantine").apply { mkdirs() }
-                val file = File(dir, name.replace(Regex("[^A-Za-z0-9._-]"), "_"))
+                val file = DownloadGuard.containedFile(dir, name)
                 URL(url).openStream().use { input -> file.outputStream().use { input.copyTo(it) } }
                 val head = file.inputStream().use { val all = it.readBytes(); all.copyOf(minOf(4096, all.size)) }
                 val verdict = PawShield.downloadVerdict(file.name, head)
