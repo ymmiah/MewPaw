@@ -2,7 +2,7 @@
 
 <img src="docs/assets/hero.svg" alt="MewPaw — Browse safe. Stay private." width="100%" />
 
-[![Release v0.2.0](https://img.shields.io/badge/release-v0.2.0-8B5CF6?style=for-the-badge)](https://github.com/ymmiah/MewPaw/releases/tag/v0.2.0)
+[![Release v0.2.1](https://img.shields.io/badge/release-v0.2.1-8B5CF6?style=for-the-badge)](https://github.com/ymmiah/MewPaw/releases/tag/v0.2.1)
 [![Licence AGPL-3.0-only](https://img.shields.io/badge/licence-AGPL--3.0--only-0D1117?style=for-the-badge)](LICENSE)
 [![Telemetry none](https://img.shields.io/badge/telemetry-none-8B5CF6?style=for-the-badge)](#privacy-by-design)
 [![Account not required](https://img.shields.io/badge/account-not%20required-0D1117?style=for-the-badge)](#privacy-by-design)
@@ -22,7 +22,7 @@
 </div>
 
 > [!IMPORTANT]
-> **MewPaw 0.2.0 is released for Windows, macOS, Linux, Android (debug
+> **MewPaw 0.2.1 is released for Windows, macOS, Linux, Android (debug
 > APK) and iOS (unsigned simulator only).** Windows is unsigned and macOS
 > is ad-hoc signed, not notarised — your operating system will warn you,
 > and this page says so plainly. Nothing is marketed as working until it
@@ -34,21 +34,21 @@
 
 One unified SVG icon pack (`src/design/icons.svg`, spec in `src/design/ICONS.md`) across the whole shell — arrows, refresh, settings gear, tabs, dock tools, PawShield, vault, downloads, agent. Icons are `currentColor` and change with the theme: gold on Obsidian Gold, silver on Brushed Titanium, deep gold on Porcelain Pearl, emerald on Emerald Vault.
 
-## Download MewPaw 0.2.0
+## Download MewPaw 0.2.1
 
 | Platform | Download | Size |
 |---|---|---:|
-| 🪟 Windows x64 — installer | [**MewPaw-Setup-0.2.0-Windows-x64.exe**](https://github.com/ymmiah/MewPaw/releases/download/v0.2.0/MewPaw-Setup-0.2.0-Windows-x64.exe) | see release |
-| 🪟 Windows x64 — portable | [MewPaw-0.2.0-Windows-x64-portable.zip](https://github.com/ymmiah/MewPaw/releases/download/v0.2.0/MewPaw-0.2.0-Windows-x64-portable.zip) | see release |
-| 🍎 macOS arm64 | [**MewPaw-0.2.0-macOS-arm64.dmg**](https://github.com/ymmiah/MewPaw/releases/download/v0.2.0/MewPaw-0.2.0-macOS-arm64.dmg) | see release |
-| 🍎 macOS Intel | [**MewPaw-0.2.0-macOS-x64.dmg**](https://github.com/ymmiah/MewPaw/releases/download/v0.2.0/MewPaw-0.2.0-macOS-x64.dmg) | see release |
-| 🐧 Linux amd64 — package | [**MewPaw-0.2.0-Linux-amd64.deb**](https://github.com/ymmiah/MewPaw/releases/download/v0.2.0/MewPaw-0.2.0-Linux-amd64.deb) | see release |
-| 🐧 Linux amd64 — archive | [MewPaw-0.2.0-Linux-amd64.tar.gz](https://github.com/ymmiah/MewPaw/releases/download/v0.2.0/MewPaw-0.2.0-Linux-amd64.tar.gz) | see release |
-| 🤖 Android — debug APK (test build) | [MewPaw-0.2.0-Android-debug.apk](https://github.com/ymmiah/MewPaw/releases/download/v0.2.0/MewPaw-0.2.0-Android-debug.apk) | see release |
-| 📱 iOS — unsigned simulator only (not installable on a real iPhone) | [MewPaw-0.2.0-iOS-simulator-unsigned.zip](https://github.com/ymmiah/MewPaw/releases/download/v0.2.0/MewPaw-0.2.0-iOS-simulator-unsigned.zip) | see release |
-| ✅ Checksums | [SHA256SUMS.txt](https://github.com/ymmiah/MewPaw/releases/download/v0.2.0/SHA256SUMS.txt) | see release |
+| 🪟 Windows x64 — installer | [**MewPaw-Setup-0.2.1-Windows-x64.exe**](https://github.com/ymmiah/MewPaw/releases/download/v0.2.1/MewPaw-Setup-0.2.1-Windows-x64.exe) | see release |
+| 🪟 Windows x64 — portable | [MewPaw-0.2.1-Windows-x64-portable.zip](https://github.com/ymmiah/MewPaw/releases/download/v0.2.1/MewPaw-0.2.1-Windows-x64-portable.zip) | see release |
+| 🍎 macOS arm64 | [**MewPaw-0.2.1-macOS-arm64.dmg**](https://github.com/ymmiah/MewPaw/releases/download/v0.2.1/MewPaw-0.2.1-macOS-arm64.dmg) | see release |
+| 🍎 macOS Intel | [**MewPaw-0.2.1-macOS-x64.dmg**](https://github.com/ymmiah/MewPaw/releases/download/v0.2.1/MewPaw-0.2.1-macOS-x64.dmg) | see release |
+| 🐧 Linux amd64 — package | [**MewPaw-0.2.1-Linux-amd64.deb**](https://github.com/ymmiah/MewPaw/releases/download/v0.2.1/MewPaw-0.2.1-Linux-amd64.deb) | see release |
+| 🐧 Linux amd64 — archive | [MewPaw-0.2.1-Linux-amd64.tar.gz](https://github.com/ymmiah/MewPaw/releases/download/v0.2.1/MewPaw-0.2.1-Linux-amd64.tar.gz) | see release |
+| 🤖 Android — debug APK (test build) | [MewPaw-0.2.1-Android-debug.apk](https://github.com/ymmiah/MewPaw/releases/download/v0.2.1/MewPaw-0.2.1-Android-debug.apk) | see release |
+| 📱 iOS — unsigned simulator only (not installable on a real iPhone) | [MewPaw-0.2.1-iOS-simulator-unsigned.zip](https://github.com/ymmiah/MewPaw/releases/download/v0.2.1/MewPaw-0.2.1-iOS-simulator-unsigned.zip) | see release |
+| ✅ Checksums | [SHA256SUMS.txt](https://github.com/ymmiah/MewPaw/releases/download/v0.2.1/SHA256SUMS.txt) | see release |
 
-Full release notes: [`docs/RELEASE-0.2.0.md`](docs/RELEASE-0.2.0.md) ·
+Full release notes: [`docs/RELEASE-0.2.1.md`](docs/RELEASE-0.2.1.md) ·
 All releases: [github.com/ymmiah/MewPaw/releases](https://github.com/ymmiah/MewPaw/releases)
 
 **Verify before you run it.** Download `SHA256SUMS.txt` beside your file
@@ -244,9 +244,9 @@ channel hidden from the owner. Spec: [`src/map/README.md`](src/map/README.md)
 
 | Platform | Status |
 |---|---|
-| 🪟 Windows x64 | ✅ **0.2.0 released** — installer + portable, unsigned (labelled) |
-| 🍎 macOS arm64 / x64 | ✅ **0.2.0 released** — DMG, ad-hoc signed, not notarised (labelled) |
-| 🐧 Linux amd64 | ✅ **0.2.0 released** — package + archive |
+| 🪟 Windows x64 | ✅ **0.2.1 released** — installer + portable, unsigned (labelled) |
+| 🍎 macOS arm64 / x64 | ✅ **0.2.1 released** — DMG, ad-hoc signed, not notarised (labelled) |
+| 🐧 Linux amd64 | ✅ **0.2.1 released** — package + archive |
 | 🤖 Android | 🧪 Native shell with desktop parity in main (`src/android/`) — library, encrypted sync, containers, fingerprint levels, extensions subset, report problem; APK from CI, device verification pending |
 | 📱 iOS | 🧪 Native shell with desktop parity in main (`src/ios/`) — library, encrypted sync, containers, fingerprint levels, user content scripts, report problem; simulator build unsigned, reduced PawShield labelled in-app, never faked |
 
@@ -285,7 +285,7 @@ Read this before installing — it is part of the product:
   and Mac** (pages loading sandboxed). The sandbox fails closed and
   labels itself; the only unsandboxed path is an explicit developer
   override, labelled in the PawShield panel.
-- **Android is a debug APK and iOS is an unsigned simulator build in 0.2.0** (both labelled in the release); real-device verification and store signing are still pending. Mobile parity limits (Android container isolation, iOS extensions) are labelled in `docs/MOBILE-PARITY.md`.
+- **Android is a debug APK and iOS is an unsigned simulator build in 0.2.1** (both labelled in the release); real-device verification and store signing are still pending. Mobile parity limits (Android container isolation, iOS extensions) are labelled in `docs/MOBILE-PARITY.md`.
 - **Filter list is curated from permissively licensed sources**
   (137k rules, signed, daily signed auto-update; share-alike lists
   were rejected for licence reasons — see `docs/FILTER-LISTS.md`).

@@ -87,7 +87,14 @@ add_library(mewpaw_dl_core INTERFACE)
 target_include_directories(mewpaw_dl_core INTERFACE
   ${CMAKE_CURRENT_SOURCE_DIR}/../core/downloader)
 target_compile_features(mewpaw_dl_core INTERFACE cxx_std_17)
-add_executable(mewpaw main.cc)
+# Windows CEF >= M138: client must be a DLL loaded by bootstrap.exe
+# (cef_sandbox.lib no longer distributed; exe-only build fails
+# closed at startup). Workflow ships bootstrap.exe as mewpaw.exe.
+if(WIN32)
+  add_library(mewpaw SHARED main.cc)
+else()
+  add_executable(mewpaw main.cc)
+endif()
 target_link_libraries(mewpaw mewpaw_crypto_lib mewpaw_dl_core)
 target_include_directories(mewpaw PRIVATE ${CEF_ROOT})
 target_compile_definitions(mewpaw PRIVATE ${CEF_COMPILER_DEFINES})
@@ -106,24 +113,11 @@ if(APPLE)
     INSTALL_RPATH "@executable_path/../Frameworks"
     MACOSX_RPATH TRUE)
 elseif(WIN32)
-  target_link_libraries(mewpaw libcef_dll_wrapper ${CEF_LIB_RELEASE} ${CEF_STANDARD_LIBS} winmm ws2_32 iphlpapi)
-  # Production process sandbox: link the engine sandbox library so
-  # renderer processes run restricted. Without it the app fails
-  # closed at startup (labelled) rather than running unsandboxed.
-  find_library(MEWPAW_CEF_SANDBOX_LIB cef_sandbox
-    PATHS "${CEF_BINARY_DIR_RELEASE}" "${CEF_ROOT}/Release"
-          "${CEF_BINARY_DIR}" NO_DEFAULT_PATH)
-  if(MEWPAW_CEF_SANDBOX_LIB)
-    target_link_libraries(mewpaw "${MEWPAW_CEF_SANDBOX_LIB}" delayimp)
-    target_compile_definitions(mewpaw PRIVATE MEWPAW_CEF_SANDBOX)
-    set_target_properties(mewpaw PROPERTIES
-      LINK_FLAGS "/DELAYLOAD:libcef.dll")
-    message(STATUS "MewPaw: Windows process sandbox library linked")
-  else()
-    message(WARNING
-      "MewPaw: cef_sandbox.lib not found; build will fail closed "
-      "at startup unless MEWPAW_ALLOW_NO_SANDBOX=1 (development).")
-  endif()
+  target_link_libraries(mewpaw libcef_dll_wrapper ${CEF_LIB_RELEASE} ${CEF_STANDARD_LIBS} winmm ws2_32 iphlpapi shell32 delayimp)
+  set_target_properties(mewpaw PROPERTIES
+    OUTPUT_NAME "mewpaw"
+    LINK_FLAGS "/DELAYLOAD:libcef.dll")
+  message(STATUS "MewPaw: Windows client DLL for CEF bootstrap sandbox")
 else()
   target_link_libraries(mewpaw libcef_dll_wrapper ${CEF_BINARY_DIR}/libcef.so ${CEF_STANDARD_LIBS})
   set_target_properties(mewpaw PROPERTIES BUILD_RPATH "$ORIGIN" INSTALL_RPATH "$ORIGIN")
