@@ -56,6 +56,17 @@ jobs:
           if [[ "$RUNNER_OS" == "Windows" ]]; then exe=paw13_test.exe; extra=(-lws2_32); fi
           "$CXX" -std=c++17 -O1 -o "$exe" src/desktop/tests/paw13_test.cc "${extra[@]}"
           "./$exe"
+      - name: PAW-14 Phase 2 concurrency tests
+        shell: bash
+        run: |
+          if command -v c++ >/dev/null 2>&1; then CXX=c++;
+          elif command -v g++ >/dev/null 2>&1; then CXX=g++;
+          else CXX=clang++; fi
+          exe=paw14_test
+          extra=(-pthread)
+          if [[ "$RUNNER_OS" == "Windows" ]]; then exe=paw14_test.exe; extra=(); fi
+          "$CXX" -std=c++17 -O1 -o "$exe" src/desktop/tests/paw14_test.cc "${extra[@]}"
+          "./$exe" .
       - name: PAW-06 CI gates (telemetry/perf/update/ghost)
         run: python src/desktop/tests/ci_gate_test.py
       - name: Download core HTTP tests (PAW-03)

@@ -11,6 +11,7 @@
 #include <map>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace mewpaw::sec {
@@ -445,6 +446,32 @@ struct PermissionPromptQueue {
     by_tab.erase(it);
     return dropped;
   }
+};
+
+// Per-tab HTTPS-only fallback and external-protocol prompts (PAW-14).
+// Keyed by browser_id so concurrent tabs cannot overwrite or dismiss
+// each other's interstitial. Closing or navigating a tab drops only
+// that tab's prompt.
+template <typename Prompt>
+struct TabPromptStore {
+  std::map<int, Prompt> by_tab;
+  Prompt* For(int browser_id) {
+    auto it = by_tab.find(browser_id);
+    if (it == by_tab.end() || !it->second.active) return nullptr;
+    return &it->second;
+  }
+  const Prompt* For(int browser_id) const {
+    auto it = by_tab.find(browser_id);
+    if (it == by_tab.end() || !it->second.active) return nullptr;
+    return &it->second;
+  }
+  void Show(int browser_id, Prompt p) {
+    p.active = true;
+    p.browser_id = browser_id;
+    by_tab[browser_id] = std::move(p);
+  }
+  void Clear(int browser_id) { by_tab.erase(browser_id); }
+  void EraseTab(int browser_id) { Clear(browser_id); }
 };
 
 // ---- External protocol handlers ----

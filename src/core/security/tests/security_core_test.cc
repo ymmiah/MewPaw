@@ -162,6 +162,20 @@ int main() {
   auto dropped = pq.EraseTab(1);
   CHECK(dropped.size() == 1 && dropped[0].prompt_id == 12);
   CHECK(pq.FrontFor(1) == nullptr);
+  // Per-tab HTTPS / protocol prompts stay isolated by browser_id.
+  struct FakePrompt { bool active = false; int browser_id = -1; std::string url; };
+  TabPromptStore<FakePrompt> prompts;
+  FakePrompt a_https; a_https.url = "https://a.example/";
+  FakePrompt b_https; b_https.url = "https://b.example/";
+  prompts.Show(1, a_https);
+  prompts.Show(2, b_https);
+  CHECK(prompts.For(1) && prompts.For(1)->url == "https://a.example/");
+  CHECK(prompts.For(2) && prompts.For(2)->url == "https://b.example/");
+  prompts.Clear(1);
+  CHECK(prompts.For(1) == nullptr);
+  CHECK(prompts.For(2) && prompts.For(2)->url == "https://b.example/");
+  prompts.EraseTab(2);
+  CHECK(prompts.For(2) == nullptr);
   // External protocol classification
   CHECK(ClassifyNavigationScheme("https://example.com/") ==
         ExternalProtocolDecision::Internal);

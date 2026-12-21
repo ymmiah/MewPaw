@@ -20,6 +20,7 @@ typedef int socklen_t;
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <unistd.h>
+#include <sys/stat.h>
 #define closesocket close
 #endif
 
@@ -248,6 +249,36 @@ static int RunUnitChecks(const std::string& dir) {
     std::string u = UniqueFileName(dir, "uniq.bin");
     Check(u != "uniq.bin", "unique filename avoids overwrite");
   }
+  // --- manifest atomic write ---------------------------------------
+  {
+    std::string path = dir + "/manifest.txt";
+    Check(AtomicWriteFile(path, "etag=\"abc\"\nrange_ok=1\n"),
+          "manifest atomic write");
+    Check(ReadAll(path).find("range_ok=1") != std::string::npos,
+          "manifest content intact");
+    Check(AtomicWriteFile(path, "etag=\"xyz\"\nrange_ok=0\n"),
+          "manifest atomic overwrite keeps a destination");
+    Check(ReadAll(path).find("range_ok=0") != std::string::npos,
+          "manifest overwrite content intact");
+#ifndef _WIN32
+    struct stat st {};
+    Check(stat(path.c_str(), &st) == 0 && (st.st_mode & 0777) == 0600,
+          "manifest atomic write is 0600");
+#endif
+    Check(ShouldFlushManifest(3000, 0, 10), "manifest flush by time");
+    Check(ShouldFlushManifest(100, 0, 2 * 1024 * 1024),
+          "manifest flush by bytes");
+  }
+  {
+    Check(MonotonicWriteDone(100, 80, 200) == 100,
+          "queued-write progress never dips");
+    Check(MonotonicWriteDone(100, 150, 120) == 120,
+          "progress caps leftover bytes at segment length");
+    Check(MonotonicWriteDone(50, 90, -1) == 90,
+          "open-ended progress follows flushed bytes");
+    Check(TruncatedSegmentDone(90, 80) == 80,
+          "post-truncate done is capped to the new range");
+  }
   return 0;
 }
 
@@ -372,18 +403,6 @@ int main(int argc, char** argv) {
     Check(fresh.status == 206 &&
               fresh.body == Pattern(kTotal, 7).substr(5000, 1000),
           "fresh link resumes onto existing offset");
-  }
-
-  // --- manifest atomic write ---------------------------------------
-  {
-    std::string path = dir + "/manifest.txt";
-    Check(AtomicWriteFile(path, "etag=\"abc\"\nrange_ok=1\n"),
-          "manifest atomic write");
-    Check(ReadAll(path).find("range_ok=1") != std::string::npos,
-          "manifest content intact");
-    Check(ShouldFlushManifest(3000, 0, 10), "manifest flush by time");
-    Check(ShouldFlushManifest(100, 0, 2 * 1024 * 1024),
-          "manifest flush by bytes");
   }
 
   printf("dl_core_test: %d checks passed\n", g_checks);

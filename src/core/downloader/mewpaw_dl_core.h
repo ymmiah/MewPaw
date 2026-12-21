@@ -20,6 +20,19 @@
 #include <numeric>
 #include <string>
 #include <vector>
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#else
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 
 namespace mewpaw {
 namespace dl {
@@ -299,6 +312,23 @@ inline int64_t ReconcileDone(int64_t manifest_done, int64_t disk_size,
   (void)manifest_done;  // deliberately ignored: flushed bytes win
   return done;
 }
+// Live progress from a completed disk write. A stale or truncated
+// snapshot must never pull the reported byte count backwards while
+// later writes are still queued; leftover bytes past the segment
+// end are not counted.
+inline int64_t MonotonicWriteDone(int64_t reported, int64_t disk_size,
+                                  int64_t segment_length) {
+  int64_t flushed = disk_size < 0 ? 0 : disk_size;
+  if (segment_length >= 0) flushed = std::min(flushed, segment_length);
+  if (reported < 0) reported = 0;
+  return std::max(reported, flushed);
+}
+// After a disk-thread truncate that ran behind queued writes, the
+// flushed size is authoritative and capped to the current range.
+inline int64_t TruncatedSegmentDone(int64_t disk_size,
+                                    int64_t segment_length) {
+  return ReconcileDone(0, disk_size, segment_length);
+}
 // Manifest flush policy: every 2 s or 1 MiB of new data.
 inline bool ShouldFlushManifest(int64_t now_ms, int64_t last_flush_ms,
                                 int64_t bytes_since_flush) {
@@ -306,26 +336,113 @@ inline bool ShouldFlushManifest(int64_t now_ms, int64_t last_flush_ms,
          (bytes_since_flush > 0 && now_ms - last_flush_ms >= 2000);
 }
 
-// Atomic file replace: write temp in the same directory, fsync-ish
-// flush/close, rename over the target. Used for the manifest so a
-// crash mid-save can never leave a torn state file.
+inline std::string AtomicWriteParentDir(const std::string& path) {
+  auto slash = path.find_last_of("/\\");
+  if (slash == std::string::npos) return ".";
+  if (slash == 0) return path.substr(0, 1);
+  return path.substr(0, slash);
+}
+
+// Write `data` to `tmp`, flush, and fsync. POSIX files are created
+// 0600 so state/metadata never land world-readable.
+inline bool WriteSyncedTempFile(const std::string& tmp,
+                                const std::string& data) {
+#ifdef _WIN32
+  HANDLE h = CreateFileA(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
+                         FILE_ATTRIBUTE_NORMAL, nullptr);
+  if (h == INVALID_HANDLE_VALUE) return false;
+  const char* p = data.data();
+  size_t left = data.size();
+  while (left > 0) {
+    DWORD chunk = (DWORD)std::min(left, (size_t)0x7fffffff);
+    DWORD written = 0;
+    if (!WriteFile(h, p, chunk, &written, nullptr) || written != chunk) {
+      CloseHandle(h);
+      DeleteFileA(tmp.c_str());
+      return false;
+    }
+    p += written;
+    left -= written;
+  }
+  BOOL flushed = FlushFileBuffers(h);
+  CloseHandle(h);
+  if (!flushed) {
+    DeleteFileA(tmp.c_str());
+    return false;
+  }
+  return true;
+#else
+  int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
+  if (fd < 0) return false;
+  if (::fchmod(fd, 0600) != 0) {
+    ::close(fd);
+    ::unlink(tmp.c_str());
+    return false;
+  }
+  const char* p = data.data();
+  size_t left = data.size();
+  while (left > 0) {
+    ssize_t n = ::write(fd, p, left);
+    if (n <= 0) {
+      ::close(fd);
+      ::unlink(tmp.c_str());
+      return false;
+    }
+    p += n;
+    left -= (size_t)n;
+  }
+  if (::fsync(fd) != 0) {
+    ::close(fd);
+    ::unlink(tmp.c_str());
+    return false;
+  }
+  if (::close(fd) != 0) {
+    ::unlink(tmp.c_str());
+    return false;
+  }
+  return true;
+#endif
+}
+
+inline bool ReplaceFileAtomic(const std::string& tmp, const std::string& path) {
+#ifdef _WIN32
+  // Replace without a pre-unlink window. WRITE_THROUGH waits until
+  // the rename is on stable storage.
+  return MoveFileExA(tmp.c_str(), path.c_str(),
+                     MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+#else
+  return std::rename(tmp.c_str(), path.c_str()) == 0;
+#endif
+}
+
+inline void SyncParentDir(const std::string& path) {
+#ifndef _WIN32
+  std::string dir = AtomicWriteParentDir(path);
+  int fd = ::open(dir.c_str(), O_RDONLY);
+  if (fd < 0) return;
+  ::fsync(fd);
+  ::close(fd);
+#else
+  (void)path;
+#endif
+}
+
+// Atomic file replace: write temp in the same directory, fsync,
+// rename over the target. Never unlinks the destination first, so a
+// crash mid-save leaves either the old file or the new one. POSIX
+// metadata files are 0600.
 inline bool AtomicWriteFile(const std::string& path,
                             const std::string& data) {
   std::string tmp = path + ".tmp";
-  {
-    std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
-    if (!f) return false;
-    f.write(data.data(), (std::streamsize)data.size());
-    f.flush();
-    if (!f) { std::remove(tmp.c_str()); return false; }
+  if (!WriteSyncedTempFile(tmp, data)) return false;
+  if (!ReplaceFileAtomic(tmp, path)) {
+    std::remove(tmp.c_str());
+    return false;
   }
-  if (std::rename(tmp.c_str(), path.c_str()) != 0) {
-    std::remove(path.c_str());
-    if (std::rename(tmp.c_str(), path.c_str()) != 0) {
-      std::remove(tmp.c_str());
-      return false;
-    }
-  }
+#ifndef _WIN32
+  ::chmod(path.c_str(), 0600);
+#endif
+  SyncParentDir(path);
   return true;
 }
 inline int64_t DiskFileSize(const std::string& path) {
