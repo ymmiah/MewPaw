@@ -31,7 +31,7 @@ jobs:
   build:
     name: macOS ${{ matrix.arch }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 40
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -103,7 +103,7 @@ jobs:
           du -sh cef-spike/cef
 
       - name: Configure
-        timeout-minutes: 10
+        timeout-minutes: 25
         run: |
           cmake -S src/desktop -B build/desktop \
             "-DCEF_ROOT=$PWD/cef-spike/cef" \
