@@ -561,6 +561,19 @@ inline bool HttpsFailureEligible(int error_code, const std::string& url) {
 struct DohProvider {
   std::string id, label, mode, templates;
 };
+// Chromium dns-over-https-mode values:
+//   automatic — DoH with silent plaintext fallback (legacy default)
+//   secure    — DoH only; no plaintext fallback (strict / secure)
+//   off       — system resolver
+inline std::string NormalizeDohMode(const std::string& mode) {
+  std::string m = Low(mode);
+  if (m == "strict" || m == "secure") return "secure";
+  if (m == "off") return "off";
+  return "automatic";
+}
+inline bool DohModeIsStrict(const std::string& mode) {
+  return NormalizeDohMode(mode) == "secure";
+}
 inline std::vector<DohProvider> DohProviders() {
   return {
       {"cloudflare", "Cloudflare", "automatic",
@@ -581,16 +594,20 @@ inline bool ValidDohTemplate(const std::string& t) {
   return t.size() <= 512;
 }
 inline DohProvider ResolveDoh(const std::string& id,
-                              const std::string& custom_template) {
+                              const std::string& custom_template,
+                              const std::string& mode_pref = "automatic") {
   for (auto& p : DohProviders())
     if (p.id == id) {
       if (p.id == "custom") {
         if (ValidDohTemplate(custom_template)) p.templates = custom_template;
         else { p.mode = "off"; p.templates = ""; }
       }
+      if (p.mode != "off") p.mode = NormalizeDohMode(mode_pref);
       return p;
     }
-  return DohProviders()[0];
+  DohProvider fallback = DohProviders()[0];
+  fallback.mode = NormalizeDohMode(mode_pref);
+  return fallback;
 }
 
 // ---- Chromium switch hardening ----

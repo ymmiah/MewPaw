@@ -3,7 +3,9 @@ import re
 import sys
 
 R = pathlib.Path(__file__).resolve().parent.parent
-ui = (R / "ui.html").read_text(encoding="utf-8")
+ui_html = (R / "ui.html").read_text(encoding="utf-8")
+ui_js = (R / "ui.js").read_text(encoding="utf-8") if (R / "ui.js").exists() else ""
+ui = ui_html + "\n" + ui_js
 start = (R / "start.html").read_text(encoding="utf-8")
 main_cc = (R / "main.cc").read_text(encoding="utf-8")
 cmake = (R / "CMakeLists.txt").read_text(encoding="utf-8")
@@ -61,7 +63,7 @@ for name, s in [("ui", ui), ("start", start)]:
         fails.append(f"{name} contains emoji")
 
 # 2. CSS brace & parenthesis balance in ui.html, start.html, and themes/*.css
-for name, s in [("ui.html", ui), ("start.html", start)]:
+for name, s in [("ui.html", ui_html), ("start.html", start)]:
     styles = re.findall(r"<style[^>]*>(.*?)</style>", s, flags=re.S)
     if not styles:
         fails.append(f"{name} missing <style>")
@@ -107,9 +109,16 @@ for req in [
     if req not in ui:
         fails.append(f"ui.html missing required feature '{req}'")
 
-script_part = ui[ui.find("<script>") :] if "<script>" in ui else ""
-if re.search(r'onclick="[^"]*\$\{', script_part):
-    fails.append("ui.html <script> still has interpolated inline onclick handlers")
+if "<script>" in ui_html.replace('<script src="ui.js">', ""):
+    fails.append("ui.html still has an inline <script> block")
+if "script-src 'unsafe-inline'" in ui_html:
+    fails.append("ui.html CSP still allows script unsafe-inline")
+if 'src="ui.js"' not in ui_html or not ui_js:
+    fails.append("ui.html does not load bundled ui.js")
+if re.search(r'onclick="[^"]*\$\{', ui_js):
+    fails.append("ui.js still has interpolated inline onclick handlers")
+if re.search(r"\son(click|input|change|load|error|submit)=", ui_html):
+    fails.append("ui.html still has inline event handlers")
 
 # 5. main.cc theme propagation to start.html
 if '?theme=" + NormalizeTheme(g_theme)' not in main_cc:
@@ -335,7 +344,7 @@ for req in ["permPrompt", "perm-decide|deny", "perm-decide|once",
             "jitlessBtn",
             "data-doh-pick=\"cloudflare\"", "data-doh-pick=\"quad9\"",
             "data-doh-pick=\"nextdns\"", "data-doh-pick=\"system\"",
-            "dohCustom", "permSavedList", "Ask first",
+            "dohCustom", "dohStrictToggle", "permSavedList", "Ask first",
             "Content-Security-Policy", "default-src 'none'"]:
     if req not in ui:
         fails.append(f"PAW-05 ui missing '{req}'")
@@ -347,7 +356,7 @@ for req in ["TabNetStore", "g_tab_net", "QueuePermissionPrompt",
             "HttpsFailureEligible", "ResolveDoh",
             "IsForbiddenSwitch",
             "HardenedSwitches", "IsLocalHostExact",
-            "perm-decide", "https-fallback", "dns-custom",
+            "perm-decide", "https-fallback", "dns-custom", "dns-doh-mode",
             "OnDismissPermissionPrompt", "PermissionPromptQueue",
             "EraseTabSecurity", "ClassifyNavigationScheme",
             "WantJitless", "proto-decide", "jitless-toggle"]:
@@ -437,7 +446,11 @@ inter=(R/"interstitial.html").read_text(encoding="utf-8")
 for bad in ["logo.webp","#8B5CF6","gradient","midnight","cloud","violet"]:
     if bad in inter: fails.append(f"interstitial contains '{bad}'")
 if "Vault-Paw" not in inter or "themes/themes.css" not in inter: fails.append("interstitial emblem/themes missing")
-if "onclick=" in ui: fails.append("ui.html inline onclick remains")
+if "onclick=" in ui_html: fails.append("ui.html inline onclick remains")
+if "IsExactFingerprintTestUrl" not in main_cc:
+    fails.append("fingerprint-test.html is not matched by exact bundled path")
+if "/fingerprint-test.html\") != std::string::npos" in main_cc:
+    fails.append("fingerprint-test.html still uses a suffix match")
 for req in ['id="palettePanel"','palette-open','Ctrl+Shift+K','localePick','applyLocale','data-i18n','themes/themes.css']:
     if req not in ui: fails.append(f"audit-fix ui missing '{req}'")
 if "themes/themes.css" not in start: fails.append("start.html themes.css not live")

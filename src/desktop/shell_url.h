@@ -133,6 +133,15 @@ inline bool IsExactShellUrl(const std::string& url,
   return PathEqual(path, CollapseDots(NormalizeSlashes(canonical_ui_path)));
 }
 
+// PAW-15 S8: fingerprint-test.html is recognised only at the exact
+// canonical bundled path, matching IsExactShellUrl. Suffix tricks
+// such as /tmp/fingerprint-test.html or .../fingerprint-test.html.bak
+// must not be treated as the test page.
+inline bool IsExactFingerprintTestUrl(const std::string& url,
+                                      const std::string& canonical_fp_path) {
+  return IsExactShellUrl(url, canonical_fp_path);
+}
+
 inline bool IsBundledContentFile(const std::string& url,
                                  const std::string& bundled_dir) {
   std::string path = FilePathOfUrl(url);

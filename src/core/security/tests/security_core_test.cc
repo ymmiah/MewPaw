@@ -210,6 +210,19 @@ int main() {
   EQ(ResolveDoh("custom", "http://dns.example/dns-query").mode, "off");
   EQ(ResolveDoh("custom", "https://192.168.1.1/dns-query").mode, "off");
   EQ(ResolveDoh("bogus", "").id, "cloudflare");
+  EQ(ResolveDoh("cloudflare", "").mode, "automatic");
+  EQ(ResolveDoh("quad9", "", "automatic").mode, "automatic");
+  EQ(ResolveDoh("quad9", "", "strict").mode, "secure");
+  EQ(ResolveDoh("nextdns", "", "secure").mode, "secure");
+  EQ(ResolveDoh("custom", "https://dns.example/dns-query{?dns}", "strict").mode,
+     "secure");
+  EQ(ResolveDoh("custom", "http://dns.example/dns-query", "strict").mode, "off");
+  EQ(ResolveDoh("system", "", "strict").mode, "off");
+  EQ(NormalizeDohMode(""), "automatic");
+  EQ(NormalizeDohMode("STRICT"), "secure");
+  EQ(NormalizeDohMode("bogus"), "automatic");
+  CHECK(DohModeIsStrict("strict") && DohModeIsStrict("secure"));
+  CHECK(!DohModeIsStrict("automatic") && !DohModeIsStrict("off"));
   // Switch hardening
   CHECK(IsForbiddenSwitch("remote-debugging-port"));
   CHECK(IsForbiddenSwitch("--remote-debugging-port=9222"));

@@ -21,7 +21,7 @@ cmake = read("src/desktop/CMakeLists.txt")
 for t in SUITES:
     check((ROOT / f"src/desktop/tests/{t}_test.cc").exists() and t in cmake,
           f"ctest registers {t}_test")
-check(all(x in cmake for x in ["security_core","accessibility","student","document","developer","map_test","map_session_test","paw13","paw14"]), "ctest registers core+map suites")
+check(all(x in cmake for x in ["security_core","accessibility","student","document","developer","map_test","map_session_test","paw13","paw14","paw15"]), "ctest registers core+map suites")
 check("add_test(NAME ${_t}" in cmake and "dl_core_http" in cmake,
       "ctest add_test loop + downloader HTTP E2E registered")
 
@@ -36,14 +36,16 @@ plat = read(".github/workflows/platform-ci.yml")
 check("PLACEHOLDER" not in plat and "android-build.yml" in plat and "ios-build.yml" in plat,
       "platform-ci calls real Android/iOS builds, no placeholders")
 
-main = read("src/desktop/main.cc"); ui = read("src/desktop/ui.html")
+main = read("src/desktop/main.cc"); ui_html = read("src/desktop/ui.html")
+ui_js = read("src/desktop/ui.js") if (ROOT / "src/desktop/ui.js").exists() else ""
+ui = ui_html + "\n" + ui_js
 check("demo_seeded" in main, "MEWPAW_SEARCH_DEMO seeds once (no duplicate loop)")
 
 # Zero-telemetry: banned phone-home patterns anywhere in shipped shell.
 BANNED = ["google-analytics", "googletagmanager", "segment.io", "mixpanel",
           "amplitude.com", "sentry.io", "telemetry.mozilla", "crashpad",
           "metrics/report", "/collect?", "sendBeacon"]
-for name, text in [("main.cc", main), ("ui.html", ui), ("start.html", read("src/desktop/start.html"))]:
+for name, text in [("main.cc", main), ("ui.html", ui_html), ("ui.js", ui_js), ("start.html", read("src/desktop/start.html"))]:
     hits = [b for b in BANNED if b in text]
     check(not hits, f"zero telemetry endpoints in {name} {hits}")
 # Hardcoded hosts must be on the documented allowlist (user-initiated
@@ -72,14 +74,19 @@ for wf in ["windows-build", "macos-build", "linux-build"]:
 check(len(vers) == 1 and None not in vers, f"single pinned CEF version {vers}")
 check("CEF_FILE_SHA256" in read(".github/workflows/windows-build.yml"),
       "CEF archive hash pinned (Windows)")
+linux_wf = read(".github/workflows/linux-build.yml")
+check("CEF_FILE_SHA256" in linux_wf and "sha256sum -c" in linux_wf,
+      "CEF archive hash pinned (Linux SHA-256)")
+check("sha1sum" not in linux_wf and "CEF_SHA1" not in linux_wf,
+      "Linux CEF download no longer verifies with SHA-1")
 check("updateDot" in ui and "MewPaw update ready" in ui and "nothing installs silently" in ui,
       "quiet update badge, never forced/silent install")
 
 # Performance budget (shell): cold-start target 400ms / input-to-paint
 # 16ms are runtime budgets measured on device; CI enforces the part it
 # can prove deterministically — shell size + parse time of ui.html.
-t0 = time.perf_counter(); ui.encode(); parse_ms = (time.perf_counter() - t0) * 1000
-check(len(ui) < 400_000, f"ui.html size budget ({len(ui)} bytes < 400000)")
+t0 = time.perf_counter(); ui_html.encode(); parse_ms = (time.perf_counter() - t0) * 1000
+check(len(ui_html) < 400_000, f"ui.html size budget ({len(ui_html)} bytes < 400000)")
 check(parse_ms < 16, f"shell parse budget ({parse_ms:.2f}ms < 16ms input-to-paint proxy)")
 
 # Ghost processes: no background updater/daemon entry points in shell.
@@ -89,7 +96,19 @@ check(not re.search(r"daemon|background.*updater|CreateProcess.*update", main, r
 # Audit-fix gates: interstitial luxury, zero inline onclick, palette, i18n/RTL
 _inter = read("src/desktop/interstitial.html")
 check("logo.webp" not in _inter and "#8B5CF6" not in _inter and "gradient" not in _inter and "mewpaw-vault-paw" in _inter or "Vault-Paw" in _inter, "interstitial luxury + exact emblem, no purple/gradient/old logo")
-check("onclick=" not in ui, "ui.html zero inline onclick (delegated data-*)")
+check("onclick=" not in ui_html, "ui.html zero inline onclick (delegated data-*)")
+check("script-src 'unsafe-inline'" not in ui_html, "ui.html CSP drops script unsafe-inline")
+check("<script src=\"ui.js\">" in ui_html and "<script>" not in ui_html.replace("<script src=\"ui.js\">", ""),
+      "ui.html loads bundled ui.js with no inline script blocks")
+check("oninput=" not in ui_html and "onchange=" not in ui_html,
+      "ui.html has no inline input/change handlers")
+for wf in ["linux-build", "macos-build", "windows-build"]:
+    s = read(f".github/workflows/{wf}.yml")
+    check("logo.webp" not in s, f"{wf} no longer copies stale logo.webp")
+    check("ui.js" in s, f"{wf} stages bundled ui.js")
+check("ui.js" in cmake, "CMake copies ui.js beside the executable")
+check("IsExactFingerprintTestUrl" in main, "fingerprint-test.html matched by exact bundled path")
+check("dns-doh-mode" in main and "g_doh_mode" in main, "strict DoH mode wired through settings")
 check('id="palettePanel"' in ui and "palette-open" in main, "Ctrl+K command palette wired")
 import json as _j
 _locs = {c: _j.loads(read(f"src/desktop/locales/{c}.json")) for c in ["en","ur","bn"]}
