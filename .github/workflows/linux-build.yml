@@ -79,7 +79,7 @@ jobs:
           rm -f stage/*.a
           cp cef-spike/cef/Resources/*.pak cef-spike/cef/Resources/icudtl.dat stage/
           cp -R cef-spike/cef/Resources/locales stage/
-          cp src/desktop/ui.html src/desktop/ui.js src/desktop/start.html \
+          cp src/desktop/ui.html src/desktop/ui.js src/desktop/i18n.js src/desktop/settings.html src/desktop/settings.js src/desktop/settings.css src/desktop/start.html \
              src/desktop/interstitial.html src/desktop/agent-demo.html src/desktop/fingerprint-test.html src/desktop/leak-test.html \
              src/desktop/demo.html src/desktop/logo.png stage/
           cp app/assets/mewpaw-launch.wav app/assets/mewpaw-launch-long.wav \
@@ -88,6 +88,7 @@ jobs:
           cp src/desktop/lists/pawshield-list.txt src/desktop/lists/pawshield-starter.txt stage/lists/
           cp -R src/desktop/icons stage/icons
           cp -R src/desktop/themes stage/themes
+          cp -R src/desktop/locales stage/locales
           cp cef-spike/cef/LICENSE.txt stage/CEF-LICENSE.txt
           cp cef-spike/cef/CREDITS.html stage/
           test -x stage/mewpaw && test -f stage/libcef.so
