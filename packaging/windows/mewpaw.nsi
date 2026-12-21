@@ -1,4 +1,4 @@
-; MewPaw v0.1.0 Windows installer (NSIS, MUI2).
+; MewPaw v0.2.0 Windows installer (NSIS, MUI2).
 ; Branding: Midnight #0D1117 / Electric Violet #8B5CF6 / Cloud #F3F4F6,
 ; same paw-shield logo and sounds as the app. Per-user install, no
 ; admin rights needed. Unsigned unless CI signing secrets ran.
@@ -8,7 +8,7 @@ Unicode True
 !include "LogicLib.nsh"
 
 !define APPNAME "MewPaw"
-!define VERSION "0.1.0"
+!define VERSION "0.2.0"
 !define PUBLISHER "Mewlith"
 
 Name "${APPNAME} ${VERSION}"
@@ -37,11 +37,11 @@ UninstPage custom un.ComponentsPage un.ComponentsPageLeave
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "English"
 
-VIProductVersion "0.1.0.0"
+VIProductVersion "0.2.0.0"
 VIAddVersionKey "ProductName" "MewPaw"
 VIAddVersionKey "CompanyName" "Mewlith"
 VIAddVersionKey "FileDescription" "MewPaw - privacy-first browser by Mewlith"
-VIAddVersionKey "FileVersion" "0.1.0.0"
+VIAddVersionKey "FileVersion" "0.2.0.0"
 
 Section "MewPaw" SecMain
   SetOutPath "$INSTDIR"
