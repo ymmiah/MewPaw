@@ -26,6 +26,13 @@ jobs:
       - name: Unit tests + debug APK
         working-directory: src/android
         run: gradle testDebugUnitTest assembleDebug --stacktrace
+      - name: Packaged APK launch-surface check
+        run: |
+          APK=$(ls src/android/app/build/outputs/apk/debug/*.apk | head -1)
+          AAPT=$(ls "$ANDROID_HOME"/build-tools/*/aapt2 | sort | tail -1)
+          "$AAPT" dump badging "$APK" | tee /tmp/badging.txt
+          grep -q "versionName='0.2.1'" /tmp/badging.txt
+          grep -q "launchable-activity" /tmp/badging.txt
       - uses: actions/upload-artifact@v4
         with:
           name: mewpaw-android-debug-apk

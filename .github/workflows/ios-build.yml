@@ -30,6 +30,18 @@ jobs:
           xcodebuild -project MewPaw.xcodeproj -scheme MewPaw \
             -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
             CODE_SIGNING_ALLOWED=NO build
+      - name: Simulator launch smoke
+        run: |
+          APP=$(find ~/Library/Developer/Xcode/DerivedData -name 'MewPaw.app' -path '*iphonesimulator*' | head -1)
+          test -n "$APP"
+          UDID=$(xcrun simctl list devices available | grep -Eo '[0-9A-F-]{36}' | head -1)
+          test -n "$UDID"
+          xcrun simctl boot "$UDID" || true
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl install "$UDID" "$APP"
+          xcrun simctl launch "$UDID" com.mewlith.mewpaw
+          sleep 3
+          xcrun simctl terminate "$UDID" com.mewlith.mewpaw || true
       - name: Package simulator app
         run: |
           APP=$(find ~/Library/Developer/Xcode/DerivedData -name 'MewPaw.app' -path '*iphonesimulator*' | head -1)

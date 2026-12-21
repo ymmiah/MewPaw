@@ -136,8 +136,8 @@ jobs:
             <key>CFBundleName</key><string>MewPaw Helper${suffix}</string>
             <key>CFBundleExecutable</key><string>MewPaw Helper${suffix}</string>
             <key>CFBundleIdentifier</key><string>com.mewlith.mewpaw.helper</string>
-            <key>CFBundleVersion</key><string>0.2.0</string>
-            <key>CFBundleShortVersionString</key><string>0.2.0</string>
+            <key>CFBundleVersion</key><string>0.2.1</string>
+            <key>CFBundleShortVersionString</key><string>0.2.1</string>
             <key>LSUIElement</key><true/>
           </dict></plist>
           PLIST
@@ -173,8 +173,8 @@ jobs:
             <key>CFBundleDisplayName</key><string>MewPaw</string>
             <key>CFBundleExecutable</key><string>mewpaw</string>
             <key>CFBundleIdentifier</key><string>com.mewlith.mewpaw</string>
-            <key>CFBundleVersion</key><string>0.2.0</string>
-            <key>CFBundleShortVersionString</key><string>0.2.0</string>
+            <key>CFBundleVersion</key><string>0.2.1</string>
+            <key>CFBundleShortVersionString</key><string>0.2.1</string>
             <key>NSHighResolutionCapable</key><true/>
           </dict></plist>
           PLIST
@@ -242,6 +242,13 @@ jobs:
           else
             echo "::warning::Signed but NOT notarised: notary secrets not set"
           fi
+
+      - name: Startup smoke (packaged app sandbox gate)
+        run: |
+          stage/MewPaw.app/Contents/MacOS/mewpaw --startup-check
+          test -x "stage/MewPaw.app/Contents/Frameworks/MewPaw Helper.app/Contents/MacOS/MewPaw Helper"
+          test -f stage/MewPaw.app/Contents/Resources/locales/en.json
+          test -f stage/MewPaw.app/Contents/Resources/settings.html
 
       - name: Package DMG
         run: |
