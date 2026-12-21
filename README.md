@@ -32,7 +32,7 @@
 
 ## Icon pack
 
-One unified SVG icon pack (`src/design/icons.svg`, spec in `src/design/ICONS.md`) across the whole shell — arrows, refresh, settings gear, tabs, dock tools, PawShield, vault, downloads, agent. Icons are `currentColor` and change with the theme: violet-light on Midnight, violet-deep on Cloud, violet-mist on Electric Violet.
+One unified SVG icon pack (`src/design/icons.svg`, spec in `src/design/ICONS.md`) across the whole shell — arrows, refresh, settings gear, tabs, dock tools, PawShield, vault, downloads, agent. Icons are `currentColor` and change with the theme: gold on Obsidian Gold, silver on Brushed Titanium, deep gold on Porcelain Pearl, emerald on Emerald Vault.
 
 ## Download MewPaw 0.2.0
 
@@ -58,33 +58,31 @@ and compare the hash. If they differ, do not run the file.
 
 ## See it
 
-One design, one logo, three themes — **Midnight / Cloud / Electric
-Violet** — on every desktop operating system. The bottom tool dock hides
-when you do not need it.
+One design, one logo, four Luxury Obsidian Gold themes — **Obsidian
+Gold / Brushed Titanium / Porcelain Pearl / Emerald Vault** — on every
+desktop operating system.
 
 <table>
   <tr>
-    <td align="center"><img src="src/desktop/screenshot-midnight.png" alt="MewPaw in the Midnight theme" /><br /><b>Midnight</b></td>
-    <td align="center"><img src="src/desktop/screenshot-cloud.png" alt="MewPaw in the Cloud theme" /><br /><b>Cloud</b></td>
-    <td align="center"><img src="src/desktop/screenshot-violet.png" alt="MewPaw in the Electric Violet theme" /><br /><b>Electric Violet</b></td>
+    <td align="center"><img src="src/desktop/screenshot-auditfix-interstitial-obsidian-gold.png" alt="MewPaw in the Obsidian Gold theme" /><br /><b>Obsidian Gold</b></td>
+    <td align="center"><img src="src/desktop/screenshot-auditfix-interstitial-brushed-titanium.png" alt="MewPaw in the Brushed Titanium theme" /><br /><b>Brushed Titanium</b></td>
+    <td align="center"><img src="src/desktop/screenshot-auditfix-interstitial-porcelain-pearl.png" alt="MewPaw in the Porcelain Pearl theme" /><br /><b>Porcelain Pearl</b></td>
+    <td align="center"><img src="src/desktop/screenshot-auditfix-interstitial-emerald-vault.png" alt="MewPaw in the Emerald Vault theme" /><br /><b>Emerald Vault</b></td>
   </tr>
   <tr>
-    <td align="center"><img src="src/desktop/screenshot-tools.png" alt="Built-in tools and network panel" /><br /><b>Built-in tools</b></td>
-    <td align="center"><img src="src/desktop/screenshot-phishing.png" alt="Anti-phishing warning page" /><br /><b>Anti-phishing</b></td>
-    <td align="center"><img src="src/desktop/screenshot-vault.png" alt="Encrypted vault and signed update popup" /><br /><b>Vault + updates</b></td>
-  </tr>
-  <tr>
-    <td align="center"><img src="src/desktop/screenshot-downloads.png" alt="Download manager with quarantine verdict" /><br /><b>Downloads</b></td>
-    <td align="center"><img src="src/desktop/screenshot-agent.png" alt="AutoMoto agent panel with approval gate" /><br /><b>AutoMoto agent</b></td>
-    <td align="center"><img src="src/desktop/screenshot-dock-hidden.png" alt="MewPaw with the tool dock hidden" /><br /><b>Dock hidden</b></td>
+    <td align="center"><img src="src/desktop/screenshot-auditfix-palette-obsidian-gold.png" alt="Command palette in Obsidian Gold" /><br /><b>Command palette</b></td>
+    <td align="center"><img src="src/desktop/settings-obsidian.png" alt="Full-tab settings in Obsidian Gold" /><br /><b>Settings</b></td>
+    <td align="center"><img src="src/desktop/settings-porcelain.png" alt="Full-tab settings in Porcelain Pearl" /><br /><b>Settings — light</b></td>
+    <td align="center"><img src="src/desktop/screenshot-paw02-shield-emerald.png" alt="PawShield panel in Emerald Vault" /><br /><b>PawShield</b></td>
   </tr>
 </table>
 
-| | Colour | Hex | Used for |
-|---|---|---|---|
-| 🌑 | **Midnight** | `#0D1117` | Dark theme, logo background |
-| 💜 | **Electric Violet** | `#8B5CF6` | Accent, PawShield, highlights |
-| ☁️ | **Cloud** | `#F3F4F6` | Light theme |
+| Theme | Surface | Accent |
+|---|---|---|
+| **Obsidian Gold** | `#090A0D` | `#D4AF6A` |
+| **Brushed Titanium** | `#0E1013` | `#C9CDD4` |
+| **Porcelain Pearl** | `#F4F1EA` | `#9A7B3C` |
+| **Emerald Vault** | `#07110D` | `#3FBF8A` |
 
 Design tokens are the single source of truth:
 [`src/design/tokens.json`](src/design/tokens.json) ·
@@ -252,7 +250,7 @@ channel hidden from the owner. Spec: [`src/map/README.md`](src/map/README.md)
 | 🤖 Android | 🧪 Native shell with desktop parity in main (`src/android/`) — library, encrypted sync, containers, fingerprint levels, extensions subset, report problem; APK from CI, device verification pending |
 | 📱 iOS | 🧪 Native shell with desktop parity in main (`src/ios/`) — library, encrypted sync, containers, fingerprint levels, user content scripts, report problem; simulator build unsigned, reduced PawShield labelled in-app, never faked |
 
-Same branding, same logo, same three themes, same sounds and layout on
+Same branding, same logo, same four themes, same sounds and layout on
 every operating system; platform adaptations only where the operating
 system requires them.
 
@@ -266,10 +264,11 @@ system requires them.
 
 | Phase | Work | Gate |
 |---|---|---|
+| ✅ **0.2** | All-OS release — four Luxury Obsidian Gold themes, PawShield Pro, resumable downloads, full-tab settings, dynamic i18n | Installers + checksums verified |
 | ✅ **0.1** | Desktop release — PawShield, vault, downloads, agent, MAP | Installers + checksums verified |
 | 🔄 **Next** | Real-device verification (desktop sandbox, Android, iOS) | Evidence per platform |
 | ⏳ **Then** | Sandbox-on verification on real devices, passkey ceremony, live domain-age lookup | Evidence per platform |
-| ✅ **Done in main** | Bookmarks/history + encrypted sync, containers + shred, fingerprint Strong/Maximum, extensions host, advanced uninstaller, mobile parity, report problem, private search picker | In main, not yet in a release |
+| ✅ **Done in main** | Bookmarks/history + encrypted sync, containers + shred, fingerprint Strong/Maximum, extensions host, advanced uninstaller, mobile parity, report problem, private search picker | Released in v0.2.0 |
 | 🛡️ **Gate** | Independent security review | Before any "maximum" claim |
 
 ---
