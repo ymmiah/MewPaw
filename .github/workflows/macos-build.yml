@@ -136,8 +136,8 @@ jobs:
             <key>CFBundleName</key><string>MewPaw Helper${suffix}</string>
             <key>CFBundleExecutable</key><string>MewPaw Helper${suffix}</string>
             <key>CFBundleIdentifier</key><string>com.mewlith.mewpaw.helper</string>
-            <key>CFBundleVersion</key><string>0.1.0</string>
-            <key>CFBundleShortVersionString</key><string>0.1.0</string>
+            <key>CFBundleVersion</key><string>0.2.0</string>
+            <key>CFBundleShortVersionString</key><string>0.2.0</string>
             <key>LSUIElement</key><true/>
           </dict></plist>
           PLIST
@@ -173,8 +173,8 @@ jobs:
             <key>CFBundleDisplayName</key><string>MewPaw</string>
             <key>CFBundleExecutable</key><string>mewpaw</string>
             <key>CFBundleIdentifier</key><string>com.mewlith.mewpaw</string>
-            <key>CFBundleVersion</key><string>0.1.0</string>
-            <key>CFBundleShortVersionString</key><string>0.1.0</string>
+            <key>CFBundleVersion</key><string>0.2.0</string>
+            <key>CFBundleShortVersionString</key><string>0.2.0</string>
             <key>NSHighResolutionCapable</key><true/>
           </dict></plist>
           PLIST
