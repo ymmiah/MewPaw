@@ -275,7 +275,7 @@ function renderTabs(s){
   ws.innerHTML=conts.map(c=>`<button class="wsChip cont cont-${esc(c.color||'violet')}${s.activeContainer===c.id?' on':''}" data-send="cont-newtab|${esc(c.id)}"><i></i>${esc(c.name)}</button>`).join('');
  }
 }
-window.mewpawState=s=>{
+window.mewpawState=s=>{if(s&&s.locale&&window.MewPawI18n&&window.MewPawI18n.current().code!==s.locale)applyLocale(s.locale);
  const theme=_themeNames[s.theme]?s.theme:'obsidian-gold';
  document.documentElement.dataset.theme=theme;
  document.querySelectorAll('.dots button').forEach(b=>b.classList.toggle('on',b.dataset.t===theme));
@@ -747,17 +747,17 @@ if(q.get('demo')==='1'){
  if(q.get('section')==='security'){const dc=document.getElementById('dohCustom');if(dc)dc.placeholder='https://example.com/dns-query{?dns}';const ds=document.getElementById('dohStatus');if(ds)ds.textContent='Encrypted DNS: quad9 (automatic DNS-over-HTTPS). Restart MewPaw after changing this.';document.querySelectorAll('[data-doh-pick]').forEach(b=>b.setAttribute('aria-selected',b.dataset.dohPick==='quad9'?'true':'false'));const dst=document.getElementById('dohStrictToggle');if(dst)dst.setAttribute('aria-checked','false')}
 }
 
-const _pal=[['New tab','newtab','Ctrl+T'],['New private tab','newprivate','Ctrl+Shift+N'],['New sandbox tab','newsandbox','Ctrl+Shift+S'],['History and bookmarks','library-open','Ctrl+H'],['Download Vault','downloads-open','Ctrl+J'],['Student Suite','study-open','Ctrl+Shift+K'],['Document Studio','doc-open',''],['Print Studio','print-open','Ctrl+P'],['Smart Listen','listen-open','Alt+R'],['Developer Suite','dev-open','Ctrl+Shift+I'],['Doctor','doctor-open',''],['Extensions','extensions-open',''],['Containers','containers-open',''],['Settings','settings-open','Ctrl+,'],['PawShield','shield-open',''],['Quit MewPaw','quit','Ctrl+Q']];
-function renderPalette(q){const list=document.getElementById('paletteList');if(!list)return;list.textContent='';_pal.filter(c=>c[0].toLowerCase().includes((q||'').toLowerCase())).forEach(c=>{const b=document.createElement('button');b.className='palItem';b.dataset.send=c[1];const s=document.createElement('span');s.textContent=c[0];b.appendChild(s);const k=document.createElement('kbd');k.textContent=c[2];b.appendChild(k);list.appendChild(b);});}
+const _pal=[['palette.newTab','New tab','newtab','Ctrl+T'],['palette.history','History and bookmarks','library-open','Ctrl+H'],['palette.downloads','Download Vault','downloads-open','Ctrl+J'],['palette.student','Student Suite','study-open','Ctrl+Shift+K'],['palette.document','Document Studio','doc-open',''],['palette.print','Print Studio','print-open','Ctrl+P'],['palette.listen','Smart Listen','listen-open','Alt+R'],['palette.developer','Developer Suite','dev-open','Ctrl+Shift+I'],['palette.doctor','Doctor','doctor-open',''],['palette.extensions','Extensions','extensions-open',''],['palette.containers','Containers','containers-open',''],['palette.settings','Settings','settings-open','Ctrl+,'],['palette.shield','PawShield','shield-open',''],['palette.quit','Quit MewPaw','quit','Ctrl+Q']];
+function renderPalette(q){const list=document.getElementById('paletteList');if(!list)return;list.textContent='';_pal.filter(c=>(window.MewPawI18n.t(c[0],c[1])+' '+c[1]).toLowerCase().includes((q||'').toLowerCase())).forEach(c=>{const b=document.createElement('button');b.className='palItem';b.dataset.send=c[2];const s=document.createElement('span');s.textContent=window.MewPawI18n.t(c[0],c[1]);b.appendChild(s);const k=document.createElement('kbd');k.textContent=c[3];b.appendChild(k);list.appendChild(b);});}
 document.getElementById('paletteInput')?.addEventListener('input',e=>renderPalette(e.target.value));
 renderPalette('');
 document.getElementById('listenSelection')?.addEventListener('click',()=>{const t=(window.getSelection()?.toString()||'').trim();const box=document.getElementById('listenText');if(box&&t){box.value=t;}const now=document.getElementById('listenNow');if(now)now.textContent=t?'Selection loaded — press Read.':'Select text in the panel first.';});
 
-const _locales={en:{dir:'ltr',strings:{'palette.title':'Command palette','palette.placeholder':'Type a command','menu.settings':'Settings','menu.downloads':'Download Vault','menu.history':'History & bookmarks','shield.protected':'Protected','settings.title':'Settings'}},
-ur:{dir:'rtl',strings:{'palette.title':'کمانڈ پیلیٹ','palette.placeholder':'کمانڈ لکھیں','menu.settings':'ترتیبات','menu.downloads':'ڈاؤن لوڈ والٹ','menu.history':'تاریخ اور بک مارکس','shield.protected':'محفوظ','settings.title':'ترتیبات'}},
-bn:{dir:'ltr',strings:{'palette.title':'কমান্ড প্যালেট','palette.placeholder':'কমান্ড লিখুন','menu.settings':'সেটিংস','menu.downloads':'ডাউনলোড ভল্ট','menu.history':'ইতিহাস ও বুকমার্ক','shield.protected':'সুরক্ষিত','settings.title':'সেটিংস'}}};
-function applyLocale(code){const loc=_locales[code]||_locales.en;document.documentElement.lang=code;document.documentElement.dir=loc.dir;document.querySelectorAll('[data-i18n]').forEach(el=>{const v=loc.strings[el.dataset.i18n];if(v)el.textContent=v;});document.querySelectorAll('[data-i18n-ph]').forEach(el=>{const v=loc.strings[el.dataset.i18nPh];if(v)el.placeholder=v;});try{localStorage.setItem('mp-locale',code)}catch(e){}const sel=document.getElementById('localePick');if(sel)sel.value=code;}
-document.getElementById('localePick')?.addEventListener('change',e=>applyLocale(e.target.value));
+// PAW-16: locales load dynamically from bundled locales/*.json via
+// i18n.js (native IPC in-app, fetch in harness); English fallback.
+function applyLocale(code){return window.MewPawI18n.apply(code);}
+document.getElementById('localePick')?.addEventListener('change',e=>{send('locale-set|'+e.target.value);applyLocale(e.target.value);});
+document.addEventListener('mewpaw-locale',()=>{renderPalette(document.getElementById('paletteInput')?.value||'');});
 try{applyLocale(localStorage.getItem('mp-locale')||'en')}catch(e){applyLocale('en')}
 
 function bindShellInputs(){

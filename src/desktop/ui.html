@@ -329,10 +329,10 @@ body.a11y-motion *{animation:none!important;transition:none!important;scroll-beh
  <div id="bar">
   <div class="brand"><svg class="emblem" viewBox="0 0 64 64" aria-hidden="true"><use href="#mewpaw-vault-paw"/></svg>MewPaw<i>.</i></div>
   <button class="nav" id="railToggleBtn" title="Toggle vertical tab rail (Ctrl+B)" aria-label="Toggle vertical tab rail"><svg class="ic" aria-hidden="true"><use href="#i-rail"/></svg></button>
-  <button class="nav" data-send="back" title="Back" aria-label="Back"><svg class="ic" aria-hidden="true"><use href="#mp-icon-back"/></svg></button>
-  <button class="nav" data-send="forward" title="Forward" aria-label="Forward"><svg class="ic" aria-hidden="true"><use href="#mp-icon-forward"/></svg></button>
-  <button class="nav" data-send="reload" title="Reload" aria-label="Reload"><svg class="ic" aria-hidden="true"><use href="#mp-icon-reload"/></svg></button>
-  <div id="addr"><span class="lock" title="Connection"><svg class="ic sm" aria-hidden="true"><use href="#mp-icon-vault-lock"/></svg></span><span class="internalBadge" id="internalBadge" style="display:none">MEWPAW</span><input id="url" spellcheck="false" placeholder="Search or enter address"><button class="nav" id="copyUrl" title="Copy URL" aria-label="Copy URL"><svg class="ic sm" aria-hidden="true"><use href="#mp-icon-copy"/></svg></button></div>
+  <button class="nav" data-send="back" title="Back" data-i18n-title="nav.back" aria-label="Back" data-i18n-aria-label="nav.back"><svg class="ic" aria-hidden="true"><use href="#mp-icon-back"/></svg></button>
+  <button class="nav" data-send="forward" title="Forward" data-i18n-title="nav.forward" aria-label="Forward" data-i18n-aria-label="nav.forward"><svg class="ic" aria-hidden="true"><use href="#mp-icon-forward"/></svg></button>
+  <button class="nav" data-send="reload" title="Reload" data-i18n-title="nav.reload" aria-label="Reload" data-i18n-aria-label="nav.reload"><svg class="ic" aria-hidden="true"><use href="#mp-icon-reload"/></svg></button>
+  <div id="addr"><span class="lock" title="Connection"><svg class="ic sm" aria-hidden="true"><use href="#mp-icon-vault-lock"/></svg></span><span class="internalBadge" id="internalBadge" style="display:none">MEWPAW</span><input id="url" spellcheck="false" placeholder="Search or enter address" data-i18n-placeholder="nav.addressPh" data-i18n-aria-label="nav.address"><button class="nav" id="copyUrl" title="Copy URL" aria-label="Copy URL"><svg class="ic sm" aria-hidden="true"><use href="#mp-icon-copy"/></svg></button></div>
   <button id="shieldPill" data-popover="shield" aria-haspopup="true"><svg class="ic" aria-hidden="true"><use href="#mp-icon-shield"/></svg> PawShield <b id="pillScore">–</b></button>
   <div class="dots" title="Theme"><button data-t="obsidian-gold" aria-label="Obsidian Gold"></button><button data-t="brushed-titanium" aria-label="Brushed Titanium"></button><button data-t="porcelain-pearl" aria-label="Porcelain Pearl"></button><button data-t="emerald-vault" aria-label="Emerald Vault"></button></div>
   <button class="nav" id="starBtn" data-send="lib-bookmark-toggle|Bookmarks" title="Bookmark this page" aria-label="Bookmark this page"><svg class="ic" aria-hidden="true"><use href="#mp-icon-star"/></svg></button>
@@ -340,8 +340,8 @@ body.a11y-motion *{animation:none!important;transition:none!important;scroll-beh
   <button class="nav" data-send="newprivate" title="New private tab (no history)" aria-label="New private tab"><svg class="ic" aria-hidden="true"><use href="#mp-icon-private"/></svg></button>
   <button class="nav" data-send="extensions-open" title="Extensions" aria-label="Extensions"><svg class="ic" aria-hidden="true"><use href="#mp-icon-extensions"/></svg></button>
   <button class="nav" data-send="downloads-open" title="Downloads" aria-label="Downloads"><svg class="ic" aria-hidden="true"><use href="#mp-icon-download"/></svg><span class="badge" id="dlBadge"></span></button>
-  <button class="nav" data-send="settings-open" title="Settings" aria-label="Settings"><svg class="ic" aria-hidden="true"><use href="#mp-icon-settings"/></svg></button>
-  <button class="nav" id="appMenuBtn" aria-haspopup="menu" aria-expanded="false" title="App menu" aria-label="App menu"><svg class="ic" aria-hidden="true"><use href="#mp-icon-app-menu"/></svg></button>
+  <button class="nav" data-send="settings-open" title="Settings" data-i18n-title="menu.settings" aria-label="Settings" data-i18n-aria-label="menu.settings"><svg class="ic" aria-hidden="true"><use href="#mp-icon-settings"/></svg></button>
+  <button class="nav" id="appMenuBtn" aria-haspopup="menu" aria-expanded="false" title="App menu" data-i18n-title="nav.menu" aria-label="App menu" data-i18n-aria-label="nav.menu"><svg class="ic" aria-hidden="true"><use href="#mp-icon-app-menu"/></svg></button>
   
  </div>
  <div id="findBar" role="search" aria-label="Find in page">
@@ -386,7 +386,7 @@ body.a11y-motion *{animation:none!important;transition:none!important;scroll-beh
 <div id="shieldPopover" role="dialog" aria-label="PawShield">
  <div class="menuHead"><svg class="emblem" viewBox="0 0 64 64" aria-hidden="true"><use href="#mewpaw-vault-paw"/></svg><div><b>PawShield</b><small id="popHost">This site</small></div><span class="protectedPill" style="margin-left:auto" data-i18n="shield.protected">Protected</span></div>
  <div class="statTiles"><div class="statTile"><b id="popBlocked">0</b><small>Trackers blocked</small></div><div class="statTile"><b id="popScore">–</b><small>Shield score</small></div><div class="statTile"><b id="popRules">0</b><small>Filter rules</small></div></div>
- <div class="siteRow"><span>Tracking protection</span><b id="popTracking">On</b></div>
+ <div class="siteRow"><span data-i18n="settings.tracking">Tracking protection</span><b id="popTracking">On</b></div>
  <div class="siteRow"><span>Fingerprinting</span><b id="popFinger">Protected</b></div>
  <div class="siteRow"><span>Cookies</span><b>Protected</b></div>
  <div class="siteRow"><span>HTTPS-Only</span><b>Enforced</b></div>
@@ -394,9 +394,9 @@ body.a11y-motion *{animation:none!important;transition:none!important;scroll-beh
  <div class="siteRow"><span>Referrer</span><b>eTLD+1 trimmed</b></div>
  <div class="siteRow"><span>Link inspector</span><b id="popLink">Hover a link</b></div>
  <div class="siteRow"><span>Cookie banners rejected</span><b id="popCookie">0</b></div>
- <div class="row" style="margin-top:10px"><button class="mp-btn" data-send="pro-sandbox">Open in Sandbox</button>
+ <div class="row" style="margin-top:10px"><button class="mp-btn" data-send="pro-sandbox" data-i18n="shield.sandbox">Open in Sandbox</button>
  <button class="mp-btn" id="copyCleanUrl"><svg class="ic sm" aria-hidden="true"><use href="#mp-icon-copy"/></svg>Copy Clean URL</button>
- <button class="mp-btn crimson" data-send="pro-burn">Burn Site</button></div>
+ <button class="mp-btn crimson" data-send="pro-burn" data-i18n="shield.burn">Burn Site</button></div>
  <p id="proMsg" style="font-size:12px;color:var(--mp-text-muted);margin-top:8px"></p>
  <div class="row" style="margin-top:14px"><button class="mp-btn primary" id="copyShieldReport"><svg class="ic sm" aria-hidden="true"><use href="#mp-icon-copy"/></svg>Copy Shield Report</button>
  <button class="mp-btn crimson" data-send="clear-site-data"><svg class="ic sm" aria-hidden="true"><use href="#mp-icon-trash"/></svg>Clear Site Data</button></div>
@@ -490,7 +490,7 @@ body.a11y-motion *{animation:none!important;transition:none!important;scroll-beh
 
 <div id="palettePanel" role="dialog" aria-label="Command palette">
  <div class="menuHead"><svg class="emblem" viewBox="0 0 64 64" aria-hidden="true"><use href="#mewpaw-vault-paw"/></svg><div><b data-i18n="palette.title">Command palette</b><small>Ctrl+K</small></div></div>
- <input id="paletteInput" data-i18n-ph="palette.placeholder" placeholder="Type a command" aria-label="Type a command" autocomplete="off">
+ <input id="paletteInput" data-i18n-placeholder="palette.placeholder" placeholder="Type a command" aria-label="Type a command" autocomplete="off">
  <div id="paletteList" role="listbox"></div></div>
 <div id="studyPanel" role="region" aria-label="Student Suite">
  <div class="menuHead"><svg class="emblem" viewBox="0 0 64 64" aria-hidden="true"><use href="#mewpaw-vault-paw"/></svg><div><b>Student Suite</b><small>Daily-driver productivity · all local, no account</small></div>
@@ -577,7 +577,7 @@ body.a11y-motion *{animation:none!important;transition:none!important;scroll-beh
  <p id="docMsg" style="color:var(--mp-text-muted);font-size:12.5px">Open PDF, DOCX, XLSX, PPTX, MD or TXT fully locally.</p>
  <div class="row"><input type="file" id="docFile" accept=".pdf,.docx,.xlsx,.pptx,.md,.txt" aria-label="Open document">
  <button class="mp-btn" id="docCopy"><svg class="ic sm" aria-hidden="true"><use href="#mp-icon-copy"/></svg>Copy clean text</button>
- <button class="mp-btn" data-send="listen-open">Smart Listen</button></div>
+ <button class="mp-btn" data-send="listen-open" data-i18n="palette.listen">Smart Listen</button></div>
  <div class="docGrid" style="margin-top:10px">
   <label>Search <input id="docSearch" placeholder="Find in document"></label>
   <label>Pages <input id="docPages" type="number" min="1" value="1"></label>
@@ -592,7 +592,7 @@ body.a11y-motion *{animation:none!important;transition:none!important;scroll-beh
  <h3>Outline</h3><div id="docOutline" style="font-size:12.5px;color:var(--mp-text-muted)">No document loaded.</div>
  <label for="docText" style="font-weight:700;font-size:12.5px">Document text (clean copy / table text)</label>
  <textarea id="docText" aria-label="Document text"></textarea>
- <h3>Print Studio</h3>
+ <h3 data-i18n="palette.print">Print Studio</h3>
  <p style="font-size:12.5px;color:var(--mp-text-muted)">Click a block type to remove it from the preview. Uncheck pages, reorder with exact page ranges.</p>
  <div class="chipRow"><button class="mp-chip" data-print-remove="ad">Remove ads</button><button class="mp-chip" data-print-remove="sidebar">Remove sidebar</button><button class="mp-chip" data-print-remove="header">Remove header</button><button class="mp-chip" data-print-remove="comments">Remove comments</button><button class="mp-chip" data-print-remove="blank">Remove blank pages</button></div>
  <div class="pageThumbs" id="pageThumbs" aria-label="Page thumbnails"></div>
@@ -663,7 +663,7 @@ body.a11y-motion *{animation:none!important;transition:none!important;scroll-beh
  </nav>
  <div>
   <section class="setSection" data-set-section="appearance">
-  <h2 style="font-size:22px">Appearance &amp; Theme Sync</h2>
+  <h2 style="font-size:22px" data-i18n="settings.appearance">Appearance &amp; Theme Sync</h2>
   <p style="color:var(--mp-text-muted);margin:6px 0 4px">Emblem and shield follow the theme everywhere.</p>
   <div class="themePreview">
    <div class="themeCard" data-theme="obsidian-gold"><svg class="emblem" viewBox="0 0 64 64"><use href="#mewpaw-vault-paw"/></svg><div><svg class="ic" aria-hidden="true"><use href="#mp-icon-shield"/></svg></div><b>Obsidian Gold</b><div><button class="mp-btn" data-theme-pick="obsidian-gold">Use</button></div></div>
@@ -675,17 +675,17 @@ body.a11y-motion *{animation:none!important;transition:none!important;scroll-beh
   <div class="setRow"><span>Sounds</span><button class="mp-toggle" id="soundsToggle" role="switch" aria-checked="true" data-send="mute" aria-label="Sounds"></button></div>
   </section>
   <section class="setSection" data-set-section="privacy">
-  <h2 style="font-size:22px">Privacy &amp; PawShield</h2>
+  <h2 style="font-size:22px" data-i18n="settings.privacy">Privacy &amp; PawShield</h2>
   <p style="color:var(--mp-text-muted);margin:6px 0 4px">Tracking protection, fingerprinting and private search stay on this device.</p>
-  <div class="setRow"><span>Tracking protection</span><button class="mp-toggle" id="trackingToggle" role="switch" aria-checked="true" data-send="toggle-tracking" aria-label="Tracking protection"></button></div>
+  <div class="setRow"><span data-i18n="settings.tracking">Tracking protection</span><button class="mp-toggle" id="trackingToggle" role="switch" aria-checked="true" data-send="toggle-tracking" aria-label="Tracking protection"></button></div>
   </section>
   <section class="setSection" data-set-section="downloads">
-  <h2 style="font-size:22px">Downloads &amp; Storage</h2>
+  <h2 style="font-size:22px" data-i18n="settings.downloads">Downloads &amp; Storage</h2>
   <p style="color:var(--mp-text-muted);margin:6px 0 12px">The Download Vault keeps resumable, verified files. Open it to pause, resume, quarantine or copy hashes.</p>
   <button class="mp-btn primary" data-send="downloads-open"><svg class="ic sm" aria-hidden="true"><use href="#mp-icon-download"/></svg>Open Download Vault</button>
   </section>
   <section class="setSection" data-set-section="permissions">
-  <h2 style="font-size:22px">Permissions</h2>
+  <h2 style="font-size:22px" data-i18n="settings.permissions">Permissions</h2>
   <p style="color:var(--mp-text-muted);margin:6px 0 12px">Camera, microphone, location, notifications and clipboard always ask first: Deny, Allow Once, or Allow remembered for that site in its container. Private tabs never remember. Passkeys stay with the device.</p>
   <div id="permSavedList"><p style="color:var(--mp-text-muted);font-size:12.5px">No remembered site permissions yet.</p></div>
   <div class="setRow"><span>JavaScript for this site</span><button class="mp-btn" data-send="fp-jsoff" id="permJsBtn">JavaScript off for this site</button></div>
@@ -693,12 +693,12 @@ body.a11y-motion *{animation:none!important;transition:none!important;scroll-beh
   <p id="permPasskeyStatus" style="color:var(--mp-text-muted);font-size:12.5px;margin-top:10px"></p>
   </section>
   <section class="setSection" data-set-section="security">
-  <h2 style="font-size:22px">Security &amp; Encrypted DNS</h2>
+  <h2 style="font-size:22px" data-i18n="settings.security">Security &amp; Encrypted DNS</h2>
   <p style="color:var(--mp-text-muted);margin:6px 0 4px">Encrypted DNS uses DNS-over-HTTPS when the resolver supports it. Changing this needs a restart.</p>
   <div class="setRow"><span>Encrypted DNS provider</span><span class="mp-seg" role="tablist" aria-label="Encrypted DNS provider"><button data-doh-pick="cloudflare">Cloudflare</button><button data-doh-pick="quad9">Quad9</button><button data-doh-pick="nextdns">NextDNS</button><button data-doh-pick="system">System</button></span></div>
   <div class="setRow"><span>Strict encrypted DNS</span><button class="mp-toggle" id="dohStrictToggle" role="switch" aria-checked="false" data-doh-mode="strict" aria-label="Strict encrypted DNS"></button></div>
   <p style="color:var(--mp-text-muted);font-size:12.5px;margin:4px 0 8px">Strict mode uses DNS-over-HTTPS only and never falls back to plaintext DNS. Automatic remains the default.</p>
-  <div class="setRow"><span>Custom DNS-over-HTTPS</span><input id="dohCustom" placeholder="https://example.com/dns-query{?dns}" aria-label="Custom DNS-over-HTTPS template" style="flex:1;min-width:0;background:var(--mp-input);border:1px solid var(--mp-border);border-radius:10px;padding:8px;color:var(--mp-text)"><button class="mp-btn" id="dohCustomSave">Use custom</button></div>
+  <div class="setRow"><span>Custom DNS-over-HTTPS</span><input id="dohCustom" placeholder="https://example.com/dns-query{?dns}" aria-label="Custom DNS-over-HTTPS template" style="flex:1;min-width:0;background:var(--mp-input);border:1px solid var(--mp-border);border-radius:10px;padding:8px;color:var(--mp-text)"><button class="mp-btn" id="dohCustomSave" data-i18n="settings.useCustom">Use custom</button></div>
   <p id="dohStatus" style="color:var(--mp-text-muted);font-size:12.5px;margin:8px 0 12px">Encrypted DNS is on (automatic DNS-over-HTTPS).</p>
   <div class="siteRow"><span>HTTPS-Only</span><b>Enforced · asks before HTTP fallback</b></div>
   <div class="siteRow"><span>Remote debugging</span><b>Blocked</b></div>
@@ -709,7 +709,7 @@ body.a11y-motion *{animation:none!important;transition:none!important;scroll-beh
   <div class="setRow"><span>Silent Reject All cookie banners</span><button class="mp-toggle" id="rejectToggle" role="switch" aria-checked="true" data-send="pro-reject-toggle" aria-label="Silent Reject All"></button></div>
   <div class="setRow"><span>Site permissions expire</span><span class="mp-seg" role="tablist" aria-label="Permission expiry"><button data-perm-min="0">This session</button><button data-perm-min="15">15 minutes</button><button data-perm-min="60">1 hour</button></span></div>
   <div class="row"><button class="mp-btn" data-send="newsandbox">New Sandbox Tab (Ctrl+Shift+S)</button>
-  <button class="mp-btn" id="copyCleanUrl2">Copy Clean URL</button>
+  <button class="mp-btn" id="copyCleanUrl2" data-i18n="shield.cleanUrl">Copy Clean URL</button>
   <button class="mp-btn crimson" data-send="pro-burn">Burn This Site</button></div>
   <p id="proMsg2" style="color:var(--mp-text-muted);font-size:12.5px;margin-top:8px"></p>
   <button class="mp-btn" data-send="update-filters"><svg class="ic sm" aria-hidden="true"><use href="#mp-icon-shield"/></svg>Update filter list</button>
@@ -726,7 +726,7 @@ body.a11y-motion *{animation:none!important;transition:none!important;scroll-beh
   <p id="perfMsg" style="font-size:12.5px;margin-top:8px"></p>
   </section>
   <section class="setSection" data-set-section="accessibility">
-  <h2 style="font-size:22px">Accessibility &amp; Smart Listen</h2>
+  <h2 style="font-size:22px" data-i18n="settings.accessibility">Accessibility &amp; Smart Listen</h2>
   <p style="color:var(--mp-text-muted);margin:6px 0 4px">20-point suite, same on Windows, macOS and Linux. Smart Listen reads offline with your device voices — no text leaves this device.</p>
   <div class="chipRow" role="group" aria-label="Accessibility presets">
    <button class="mp-chip" data-a11y-preset="vision">Vision</button>
@@ -750,29 +750,29 @@ body.a11y-motion *{animation:none!important;transition:none!important;scroll-beh
   <p id="a11yMsg" style="color:var(--mp-text-muted);font-size:12.5px;margin-top:8px"></p>
   </section>
   <section class="setSection" data-set-section="shortcuts">
-  <h2 style="font-size:22px">Keyboard Shortcuts</h2>
+  <h2 style="font-size:22px" data-i18n="settings.shortcuts">Keyboard Shortcuts</h2>
   <div class="shortcutGrid" id="shortcutGrid"></div>
   <p style="color:var(--mp-text-muted);font-size:12px;margin-top:10px">On macOS, Cmd replaces Ctrl. Every shortcut listed here has a real handler.</p>
   </section>
   <section class="setSection" data-set-section="extensions">
-  <h2 style="font-size:22px">Extensions</h2>
+  <h2 style="font-size:22px" data-i18n="settings.extensions">Extensions</h2>
   <p style="color:var(--mp-text-muted);margin:6px 0 4px">Install unpacked or packaged extensions after reviewing permissions.</p>
   </section>
   <section class="setSection" data-set-section="containers">
-  <h2 style="font-size:22px">Containers</h2>
+  <h2 style="font-size:22px" data-i18n="settings.containers">Containers</h2>
   <p style="color:var(--mp-text-muted);margin:6px 0 4px">Each container is a separate identity with its own cookies, storage and cache.</p>
   </section>
  </div>
 </div>
-<div class="sb-head shieldLegacy"><svg class="emblem" viewBox="0 0 64 64" aria-hidden="true"><use href="#mewpaw-vault-paw"/></svg><div><h2>PawShield</h2><p>Privacy Report · <span id="host">—</span></p></div></div>
+<div class="sb-head shieldLegacy"><svg class="emblem" viewBox="0 0 64 64" aria-hidden="true"><use href="#mewpaw-vault-paw"/></svg><div><h2 data-i18n="shield.title">PawShield</h2><p>Privacy Report · <span id="host">—</span></p></div></div>
  <div class="scoreRow"><div class="ringWrap">
    <svg width="104" height="104"><circle cx="52" cy="52" r="45" stroke="var(--panel2)" stroke-width="9" fill="none"/>
    <circle id="ring" cx="52" cy="52" r="45" stroke="var(--violet)" stroke-width="9" fill="none" stroke-linecap="round" stroke-dasharray="283" stroke-dashoffset="283"/></svg>
    <div class="num"><b id="score">–</b><small>/ 100</small></div></div>
   <div class="stats">
    <div><svg class="ic sm" aria-hidden="true"><use href="#i-eye"/></svg> Trackers blocked <b id="blocked">0</b></div>
-   <div><svg class="ic sm" aria-hidden="true"><use href="#i-cookie"/></svg> Cookies <span class="good" id="cookies">Protected</span></div>
-   <div><svg class="ic sm" aria-hidden="true"><use href="#mp-icon-fingerprint"/></svg> Fingerprinting <span class="good" id="finger">Protected</span></div>
+   <div><svg class="ic sm" aria-hidden="true"><use href="#i-cookie"/></svg> Cookies <span class="good" id="cookies" data-i18n="shield.protected">Protected</span></div>
+   <div><svg class="ic sm" aria-hidden="true"><use href="#mp-icon-fingerprint"/></svg> Fingerprinting <span class="good" id="finger" data-i18n="shield.protected">Protected</span></div>
    <div><svg class="ic sm" aria-hidden="true"><use href="#mp-icon-check"/></svg> Allowed <b id="allowed">0</b></div></div></div>
  <div id="verdict" style="font-weight:700;color:var(--violet2)"></div>
  <p id="domainAge" style="font-size:12.5px;color:var(--violet2);margin-top:8px;line-height:1.5"></p>
@@ -874,7 +874,7 @@ body.a11y-motion *{animation:none!important;transition:none!important;scroll-beh
   <input id="libFolder" placeholder="Folder" value="Bookmarks"></div>
   <div class="row"><button class="act primary" data-call="libBookmark">Bookmark page</button>
   <button class="act" data-send="newprivate">Private tab</button></div>
-  <h3>Bookmarks</h3><div id="bookmarkList"></div>
+  <h3 data-i18n="menu.bookmarks">Bookmarks</h3><div id="bookmarkList"></div>
   <div class="row"><button class="act" data-send="lib-bookmarks-export">Export bookmarks</button>
   <button class="act" data-send="lib-bookmarks-import">Import bookmarks</button></div>
   <h3><svg class="ic sm" aria-hidden="true"><use href="#mp-icon-history"/></svg> History</h3><div id="historyList"></div>
@@ -969,7 +969,7 @@ body.a11y-motion *{animation:none!important;transition:none!important;scroll-beh
   <div class="legacyDup">
   <p>Theme, panels, sounds and protection — same on every operating system.</p>
   <div class="row"><button class="act" data-theme-btn="obsidian-gold">Obsidian Gold</button><button class="act" data-theme-btn="brushed-titanium">Brushed Titanium</button><button class="act" data-theme-btn="porcelain-pearl">Porcelain Pearl</button><button class="act" data-theme-btn="emerald-vault">Emerald Vault</button></div><div class="row"><label>Tab layout <select id="tabLayout"><option value="horizontal">Horizontal</option><option value="vertical">Vertical Only</option><option value="hybrid">Hybrid</option></select></label></div>
-  <div class="row"><button class="act" data-send="downloads-open">Download Vault</button>
+  <div class="row"><button class="act" data-send="downloads-open" data-i18n="downloads.title">Download Vault</button>
   <button class="act" data-send="mute"><svg class="ic sm" aria-hidden="true"><use href="#i-sound"/></svg> Sounds</button>
   <button class="act" data-send="downloads-open"><svg class="ic sm" aria-hidden="true"><use href="#mp-icon-download"/></svg> Downloads</button></div>
   <div class="row"><button class="act" data-send="update-filters"><svg class="ic sm" aria-hidden="true"><use href="#mp-icon-shield"/></svg> Filter list</button>
@@ -1024,4 +1024,4 @@ body.a11y-motion *{animation:none!important;transition:none!important;scroll-beh
  <button data-send="update-later">Later</button><button data-send="update-skip">Skip</button></div></div>
 
 
-<script src="ui.js"></script></body></html>
+<script src="i18n.js"></script><script src="ui.js"></script></body></html>

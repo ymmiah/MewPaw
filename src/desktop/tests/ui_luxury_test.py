@@ -146,7 +146,9 @@ for bad in ['g_dock_view','g_sidebar_view','ToggleDock','panel=dock','panel=side
     if bad in main_cc:
         fails.append(f"PAW-02 main.cc still contains removed '{bad}'")
 for req in ['OpenPanel("downloads", 600)','OpenPanel("shield", 360)',
-            'OpenPanel("settings", 1100)','?panel=panel','g_panel_width',
+            # PAW-16: settings is a full tab, not a slide-over panel
+            'IsSettingsRoute','IsExactSettingsUrl','settings.html',
+            '?panel=panel','g_panel_width',
             'g_top_height','d->etag','rangeOk']:
     if req not in main_cc:
         fails.append(f"PAW-02 main.cc missing '{req}'")

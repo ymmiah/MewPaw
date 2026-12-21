@@ -160,7 +160,8 @@ inline bool IsBundledContentFile(const std::string& url,
 #endif
   static const char* kOk[] = {"start.html", "interstitial.html",
                               "agent-demo.html", "fingerprint-test.html",
-                              "leak-test.html", "demo.html"};
+                              "leak-test.html", "demo.html",
+                              "settings.html"};
   for (auto* n : kOk)
     if (name == n) return true;
   return false;
@@ -176,6 +177,44 @@ inline bool AllowContentFileUrl(const std::string& url,
   if (IsBundledContentFile(url, bundled_dir)) return true;
   if (!ext_dir.empty() && PathIsInside(path, ext_dir)) return true;
   return false;
+}
+
+// PAW-16: full-tab settings is recognised only at the exact canonical
+// bundled settings.html path, same rule as the shell (PAW-13 S2).
+inline bool IsExactSettingsUrl(const std::string& url,
+                               const std::string& canonical_settings_path) {
+  return IsExactShellUrl(url, canonical_settings_path);
+}
+
+// mewpaw://settings and mewpaw://settings/<section> are the only
+// settings routes; lookalikes (mewpaw://settings.evil, userinfo,
+// ports, traversal in the section) are refused.
+inline bool IsSettingsRoute(const std::string& url,
+                            std::string* section_out = nullptr) {
+  std::string u = StripQueryHash(url);
+  std::string low = Low(u);
+  const std::string base = "mewpaw://settings";
+  if (low == base || low == base + "/") {
+    if (section_out) *section_out = "";
+    return true;
+  }
+  if (low.rfind(base + "/", 0) != 0) return false;
+  std::string section = Low(u.substr(base.size() + 1));
+  if (section.empty() || section.find('/') != std::string::npos)
+    return false;
+  for (char c : section)
+    if (!((c >= 'a' && c <= 'z') || c == '-')) return false;
+  if (section_out) *section_out = section;
+  return true;
+}
+
+// Bundled locale codes only; anything else falls back to English and
+// can never become a path (no separators, dots or traversal).
+inline bool LocaleCodeAllowed(const std::string& code) {
+  return code == "en" || code == "ur" || code == "bn";
+}
+inline std::string NormalizeLocaleCode(const std::string& code) {
+  return LocaleCodeAllowed(Low(code)) ? Low(code) : "en";
 }
 
 }  // namespace shell

@@ -1,0 +1,130 @@
+<!doctype html><html lang="en" data-theme="obsidian-gold"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file:; style-src 'self' file:; img-src data: file:; font-src data:; connect-src 'self' file:; base-uri 'none'; form-action 'none'">
+<title data-i18n="settings.title">Settings</title>
+<link rel="stylesheet" href="themes/themes.css">
+<link rel="stylesheet" href="settings.css">
+</head><body>
+<svg width="0" height="0" class="defs" aria-hidden="true"><defs>
+<symbol id="mewpaw-vault-paw" viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M32 4l22 8v18c0 14-9 24-22 30C19 54 10 44 10 30V12z"/><path d="M32 10l16 6v14c0 10-6.5 17.5-16 22C22.5 47.5 16 40 16 30V16z" stroke-width="1"/><ellipse cx="32" cy="40" rx="9" ry="7"/><circle cx="20" cy="30" r="3.2"/><circle cx="27" cy="24" r="3.4"/><circle cx="37" cy="24" r="3.4"/><circle cx="44" cy="30" r="3.2"/></symbol>
+</defs></svg>
+<div class="layout">
+ <nav class="side" data-i18n-aria-label="settings.title" aria-label="Settings">
+  <div class="brand"><svg class="emblem" aria-hidden="true"><use href="#mewpaw-vault-paw"/></svg>
+   <div><b data-i18n="settings.title">Settings</b><small data-i18n="settings.subtitle">Same on every OS</small></div></div>
+  <button data-nav="appearance" data-i18n="settings.appearance">Appearance &amp; Theme Sync</button>
+  <button data-nav="privacy" data-i18n="settings.privacy">Privacy &amp; PawShield</button>
+  <button data-nav="downloads" data-i18n="settings.downloads">Downloads &amp; Storage</button>
+  <button data-nav="permissions" data-i18n="settings.permissions">Permissions</button>
+  <button data-nav="security" data-i18n="settings.security">Security &amp; Encrypted DNS</button>
+  <button data-nav="accessibility" data-i18n="settings.accessibility">Accessibility &amp; Smart Listen</button>
+  <button data-nav="shortcuts" data-i18n="settings.shortcuts">Keyboard Shortcuts</button>
+  <button data-nav="extensions" data-i18n="settings.extensions">Extensions</button>
+  <button data-nav="containers" data-i18n="settings.containers">Containers</button>
+  <p class="live" data-i18n="settings.live">Changes apply live and are saved on this device.</p>
+  <p class="live mono">mewpaw://settings</p>
+ </nav>
+ <main>
+  <p id="toast" role="status"></p>
+
+  <section data-section="appearance">
+   <h1 data-i18n="settings.appearance">Appearance &amp; Theme Sync</h1>
+   <div class="row"><span data-i18n="settings.theme">Theme</span>
+    <span class="seg" id="themeSeg">
+     <button data-theme-pick="obsidian-gold">Obsidian Gold</button>
+     <button data-theme-pick="brushed-titanium">Brushed Titanium</button>
+     <button data-theme-pick="porcelain-pearl">Porcelain Pearl</button>
+     <button data-theme-pick="emerald-vault">Emerald Vault</button>
+    </span></div>
+   <div class="row"><label for="localePick" data-i18n="settings.language">Language</label>
+    <select id="localePick" data-i18n-aria-label="settings.language" aria-label="Language">
+     <option value="en">English</option><option value="ur">اردو (RTL)</option><option value="bn">বাংলা</option>
+    </select></div>
+   <div class="row"><span data-i18n="settings.mute">Mute sounds</span>
+    <button class="toggle" id="muteToggle" role="switch" aria-checked="false" data-i18n-aria-label="settings.mute" aria-label="Mute sounds"></button></div>
+  </section>
+
+  <section data-section="privacy" hidden>
+   <h1 data-i18n="settings.privacy">Privacy &amp; PawShield</h1>
+   <div class="row"><span data-i18n="settings.tracking">Tracking protection</span>
+    <button class="toggle" id="trackingToggle" role="switch" aria-checked="true" data-i18n-aria-label="settings.tracking" aria-label="Tracking protection"></button></div>
+   <div class="row"><span data-i18n="settings.fingerprint">Fingerprint level</span>
+    <span class="seg" id="fpSeg">
+     <button data-fp="standard">Standard</button><button data-fp="strong">Strong</button><button data-fp="maximum">Maximum</button>
+    </span></div>
+   <div class="row"><span data-i18n="settings.rejectAll">Silent Reject All cookies</span>
+    <button class="toggle" id="rejectToggle" role="switch" aria-checked="true" data-i18n-aria-label="settings.rejectAll" aria-label="Silent Reject All cookies"></button></div>
+   <div class="row"><span data-i18n="settings.searchEngine">Search engine</span><select id="searchSel" data-i18n-aria-label="settings.searchEngine" aria-label="Search engine"></select></div>
+   <div class="row"><span data-i18n="settings.privateSearch">Private-tab search engine</span><select id="searchPrivateSel" data-i18n-aria-label="settings.privateSearch" aria-label="Private-tab search engine"></select></div>
+   <div class="row"><span data-i18n="settings.suggestions">Web suggestions</span>
+    <button class="toggle" id="suggestToggle" role="switch" aria-checked="false" data-i18n-aria-label="settings.suggestions" aria-label="Web suggestions"></button></div>
+   <div class="row danger"><span data-i18n="settings.clearData">Clear site data</span>
+    <button class="btn dangerBtn" id="clearBtn" data-i18n="settings.clearData">Clear site data</button></div>
+   <div class="confirm" id="clearConfirm" hidden>
+    <p data-i18n="settings.clearConfirm">Clear cookies, storage and history for this site? You will be signed out here.</p>
+    <button class="btn dangerBtn" id="clearYes" data-i18n="settings.confirm">Confirm</button>
+    <button class="btn" id="clearNo" data-i18n="settings.cancel">Cancel</button>
+   </div>
+  </section>
+
+  <section data-section="downloads" hidden>
+   <h1 data-i18n="settings.downloads">Downloads &amp; Storage</h1>
+   <div class="row"><label for="dlSpeed" data-i18n="settings.downloadSpeed">Download speed cap</label>
+    <span><input id="dlSpeed" type="number" min="0" step="64"> KB/s</span></div>
+   <div class="row"><span data-i18n="settings.wifiOnly">Wi-Fi only downloads</span>
+    <button class="toggle" id="wifiToggle" role="switch" aria-checked="false" data-i18n-aria-label="settings.wifiOnly" aria-label="Wi-Fi only downloads"></button></div>
+   <div class="row"><label for="dlParallel" data-i18n="settings.parallel">Parallel downloads</label>
+    <input id="dlParallel" type="number" min="1" max="8" step="1"></div>
+   <div class="row"><span></span><button class="btn primary" id="dlSave" data-i18n="common.save">Save</button></div>
+  </section>
+
+  <section data-section="permissions" hidden>
+   <h1 data-i18n="settings.permissions">Permissions</h1>
+   <div class="row"><span data-i18n="settings.permExpiry">Auto-expiring permissions</span>
+    <span class="seg" id="permSeg">
+     <button data-perm-min="0">Session</button><button data-perm-min="15">15 min</button><button data-perm-min="60">60 min</button>
+    </span></div>
+   <div id="permList"></div>
+  </section>
+
+  <section data-section="security" hidden>
+   <h1 data-i18n="settings.security">Security &amp; Encrypted DNS</h1>
+   <div class="row"><span data-i18n="settings.dohProvider">Encrypted DNS provider</span>
+    <span class="seg" id="dohSeg">
+     <button data-doh-pick="cloudflare">Cloudflare</button><button data-doh-pick="quad9">Quad9</button>
+     <button data-doh-pick="nextdns">NextDNS</button><button data-doh-pick="system">System</button>
+    </span></div>
+   <div class="row"><span data-i18n="settings.dohStrict">Strict encrypted DNS</span>
+    <button class="toggle" id="dohStrictToggle" role="switch" aria-checked="false" data-i18n-aria-label="settings.dohStrict" aria-label="Strict encrypted DNS"></button></div>
+   <div class="row"><label for="dohCustom" data-i18n="settings.dohCustom">Custom DNS-over-HTTPS</label>
+    <span class="grow"><input id="dohCustom" placeholder="https://example.com/dns-query{?dns}" data-i18n-aria-label="settings.dohCustom" aria-label="Custom DNS-over-HTTPS">
+    <button class="btn" id="dohCustomSave" data-i18n="settings.useCustom">Use custom</button></span></div>
+   <p class="note" id="dohStatus"></p>
+   <div class="row"><span data-i18n="settings.jitless">JIT-restricted mode</span>
+    <button class="toggle" id="jitToggle" role="switch" aria-checked="false" data-i18n-aria-label="settings.jitless" aria-label="JIT-restricted mode"></button></div>
+  </section>
+
+  <section data-section="accessibility" hidden>
+   <h1 data-i18n="settings.accessibility">Accessibility &amp; Smart Listen</h1>
+   <p class="note" id="a11yNote"></p>
+   <div class="row"><span>Smart Listen</span><button class="btn" data-send="listen-open">Alt+R</button></div>
+  </section>
+
+  <section data-section="shortcuts" hidden>
+   <h1 data-i18n="settings.shortcuts">Keyboard Shortcuts</h1>
+   <div class="grid" id="shortcutGrid"></div>
+  </section>
+
+  <section data-section="extensions" hidden>
+   <h1 data-i18n="settings.extensions">Extensions</h1>
+   <div id="extList"></div>
+  </section>
+
+  <section data-section="containers" hidden>
+   <h1 data-i18n="settings.containers">Containers</h1>
+   <div id="contList"></div>
+  </section>
+ </main>
+</div>
+<script src="i18n.js"></script>
+<script src="settings.js"></script>
+</body></html>

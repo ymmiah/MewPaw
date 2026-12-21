@@ -183,5 +183,13 @@ inline bool RendererIsShellUrl(const std::string& url) {
   return false;
 }
 
+// PAW-16: the exact bundled settings.html also gets the isolated IPC
+// bridge (cefQuery). Suffix/traversal lookalikes never do.
+inline bool RendererIsSettingsUrl(const std::string& url) {
+  const char* st = getenv("MEWPAW_SETTINGS_PATH");
+  if (st && *st) return shell::IsExactSettingsUrl(url, st);
+  return false;
+}
+
 }  // namespace ipc
 }  // namespace mewpaw
