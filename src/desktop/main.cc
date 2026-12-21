@@ -3995,11 +3995,6 @@ static void VideoAction(const std::string& action, const std::string& arg) {
   }
   Broadcast();
 }
-// Page-side detector + floating button (branded, dismissible).
-static std::string VideoDetectJs() {
-  return mewpaw::ipc::VideoDetectJs();
-}
-
 class ContentDelegate : public CefBrowserViewDelegate {
  public:
   cef_runtime_style_t GetBrowserRuntimeStyle() override { return CEF_RUNTIME_STYLE_ALLOY; }
@@ -4070,9 +4065,6 @@ struct AgentStepTask : CefTask {
 };
 static void AgentSchedule(int ms) {
   CefPostDelayedTask(TID_UI, new AgentStepTask(), ms);
-}
-static std::string AgentReadJs() {
-  return mewpaw::ipc::AgentReadJs();
 }
 struct DomProbeTimeoutTask : CefTask {
   void Execute() override {
