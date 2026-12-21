@@ -139,12 +139,15 @@ int main() {
   CHECK(ExtUpdateVersion("{\"version\":\"9.9\"}") == "9.9",
         "update json version");
 
-  std::string shim = ExtShimJs(store.exts[0], "MEWPAW_X_EXT:",
+  std::string shim = ExtShimJs(store.exts[0], "__mp_ext",
                                "file:///ext/paw-note/");
   CHECK(shim.find("chrome") != std::string::npos &&
         shim.find("storage") != std::string::npos, "shim has storage");
   CHECK(shim.find("hello") != std::string::npos, "shim snapshot");
   CHECK(shim.find("vault") == std::string::npos, "shim no vault");
+  CHECK(shim.find("document.title") == std::string::npos,
+        "shim never uses document.title IPC");
+  CHECK(shim.find("__mp_ext") != std::string::npos, "shim reports via IPC");
 
   printf("extensions %d/%d\n", passed, passed + failed);
   return failed ? 1 : 0;

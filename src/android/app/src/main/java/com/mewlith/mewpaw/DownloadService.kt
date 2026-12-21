@@ -70,7 +70,8 @@ class DownloadService : Service() {
     private fun resolve(intent: Intent?, id: String): DownloadStore.Record? {
         if (id.isNotEmpty()) DownloadStore.load(this, id)?.let { return it }
         val url = intent?.getStringExtra(EXTRA_URL) ?: return null
-        val name = intent.getStringExtra(EXTRA_NAME) ?: "download.bin"
+        val name = DownloadGuard.sanitizeFileName(
+            intent.getStringExtra(EXTRA_NAME) ?: "download.bin")
         val cookie = intent.getStringExtra(EXTRA_COOKIE) ?: ""
         val newId = if (id.isNotEmpty()) id else DownloadStore.newId()
         val rec = DownloadStore.Record(newId, url, name, cookie, status = "queued")
@@ -195,20 +196,41 @@ class DownloadService : Service() {
     }
 
     private fun open(rec: DownloadStore.Record, done: Long, withRange: Boolean = true): HttpURLConnection {
-        val conn = URL(rec.url).openConnection() as HttpURLConnection
-        if (withRange) conn.setRequestProperty("Range", "bytes=$done-")
-        if (rec.etag.isNotEmpty()) conn.setRequestProperty("If-Range", rec.etag)
-        if (rec.cookie.isNotEmpty()) conn.setRequestProperty("Cookie", rec.cookie)
-        conn.connectTimeout = 15000
-        conn.readTimeout = 15000
-        conn.instanceFollowRedirects = true
-        return conn
+        var current = rec.url
+        if (DownloadGuard.downloadUrlBlocked(current)) {
+            throw IllegalStateException("Download refused: private/local address")
+        }
+        var hops = 0
+        while (true) {
+            val conn = URL(current).openConnection() as HttpURLConnection
+            if (withRange) conn.setRequestProperty("Range", "bytes=$done-")
+            if (rec.etag.isNotEmpty()) conn.setRequestProperty("If-Range", rec.etag)
+            if (rec.cookie.isNotEmpty()) conn.setRequestProperty("Cookie", rec.cookie)
+            conn.connectTimeout = 15000
+            conn.readTimeout = 15000
+            conn.instanceFollowRedirects = false
+            val status = conn.responseCode
+            if (!DownloadGuard.isRedirectStatus(status)) return conn
+            val location = conn.getHeaderField("Location") ?: ""
+            conn.disconnect()
+            val next = DownloadGuard.joinRedirect(current, location)
+            hops++
+            if (hops > 8 || next.isEmpty() || DownloadGuard.downloadUrlBlocked(next)) {
+                throw IllegalStateException("Download refused: redirect to private/local address")
+            }
+            current = next
+        }
     }
 
     private fun finishToQuarantine(part: File, rec: DownloadStore.Record) {
         val quarantine = File(filesDir, "quarantine").apply { mkdirs() }
         val destName = DownloadStore.uniqueName(quarantine, rec.name)
-        val dest = File(quarantine, destName)
+        val dest = DownloadGuard.containedFile(quarantine, destName)
+        if (!dest.canonicalFile.toPath().startsWith(quarantine.canonicalFile.toPath())) {
+            DownloadStore.updateProgress(this, rec.id, rec.done, rec.etag, "error")
+            updateNotification(rec.id, "Download refused: filename escaped quarantine")
+            return
+        }
         val digest = MessageDigest.getInstance("SHA-256")
         var head = ByteArray(0)
         part.inputStream().use { input ->

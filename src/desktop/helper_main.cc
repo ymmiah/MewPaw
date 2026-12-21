@@ -1,8 +1,8 @@
 // macOS helper-app entry point. Renderer/GPU/utility processes run
 // from signed helper bundles inside MewPaw.app/Contents/Frameworks so
 // the OS sandbox can confine them. The renderer side mirrors main.cc:
-// only the branded shell page (ui.html) gets the cefQuery bridge;
-// content pages never do.
+// only the exact bundled shell page (ui.html) gets the cefQuery bridge;
+// content pages never do. Internal commands use CefProcessMessage IPC.
 #include <cstdlib>
 #include <string>
 #include "include/cef_app.h"
@@ -15,6 +15,7 @@
 #include "include/wrapper/cef_message_router.h"
 #include "include/cef_command_line.h"
 #include "fingerprint.h"
+#include "ipc_render.h"
 
 class HelperApp : public CefApp, public CefRenderProcessHandler {
  public:
@@ -28,19 +29,17 @@ class HelperApp : public CefApp, public CefRenderProcessHandler {
   void OnContextCreated(CefRefPtr<CefBrowser> browser,
                         CefRefPtr<CefFrame> frame,
                         CefRefPtr<CefV8Context> context) override {
-    std::string u = frame->GetURL().ToString();
-    std::string path = u.rfind("file://",0)==0 ? u.substr(7) : "";
-    auto q = path.find('?'); if (q!=std::string::npos) path=path.substr(0,q);
-    if (path.size()>=8 && path.compare(path.size()-8,8,"/ui.html")==0) {
+    if (mewpaw::ipc::RendererIsShellUrl(frame->GetURL().ToString())) {
       router_->OnContextCreated(browser, frame, context);
       return;
     }
+    mewpaw::ipc::InstallProtect(frame, context);
     if (!fp_init_) {
       fp_init_ = true;
       if (const char* env = getenv("MEWPAW_FP"))
         mewpaw::FpLoadSwitch(env, &fp_, &salt_);
     }
-    std::string host = mewpaw::FpHostOf(u);
+    std::string host = mewpaw::FpHostOf(frame->GetURL().ToString());
     std::string js = mewpaw::FpInjectJs(
         fp_.For(host), mewpaw::FpSeed(host, salt_));
     if (!js.empty()) frame->ExecuteJavaScript(js, frame->GetURL(), 0);
@@ -60,6 +59,7 @@ class HelperApp : public CefApp, public CefRenderProcessHandler {
           &fp_, &salt_);
       return true;
     }
+    if (mewpaw::ipc::HandleRendererCommand(frame, message)) return true;
     return router_->OnProcessMessageReceived(browser, frame, source,
                                               message);
   }

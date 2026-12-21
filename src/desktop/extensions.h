@@ -764,10 +764,10 @@ class ExtStore {
 
 // chrome.* shim injected before content scripts / extension pages.
 // Storage snapshot comes from native; writes go back through the
-// title channel (nonce prefix supplied by caller) so page storage
-// never holds extension data. Deliberately small API surface.
+// isolated renderer IPC reporter (never document.title) so page
+// storage never holds extension data. Deliberately small API surface.
 inline std::string ExtShimJs(const ExtRecord& e,
-                             const std::string& title_prefix,
+                             const std::string& report_fn,
                              const std::string& base_url) {
   std::string store = "{";
   bool first = true;
@@ -782,9 +782,9 @@ inline std::string ExtShimJs(const ExtRecord& e,
       "'])return;window.__mewpawExt=window.__mewpawExt||{};"
       "window.__mewpawExt['" + e.id + "']=1;"
       "const store=" + store + ";"
-      "const report=(op,k,v)=>{try{document.title='" + title_prefix +
-      "'+encodeURIComponent(JSON.stringify({ext:'" + e.id +
-      "',op:op,k:k,v:v}))}catch(e){}};"
+      "const report=(op,k,v)=>{try{" + report_fn +
+      "(encodeURIComponent(JSON.stringify({ext:'" + e.id +
+      "',op:op,k:k,v:v})))}catch(e){}};"
       "const area={get:(keys,cb)=>{let out={};"
       "if(keys==null)out=Object.assign({},store);"
       "else if(typeof keys==='string')out[keys]=store[keys];"

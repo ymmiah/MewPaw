@@ -122,6 +122,11 @@
 #include "../core/student/student.h"
 #include "../core/document/document.h"
 #include "../core/developer/developer.h"
+#include "include/cef_render_handler.h"
+#include "shell_url.h"
+#include "ipc.h"
+#include "ipc_render.h"
+#include "download_guard.h"
 
 static mewpaw::PawShield g_shield;
 static std::string g_start_url;
@@ -268,14 +273,16 @@ static bool g_dom_probe_pending = false;
 static bool g_agent_demo = false, g_agent_demo_started = false;
 static std::string g_agent_cli_task;
 static int g_agent_tab = -1;
-// Per-process title-channel nonce: page JS we inject reports back via
-// document.title; without the nonce any page could forge those
-// messages (fake video/passkey/agent results). Generated at startup,
-// never sent to the model or persisted.
-static std::string g_title_nonce;
-static std::string TitlePrefix(const char* kind) {
-  return "MEWPAW_" + g_title_nonce + "_" + kind + ":";
-}
+// Isolated IPC (PAW-13 S1): content pages never carry a title nonce.
+// Renderer C++ sends CefProcessMessage traffic the page cannot forge.
+static CefRefPtr<CefBrowser> g_dl_browser;
+static std::string g_shell_ui_path;
+static std::string g_bundled_dir;
+static bool g_selftest_dl = false;
+static void SendProbe(CefRefPtr<CefBrowser> b, const std::string& kind,
+                      const std::string& extra = "");
+static void HandleContentIpc(CefRefPtr<CefBrowser> b, const std::string& kind,
+                             const std::string& payload);
 // Vault lock policy state (persisted failures/lockout in settings).
 static int64_t g_vault_unlocked_at = 0, g_vault_last_activity = 0;
 static int g_vault_failures = 0;
@@ -303,7 +310,63 @@ static CefRefPtr<CefRequestContext> IsolatedContext() {
   }
   return g_isolated_ctx;
 }
+
+class DlHopGuard : public CefResourceRequestHandler {
+ public:
+  ReturnValue OnBeforeResourceLoad(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>,
+                                   CefRefPtr<CefRequest> req,
+                                   CefRefPtr<CefCallback>) override {
+    std::string url = req->GetURL().ToString();
+    if (url.rfind("http://", 0) != 0 && url.rfind("https://", 0) != 0)
+      return RV_CONTINUE;
+    if (!g_selftest_dl && mewpaw::DownloadUrlBlocked(url, true))
+      return RV_CANCEL;
+    return RV_CONTINUE;
+  }
+  void OnResourceRedirect(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>,
+                          CefRefPtr<CefRequest>, CefRefPtr<CefResponse>,
+                          CefString& new_url) override {
+    std::string next = new_url.ToString();
+    if (!g_selftest_dl && mewpaw::DownloadUrlBlocked(next, true))
+      new_url = "about:blank";
+  }
+  IMPLEMENT_REFCOUNTING(DlHopGuard);
+};
+
+class DlFetchClient : public CefClient, public CefRenderHandler,
+                      public CefRequestHandler, public CefLifeSpanHandler {
+ public:
+  CefRefPtr<CefRenderHandler> GetRenderHandler() override { return this; }
+  CefRefPtr<CefRequestHandler> GetRequestHandler() override { return this; }
+  CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler() override { return this; }
+  void GetViewRect(CefRefPtr<CefBrowser>, CefRect& rect) override {
+    rect = CefRect(0, 0, 8, 8);
+  }
+  void OnPaint(CefRefPtr<CefBrowser>, PaintElementType, const RectList&,
+               const void*, int, int) override {}
+  void OnAfterCreated(CefRefPtr<CefBrowser> browser) override {
+    g_dl_browser = browser;
+  }
+  CefRefPtr<CefResourceRequestHandler> GetResourceRequestHandler(
+      CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, CefRefPtr<CefRequest>, bool,
+      bool, const CefString&, bool&) override {
+    return new DlHopGuard();
+  }
+  IMPLEMENT_REFCOUNTING(DlFetchClient);
+};
+
+static void EnsureDownloadBrowser() {
+  if (g_dl_browser) return;
+  CefWindowInfo info;
+  info.SetAsWindowless(0);
+  CefBrowserSettings settings;
+  CefRefPtr<DlFetchClient> client = new DlFetchClient();
+  CefBrowserHost::CreateBrowser(info, client, "about:blank", settings, nullptr,
+                                IsolatedContext());
+}
+
 static bool IsAgentBrowserId(int id);
+static std::string ExtDir();
 
 static bool FileExists(const std::string& p) { std::ifstream f(p); return f.good(); }
 static std::string ExeDir() {
@@ -549,10 +612,15 @@ static std::string JsString(const std::string& v){
   else o+=(char)c;}
  return o+"\"";}
 static bool IsShellUrl(const std::string& u){
- if(u.rfind("file://",0)!=0)return false;
- std::string path=u.substr(7); auto q=path.find('?'); if(q!=std::string::npos)path=path.substr(0,q);
- auto h=path.find('#'); if(h!=std::string::npos)path=path.substr(0,h);
- return path.size()>=8 && path.compare(path.size()-8,8,"/ui.html")==0;}
+  if (!g_shell_ui_path.empty())
+    return mewpaw::shell::IsExactShellUrl(u, g_shell_ui_path);
+  if (const char* ui = getenv("MEWPAW_UI_PATH"))
+    return mewpaw::shell::IsExactShellUrl(u, ui);
+  return false;
+}
+static bool AllowContentFileUrl(const std::string& u) {
+  return mewpaw::shell::AllowContentFileUrl(u, g_bundled_dir, ExtDir());
+}
 static bool IsInterstitialUrl(const std::string& u){
  if(u.rfind("file://",0)!=0)return false;
  std::string path=u.substr(7); auto q=path.find('?'); if(q!=std::string::npos)path=path.substr(0,q);
@@ -1090,7 +1158,6 @@ struct RecentPost {
 static std::map<int, RecentPost> g_recent_post;  // browser id -> last POST
 static int g_dl_seq = 0;
 static std::string g_dl_msg;
-static bool g_selftest_dl = false;
 struct VideoState {
   std::string host, url, kind, msg;    // kind hls|dash|file
   bool is_protected = false, fetched = false;
@@ -1504,8 +1571,9 @@ static void DocAction(const std::string& action,const std::string& arg){
   } else if(action=="doc-file"){
     if(!mewpaw::doc::Supported(arg)){ g_doc_msg="Unsupported document type."; return; }
     g_doc.name=arg; g_doc.format=mewpaw::doc::FormatOf(arg); g_doc.pages=1;
-    g_print.pages={1}; AddTab(arg.rfind("file:",0)==0?arg:("file://"+arg));
-    g_doc_msg="Opened locally in a tab: "+g_doc.format;
+    g_print.pages={1};
+    g_doc_msg="Local document noted ("+g_doc.format+
+              "). Content tabs cannot open arbitrary file:// pages.";
   } else if(action=="doc-pages"){ g_doc.pages=std::max(1,atoi(arg.c_str()));
     g_print.pages=mewpaw::doc::ParsePages("",g_doc.pages);
   } else if(action=="doc-annotate"){
@@ -1919,15 +1987,8 @@ static void RunTool(const std::string& arg) {
     SetTool("Network inspector (request log)", o.str());
   } else if (arg == "eyedropper") {
     // Real sampling: system eyedropper if the page offers it, else the
-    // next click's element colours. Result returns via document.title.
-    b->GetMainFrame()->ExecuteJavaScript(
-        "(async()=>{try{if(window.EyeDropper){const r=await new EyeDropper().open();"
-        "document.title=" + JsString(TitlePrefix("COLOR")) + "+r.sRGBHex;return;}}catch(e){}"
-        "const h=e=>{e.preventDefault();const cs=getComputedStyle(e.target);"
-        "document.title=" + JsString(TitlePrefix("COLOR")) + "+cs.backgroundColor+' / text '+cs.color;"
-        "removeEventListener('click',h,true)};"
-        "addEventListener('click',h,true);})();",
-        b->GetMainFrame()->GetURL(), 0);
+    // next click's element colours. Result returns via isolated IPC.
+    SendProbe(b, "COLOR");
     if (g_selftest)  // synthetic click so the sampling path is exercised
       b->GetMainFrame()->ExecuteJavaScript(
           "setTimeout(()=>document.elementFromPoint(120,120)"
@@ -2436,16 +2497,7 @@ static void VaultAction(const std::string& action, const std::string& arg) {
 static void ProbePasskeys() {
   auto b = ActiveBrowser();
   if (!b) { g_passkey_status = "No active page."; return; }
-  b->GetMainFrame()->ExecuteJavaScript(
-      "(async()=>{let r={webauthn:!!window.PublicKeyCredential};"
-      "try{r.platform=await PublicKeyCredential."
-      "isUserVerifyingPlatformAuthenticatorAvailable()}catch(e){r.platform=false}"
-      "try{r.conditional=await PublicKeyCredential."
-      "isConditionalMediationAvailable()}catch(e){r.conditional=false}"
-      "try{if(PublicKeyCredential.getClientCapabilities)"
-      "r.caps=await PublicKeyCredential.getClientCapabilities()}catch(e){}"
-      "document.title=" + JsString(TitlePrefix("PASSKEY")) + "+JSON.stringify(r)})();",
-      b->GetMainFrame()->GetURL(), 0);
+  SendProbe(b, "PASSKEY");
   g_passkey_status = "Checking this device for passkey support...";
 }
 struct UpdateFetch : CefURLRequestClient {
@@ -3016,6 +3068,17 @@ struct SegFetch : CefURLRequestClient {
       return;
     }
     int status = r->GetResponse() ? r->GetResponse()->GetStatus() : 0;
+    {
+      std::string final_url = r->GetRequest() ? r->GetRequest()->GetURL().ToString() : "";
+      if (!g_selftest_dl && !final_url.empty() &&
+          mewpaw::DownloadUrlBlocked(final_url, true)) {
+        d->status = "error";
+        d->error = "Download refused: redirected to a private/local address.";
+        PlaySoundFile("mewpaw-security-alert.wav");
+        SaveDownloads(); Broadcast(); MaybeStartQueue();
+        return;
+      }
+    }
     if (probe) {
       if (d->status != "downloading") return;
       CefResponse::HeaderMap h;
@@ -3219,6 +3282,13 @@ struct SegFetch : CefURLRequestClient {
 };
 static void FetchRange(DlItem& d, size_t seg, const std::string& url,
                        int64_t from, int64_t to, bool probe = false) {
+  if (!g_selftest_dl && mewpaw::DownloadUrlBlocked(url, true)) {
+    d.status = "error";
+    d.error = "Download refused: private/local address after redirect check.";
+    PlaySoundFile("mewpaw-security-alert.wav");
+    SaveDownloads(); Broadcast();
+    return;
+  }
   auto req = CefRequest::Create();
   req->SetURL(url); req->SetMethod("GET");
   CefRequest::HeaderMap headers;
@@ -3246,7 +3316,10 @@ static void FetchRange(DlItem& d, size_t seg, const std::string& url,
   CefRefPtr<CefRequestContext> ctx =
       d.container.empty() ? IsolatedContext()
                           : ContainerContext(d.container);
-  client->req = CefURLRequest::Create(req, client, ctx);
+  if (g_dl_browser && g_dl_browser->GetMainFrame())
+    client->req = g_dl_browser->GetMainFrame()->CreateURLRequest(req, client);
+  else
+    client->req = CefURLRequest::Create(req, client, ctx);
   g_dl_requests[d.id + ":" + std::to_string(seg) + (probe ? "p" : "")] =
       client->req;
   if (!probe && seg < d.segments.size()) {
@@ -3409,7 +3482,7 @@ static std::string AddDownload(const std::string& url,
                                const std::string& container = "",
                                const std::string& page_url = "") {
   if (url.rfind("https://",0)!=0 && url.rfind("http://",0)!=0) { g_dl_msg="Download refused: only http/https addresses."; Broadcast(); return ""; }
-  if (mewpaw::UrlHostIsPrivate(url) && !g_selftest_dl) {
+  if (!g_selftest_dl && mewpaw::DownloadUrlBlocked(url, true)) {
     g_dl_msg = "Download refused: private/local address (" +
                mewpaw::UrlRealHost(url) + ").";
     PlaySoundFile("mewpaw-security-alert.wav");
@@ -3417,7 +3490,7 @@ static std::string AddDownload(const std::string& url,
   }
   for (auto& su : seg_urls)
     if ((su.rfind("https://",0)!=0 && su.rfind("http://",0)!=0) ||
-        (mewpaw::UrlHostIsPrivate(su) && !g_selftest_dl)) {
+        (!g_selftest_dl && mewpaw::DownloadUrlBlocked(su, true))) {
       g_dl_msg = "Download refused: a segment address is private/local or not http/https.";
       PlaySoundFile("mewpaw-security-alert.wav");
       Broadcast(); return "";
@@ -3621,20 +3694,7 @@ static void DownloadAction(const std::string& action,
     auto b = ActiveBrowser();
     if (!b) { g_dl_msg = "No active page to grab from."; }
     else {
-      std::string js =
-          "(function(){try{var h=document.documentElement.innerHTML"
-          ".toLowerCase();if(h.indexOf('widevine')>=0||"
-          "h.indexOf('fairplay')>=0||h.indexOf('contentprotection')>=0)"
-          "{document.title=" + JsString(TitlePrefix("GRAB")) +
-          "+'PROTECTED';return;}"
-          "var out=[];var seen={};"
-          "document.querySelectorAll('a[href],source[src],video[src],"
-          "audio[src]').forEach(function(el){var u=el.href||el.src;"
-          "if(u&&!seen[u]){seen[u]=1;out.push(u)}});"
-          "document.title=" + JsString(TitlePrefix("GRAB")) +
-          "+encodeURIComponent(out.join('\\n'));}catch(e){}})();";
-      b->GetMainFrame()->ExecuteJavaScript(
-          js, b->GetMainFrame()->GetURL(), 0);
+      SendProbe(b, "GRAB");
       g_dl_msg = "Scanning page for direct downloadable files...";
     }
   } else if (action == "dl-grab" && !f.empty()) {
@@ -3857,14 +3917,17 @@ struct PlaylistFetch : CefURLRequestClient {
 };
 static void FetchPlaylist(const std::string& url, int variant_index) {
   if ((url.rfind("https://",0)!=0 && url.rfind("http://",0)!=0) ||
-      (mewpaw::UrlHostIsPrivate(url) && !g_selftest_dl)) {
+      (!g_selftest_dl && mewpaw::DownloadUrlBlocked(url, true))) {
     g_video.msg = "Video fetch refused: private/local address.";
     PlaySoundFile("mewpaw-security-alert.wav");
     Broadcast(); return;
   }
   auto req = CefRequest::Create();
   req->SetURL(url); req->SetMethod("GET");
-  CefURLRequest::Create(req, new PlaylistFetch(url, variant_index), IsolatedContext());
+  if (g_dl_browser && g_dl_browser->GetMainFrame())
+    g_dl_browser->GetMainFrame()->CreateURLRequest(req, new PlaylistFetch(url, variant_index));
+  else
+    CefURLRequest::Create(req, new PlaylistFetch(url, variant_index), IsolatedContext());
 }
 static void VideoFound(const std::string& url, bool page_protected) {
   if ((url.rfind("https://",0)!=0 && url.rfind("http://",0)!=0) ||
@@ -3934,31 +3997,7 @@ static void VideoAction(const std::string& action, const std::string& arg) {
 }
 // Page-side detector + floating button (branded, dismissible).
 static std::string VideoDetectJs() {
-  std::string vp = JsString(TitlePrefix("VIDEO"));
-  std::string vd = JsString(TitlePrefix("VIDEODL"));
-  return
-    "(()=>{if(window.__mewpawVideo)return;window.__mewpawVideo=1;"
-    "let prot=false;"
-    "document.addEventListener('encrypted',()=>{prot=true;report()},true);"
-    "const report=()=>{let urls=[];"
-    "document.querySelectorAll('video,video source').forEach(v=>{"
-    "const u=v.currentSrc||v.src;if(u&&!u.startsWith('blob:'))urls.push(u);"
-    "if(v.mediaKeys)prot=true});"
-    "try{performance.getEntriesByType('resource').forEach(r=>{"
-    "if(/\\.(m3u8|mpd)(\\?|$)/i.test(r.name))urls.push(r.name)})}catch(e){}"
-    "const u=urls.find(x=>/\\.(m3u8|mpd)(\\?|$)/i.test(x))||urls[0];"
-    "if(!u)return;"
-    "document.title="+vp+"+(prot?'1':'0')+'|'+encodeURIComponent(u);"
-    "if(!document.getElementById('mewpaw-dl')){"
-    "const b=document.createElement('button');b.id='mewpaw-dl';"
-    "b.textContent='\\u2B07 Download video';"
-    "b.style.cssText='position:fixed;right:18px;bottom:18px;z-index:2147483647;"
-    "background:#8B5CF6;color:#fff;border:0;border-radius:999px;"
-    "padding:11px 18px;font:700 14px system-ui;cursor:pointer;"
-    "box-shadow:0 10px 30px rgba(0,0,0,.4)';"
-    "b.onclick=()=>{document.title="+vd+"+encodeURIComponent(u)};"
-    "document.body.appendChild(b)}};"
-    "setTimeout(report,800);setTimeout(report,2500);})();";
+  return mewpaw::ipc::VideoDetectJs();
 }
 
 class ContentDelegate : public CefBrowserViewDelegate {
@@ -4033,24 +4072,7 @@ static void AgentSchedule(int ms) {
   CefPostDelayedTask(TID_UI, new AgentStepTask(), ms);
 }
 static std::string AgentReadJs() {
-  return "(function(){var els=[];"
-    "document.querySelectorAll('a,button,input,select,textarea,[role=button]')"
-    ".forEach(function(e,i){if(i>60)return;"
-    "var r=e.getBoundingClientRect();"
-    "els.push({tag:e.tagName.toLowerCase(),type:e.type||'',"
-    "label:(e.innerText||e.getAttribute('aria-label')||e.placeholder||'')"
-    ".trim().slice(0,80),id:e.id||'',"
-    "visible:r.width>0&&r.height>0})});"
-    "var hidden=[];document.querySelectorAll('*').forEach(function(e){"
-    "var cs=getComputedStyle(e);"
-    "if((cs.display==='none'||cs.visibility==='hidden'||cs.opacity==='0')"
-    "&&e.children.length===0&&e.textContent.trim())"
-    "hidden.push(e.textContent.trim().slice(0,200))});"
-    "var out={title:document.title,url:location.href,"
-    "text:(document.body?document.body.innerText:'').slice(0,4000),"
-    "elements:els,hidden:hidden.slice(0,10)};"
-    "document.title=" + JsString(TitlePrefix("AGENT")) + "+encodeURIComponent(JSON.stringify(out));"
-    "})();";
+  return mewpaw::ipc::AgentReadJs();
 }
 struct DomProbeTimeoutTask : CefTask {
   void Execute() override {
@@ -4107,18 +4129,7 @@ static bool ExecuteAgentCall(const mewpaw::AgentCall& c, bool approved) {
   // Probe first; execution happens from the title-channel reply.
   if (!approved && b && (c.tool == "click" || c.tool == "type")) {
     g_dom_probe_call = c; g_dom_probe_pending = true;
-    std::string js =
-        "(function(){var s=" + JsString(c.target) + ";"
-        "var e=document.querySelector(s);"
-        "if(!e){var all=document.querySelectorAll('a,button,[role=button],input,select,textarea');"
-        "for(var i=0;i<all.length;i++)if(((all[i].innerText||all[i].value||'')+'')"
-        ".toLowerCase().indexOf(s.toLowerCase())>=0){e=all[i];break}}"
-        "var o=e?{found:true,tag:e.tagName.toLowerCase(),type:e.type||'',"
-        "label:((e.innerText||e.value||e.getAttribute('aria-label')||e.placeholder||'')+'').trim().slice(0,120),"
-        "form:e.form?(e.form.action||''):'' ,ac:e.getAttribute('autocomplete')||''}:{found:false};"
-        "document.title=" + JsString(TitlePrefix("AGENTDOM")) +
-        "+encodeURIComponent(JSON.stringify(o));})();";
-    b->GetMainFrame()->ExecuteJavaScript(js, b->GetMainFrame()->GetURL(), 0);
+    SendProbe(b, "AGENTDOM", JsString(c.target));
     CefPostDelayedTask(TID_UI, new DomProbeTimeoutTask(), 1500);
     Broadcast();
     return true;
@@ -4134,21 +4145,11 @@ static bool ExecuteAgentCall(const mewpaw::AgentCall& c, bool approved) {
     g_agent_msg = "No agent sandbox tab yet - navigate first.";
     AgentSchedule(300);
   } else if (c.tool == "read_page") {
-    b->GetMainFrame()->ExecuteJavaScript(AgentReadJs(),
-                                         b->GetMainFrame()->GetURL(), 0);
-    AgentSchedule(1200);  // title channel reports back; fallback timer
+    SendProbe(b, "AGENT");
+    AgentSchedule(1200);  // isolated IPC reports back; fallback timer
   } else if (c.tool == "click" || c.tool == "submit" || c.tool == "pay" ||
              c.tool == "send" || c.tool == "delete") {
-    std::string js =
-        "(function(){var s=" + JsString(c.target) + ";"
-        "var e=document.querySelector(s);"
-        "if(!e){var all=document.querySelectorAll('a,button,[role=button]');"
-        "for(var i=0;i<all.length;i++)if((all[i].innerText||'')"
-        ".toLowerCase().indexOf(s.toLowerCase())>=0){e=all[i];break}}"
-        "if(e){e.scrollIntoView();e.click();"
-        "document.title=" + JsString(TitlePrefix("AGENTCLICK") + "ok") + "}"
-        "else document.title=" + JsString(TitlePrefix("AGENTCLICK") + "not-found") + "})();";
-    b->GetMainFrame()->ExecuteJavaScript(js, b->GetMainFrame()->GetURL(), 0);
+    SendProbe(b, "AGENTCLICK", JsString(c.target));
     AgentSchedule(900);
   } else if (c.tool == "type" || c.tool == "upload") {
     std::string js =
@@ -5364,6 +5365,249 @@ class ResourceHandler : public CefResourceRequestHandler {
   std::string top_;
 };
 
+static void SendProbe(CefRefPtr<CefBrowser> b, const std::string& kind,
+                      const std::string& extra) {
+  if (!b || !b->GetMainFrame()) return;
+  CefRefPtr<CefProcessMessage> msg =
+      CefProcessMessage::Create(mewpaw::ipc::kRendererMessage);
+  msg->GetArgumentList()->SetString(0, kind);
+  msg->GetArgumentList()->SetString(1, extra);
+  b->GetMainFrame()->SendProcessMessage(PID_RENDERER, msg);
+}
+
+static void HandleContentIpc(CefRefPtr<CefBrowser> b, const std::string& kind,
+                             const std::string& payload) {
+  if (!b) return;
+  mewpaw::ipc::Sender sender;
+  sender.from_renderer = true;
+  sender.main_frame = true;
+  sender.shell_browser = g_shell_ids.count(b->GetIdentifier()) > 0;
+  sender.agent_browser = IsAgentBrowserId(b->GetIdentifier());
+  if (!mewpaw::ipc::AcceptContentIpc(sender, kind, payload)) return;
+
+  if (kind == "AGENT") {
+    if (g_agent_tab < 0 || g_agent_tab >= (int)g_tabs.size() ||
+        !g_tabs[g_agent_tab].view->GetBrowser() ||
+        g_tabs[g_agent_tab].view->GetBrowser()->GetIdentifier() !=
+            b->GetIdentifier())
+      return;
+    g_agent_page = UrlDecode(payload);
+    auto findings = mewpaw::AgentInjectionScan(g_agent_page);
+    std::string fl;
+    for (size_t i = 0; i < findings.size(); i++) {
+      if (i) fl += "; ";
+      fl += findings[i];
+    }
+    AgentAudit("read_page", ActiveHost(), findings.empty() ? "allow" : "warn",
+               findings.empty() ? "Page read as data; no injection signs."
+                                : "Injection signs: " + fl);
+    g_agent_msg = findings.empty()
+        ? "Page read as data (not instructions). No injection signs."
+        : "Warning: prompt-injection signs on this page: " + fl +
+              ". Content treated as data only.";
+    if (!findings.empty()) PlaySoundFile("mewpaw-security-alert.wav");
+    printf("AGENT read bytes=%d findings=%d\n",
+           (int)g_agent_page.size(), (int)findings.size());
+    fflush(stdout);
+    Broadcast();
+    return;
+  }
+  if (kind == "AGENTDOM") {
+    if (!g_dom_probe_pending) return;
+    g_dom_probe_pending = false;
+    std::string j = UrlDecode(payload);
+    auto field = [&](const char* k) { return mewpaw::JsonField(j, k); };
+    bool found = j.find("\"found\":true") != std::string::npos;
+    auto call = g_dom_probe_call;
+    if (!found) {
+      AgentAudit(call.tool, call.target, "deny",
+                 "DOM probe: element not found, nothing executed.");
+      g_agent_msg = "AutoMoto target not found on page - nothing ran.";
+      AgentSchedule(200); Broadcast(); return;
+    }
+    if (mewpaw::DomLooksConsequential(field("tag"), field("type"),
+                                       field("label"), field("form"),
+                                       field("ac"))) {
+      g_pending_call = call; g_pending_approval = true;
+      AgentAudit(call.tool, call.target, "approval-pending",
+                 "DOM-resolved consequential element: " + field("tag") +
+                 "/" + field("type") + " '" + field("label") + "'");
+      g_agent_status = "Waiting for your approval";
+      g_agent_msg = "AutoMoto wants to " + call.tool + " '" +
+                    field("label") + "' (" + field("tag") + "/" +
+                    field("type") + ") - nothing has run.";
+      PlaySoundFile("mewpaw-security-alert.wav");
+      Broadcast(); return;
+    }
+    ExecuteAgentCall(call, true);
+    return;
+  }
+  if (kind == "AGENTCLICK") {
+    printf("AGENT click %s\n", payload.c_str());
+    fflush(stdout);
+    return;
+  }
+  if (kind == "GRAB") {
+    if (payload == "PROTECTED") {
+      g_dl_msg = "This page declares protected content - "
+                 "nothing was grabbed.";
+      PlaySoundFile("mewpaw-security-alert.wav");
+      Broadcast();
+      return;
+    }
+    std::string joined = UrlDecode(payload);
+    int added = 0;
+    size_t pos = 0;
+    while (pos < joined.size()) {
+      size_t nl = joined.find('\n', pos);
+      std::string u = joined.substr(
+          pos, nl == std::string::npos ? std::string::npos : nl - pos);
+      pos = nl == std::string::npos ? joined.size() : nl + 1;
+      if (u.empty() || !mewpaw::dl::IsGrabbableUrl(u)) continue;
+      std::string container;
+      for (auto& tab : g_tabs)
+        if (tab.view && tab.view->GetBrowser() &&
+            tab.view->GetBrowser()->GetIdentifier() == b->GetIdentifier())
+          container = tab.container;
+      if (!AddDownload(u, "", {}, container).empty()) added++;
+    }
+    g_dl_msg = added ? "Grabbed " + std::to_string(added) +
+                           " file(s) from this page."
+                     : "No direct downloadable files found on this page.";
+    OpenPanel("downloads", 600);
+    Broadcast();
+    return;
+  }
+  if (kind == "PASSKEY") {
+    bool platform = payload.find("\"platform\":true") != std::string::npos;
+    bool webauthn = payload.find("\"webauthn\":true") != std::string::npos;
+    g_passkey_status = !webauthn
+        ? "Passkeys: not offered by this page/engine context."
+        : platform
+            ? "Passkeys: supported here, and this device has a platform "
+              "authenticator (fingerprint/face/PIN). Sites create and use "
+              "passkeys through their own sign-in prompt; the private key "
+              "stays with the device, never in MewPaw or the vault."
+            : "Passkeys: WebAuthn offered, but no platform authenticator "
+              "detected on this device - a security key or phone may "
+              "still work through the site prompt.";
+    printf("PASSKEY probe %s\n", payload.c_str()); fflush(stdout);
+    Broadcast();
+    return;
+  }
+  if (kind == "VIDEO") {
+    bool prot = payload.rfind("1|", 0) == 0;
+    VideoFound(UrlDecode(payload.size() >= 2 ? payload.substr(2) : payload),
+               prot);
+    return;
+  }
+  if (kind == "VIDEODL") {
+    VideoFound(UrlDecode(payload), false);
+    OpenPanel("downloads", 600);
+    g_scroll_to = "downloadVault";
+    if (g_window) g_window->Layout();
+    Broadcast();
+    return;
+  }
+  if (kind == "LINK") {
+    std::string u = UrlDecode(payload);
+    g_link_label = u.empty() ? "" : mewpaw::pro::InspectLink(u).label;
+    Broadcast();
+    return;
+  }
+  if (kind == "CLIP") {
+    g_toast = "Clipboard guard: this page changed what you copied. Paste carefully.";
+    g_pro_msg = g_toast; PlaySoundFile("mewpaw-security-alert.wav");
+    Broadcast();
+    return;
+  }
+  if (kind == "COOKIE") {
+    g_cookie_rejected++;
+    g_pro_msg = "Cookie banner rejected silently (" +
+                std::to_string(g_cookie_rejected) + " this session).";
+    Broadcast();
+    return;
+  }
+  if (kind == "SLEEP") {
+    std::string j = UrlDecode(payload);
+    for (size_t i = 0; i < g_tabs.size(); i++)
+      if (g_tabs[i].view && g_tabs[i].view->GetBrowser() &&
+          g_tabs[i].view->GetBrowser()->GetIdentifier() == b->GetIdentifier()) {
+        if (j.find("\"audio\":1") != std::string::npos) {
+          g_tabs[i].audio = true;
+          g_perf_msg = "Kept awake: a tab is playing audio.";
+        } else {
+          g_tabs[i].saved_state = j;
+          SleepTabNow((int)i);
+        }
+        break;
+      }
+    Broadcast();
+    return;
+  }
+  if (kind == "SHRED") {
+    printf("SHRED-DEMO %s\n", payload.c_str()); fflush(stdout);
+    if (payload.rfind("set:", 0) == 0) {
+      g_shred_demo_stage = 2;
+      AddTabInContainer(g_shred_demo_url, "work");
+    } else if (payload.rfind("work:", 0) == 0) {
+      g_shred_demo_stage = 3;
+      for (size_t i = 0; i < g_tabs.size(); i++)
+        if (g_tabs[i].container == "banking") ShowTab((int)i);
+      ContainerAction("shred-site", "");
+      ContainerAction("shred-confirm", "");
+    } else if (payload.rfind("after:", 0) == 0) {
+      bool gone = payload.find("mewpaw_shred") == std::string::npos;
+      printf("SHRED-DEMO proof cookies+storage %s\n",
+             gone ? "GONE" : "STILL PRESENT");
+      fflush(stdout);
+      CefPostDelayedTask(TID_UI, new FuncTask([]() {
+        if (g_window) g_window->Close(); else CefQuitMessageLoop();
+      }), 1200);
+    }
+    return;
+  }
+  if (kind == "EXT") {
+    std::string j = UrlDecode(payload);
+    mewpaw::ExtJson v;
+    if (mewpaw::ExtParseJson(j, &v)) {
+      auto* e = g_ext.Find(v.Str("ext"));
+      std::string op = v.Str("op"), key = v.Str("k");
+      const mewpaw::ExtJson* val = v.Get("v");
+      if (e && e->enabled && !key.empty() && key.size() < 200) {
+        if (op == "remove") e->storage.erase(key);
+        else if (op == "set" && val) {
+          std::string raw;
+          if (val->type == mewpaw::ExtJson::StrT)
+            raw = "\"" + mewpaw::ExtJsonEscape(val->s) + "\"";
+          else if (val->type == mewpaw::ExtJson::Num) {
+            char buf[40];
+            snprintf(buf, 40, "%g", val->num);
+            raw = buf;
+          } else if (val->type == mewpaw::ExtJson::Bool)
+            raw = val->b ? "true" : "false";
+          else if (val->type == mewpaw::ExtJson::Null) raw = "null";
+          else raw = "\"\"";
+          if (raw.size() < 65536 && e->storage.size() < 1000) {
+            e->storage[key] = raw;
+            SaveExtensions();
+            printf("EXTENSIONS storage %s %s\n", e->name.c_str(),
+                   key.c_str());
+            fflush(stdout);
+          }
+        }
+      }
+    }
+    return;
+  }
+  if (kind == "COLOR") {
+    g_toast = "Eyedropper sampled: " + payload;
+    SetTool("Eyedropper", "Sampled colour:\n" + payload +
+                              "\nTap Eyedropper again to sample another.");
+    printf("EYEDROPPER %s\n", payload.c_str()); fflush(stdout);
+  }
+}
+
 class Client : public CefClient, public CefLifeSpanHandler,
                public CefLoadHandler, public CefDisplayHandler,
                public CefKeyboardHandler, public CefRequestHandler,
@@ -5885,6 +6129,13 @@ class Client : public CefClient, public CefLifeSpanHandler,
   bool OnProcessMessageReceived(CefRefPtr<CefBrowser> browser,
       CefRefPtr<CefFrame> frame, CefProcessId source,
       CefRefPtr<CefProcessMessage> message) override {
+    if (message && message->GetName() == mewpaw::ipc::kBrowserMessage) {
+      if (source != PID_RENDERER || !frame || !frame->IsMain()) return true;
+      std::string kind = message->GetArgumentList()->GetString(0).ToString();
+      std::string payload = message->GetArgumentList()->GetString(1).ToString();
+      HandleContentIpc(browser, kind, payload);
+      return true;
+    }
     return g_router && g_router->OnProcessMessageReceived(browser, frame, source, message);
   }
   bool OnBeforeBrowse(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame,
@@ -5922,6 +6173,15 @@ class Client : public CefClient, public CefLifeSpanHandler,
       return true;
     }
     if (url.rfind("http://", 0) != 0 && url.rfind("https://", 0) != 0) {
+      // PAW-13 S2: only allowlisted bundled/extension file:// pages
+      // may load in content tabs. Arbitrary local files are refused.
+      if (url.rfind("file://", 0) == 0) {
+        if (AllowContentFileUrl(url)) return false;
+        g_toast = "Blocked local file navigation.";
+        PlaySoundFile("mewpaw-security-alert.wav");
+        Broadcast();
+        return true;
+      }
       // External protocol handlers need explicit confirmation
       // (PAW-05): only our own pages, extensions and blob: pass;
       // ms-msdt:, search-ms:, javascript: and friends are refused.
@@ -5946,7 +6206,7 @@ class Client : public CefClient, public CefLifeSpanHandler,
         return true;
       }
       bool own_page =
-          url.rfind("file://", 0) == 0 || url == "about:blank" ||
+          url == "about:blank" ||
           url.rfind("chrome-extension://", 0) == 0 ||
           url.rfind("blob:", 0) == 0;
       if (!own_page &&
@@ -6066,242 +6326,17 @@ class Client : public CefClient, public CefLifeSpanHandler,
       Broadcast();
       return;
     }
-    if (t.rfind(TitlePrefix("AGENT"), 0) == 0) {
-      if (g_agent_tab<0||g_agent_tab>=(int)g_tabs.size()||!g_tabs[g_agent_tab].view->GetBrowser()||g_tabs[g_agent_tab].view->GetBrowser()->GetIdentifier()!=b->GetIdentifier()) return;
-      g_agent_page = UrlDecode(t.substr(TitlePrefix("AGENT").size()));
-      auto findings = mewpaw::AgentInjectionScan(g_agent_page);
-      std::string fl;
-      for (size_t i = 0; i < findings.size(); i++) {
-        if (i) fl += "; ";
-        fl += findings[i];
-      }
-      AgentAudit("read_page", ActiveHost(), findings.empty() ? "allow" : "warn",
-                 findings.empty() ? "Page read as data; no injection signs."
-                                  : "Injection signs: " + fl);
-      g_agent_msg = findings.empty()
-          ? "Page read as data (not instructions). No injection signs."
-          : "Warning: prompt-injection signs on this page: " + fl +
-                ". Content treated as data only.";
-      if (!findings.empty()) PlaySoundFile("mewpaw-security-alert.wav");
-      printf("AGENT read bytes=%d findings=%d\n",
-             (int)g_agent_page.size(), (int)findings.size());
-      fflush(stdout);
-      Broadcast();
-      return;
-    }
-    if (t.rfind(TitlePrefix("AGENTDOM"), 0) == 0) {
-      if (!IsAgentBrowserId(b->GetIdentifier()) || !g_dom_probe_pending)
-        return;
-      g_dom_probe_pending = false;
-      std::string j = UrlDecode(t.substr(TitlePrefix("AGENTDOM").size()));
-      auto field = [&](const char* k) {
-        return mewpaw::JsonField(j, k);
-      };
-      bool found = j.find("\"found\":true") != std::string::npos;
-      auto call = g_dom_probe_call;
-      if (!found) {
-        AgentAudit(call.tool, call.target, "deny",
-                   "DOM probe: element not found, nothing executed.");
-        g_agent_msg = "AutoMoto target not found on page - nothing ran.";
-        AgentSchedule(200); Broadcast(); return;
-      }
-      if (mewpaw::DomLooksConsequential(field("tag"), field("type"),
-                                         field("label"), field("form"),
-                                         field("ac"))) {
-        g_pending_call = call; g_pending_approval = true;
-        AgentAudit(call.tool, call.target, "approval-pending",
-                   "DOM-resolved consequential element: " + field("tag") +
-                   "/" + field("type") + " '" + field("label") + "'");
-        g_agent_status = "Waiting for your approval";
-        g_agent_msg = "AutoMoto wants to " + call.tool + " '" +
-                      field("label") + "' (" + field("tag") + "/" +
-                      field("type") + ") - nothing has run.";
-        PlaySoundFile("mewpaw-security-alert.wav");
-        Broadcast(); return;
-      }
-      ExecuteAgentCall(call, true);
-      return;
-    }
-    if (t.rfind(TitlePrefix("AGENTCLICK"), 0) == 0) {
-      if (!IsAgentBrowserId(b->GetIdentifier())) return;
-      printf("AGENT click %s\n",
-             t.substr(TitlePrefix("AGENTCLICK").size()).c_str());
-      fflush(stdout);
-      return;
-    }
-    if (t.rfind(TitlePrefix("GRAB"), 0) == 0) {
-      if (g_shell_ids.count(b->GetIdentifier())) return;
-      std::string payload = t.substr(TitlePrefix("GRAB").size());
-      if (payload == "PROTECTED") {
-        g_dl_msg = "This page declares protected content - "
-                   "nothing was grabbed.";
-        PlaySoundFile("mewpaw-security-alert.wav");
-        Broadcast();
-        return;
-      }
-      std::string joined = UrlDecode(payload);
-      int added = 0;
-      size_t pos = 0;
-      while (pos < joined.size()) {
-        size_t nl = joined.find('\n', pos);
-        std::string u = joined.substr(
-            pos, nl == std::string::npos ? std::string::npos : nl - pos);
-        pos = nl == std::string::npos ? joined.size() : nl + 1;
-        if (u.empty() || !mewpaw::dl::IsGrabbableUrl(u)) continue;
-        std::string container;
-        for (auto& tab : g_tabs)
-          if (tab.view && tab.view->GetBrowser() &&
-              tab.view->GetBrowser()->GetIdentifier() ==
-                  b->GetIdentifier())
-            container = tab.container;
-        if (!AddDownload(u, "", {}, container).empty()) added++;
-      }
-      g_dl_msg = added ? "Grabbed " + std::to_string(added) +
-                             " file(s) from this page."
-                       : "No direct downloadable files found on this page.";
-      OpenPanel("downloads", 600);
-      Broadcast();
-      return;
-    }
-    if (t.rfind(TitlePrefix("PASSKEY"), 0) == 0) {
-      if (g_shell_ids.count(b->GetIdentifier())) return;
-      std::string r = t.substr(TitlePrefix("PASSKEY").size());
-      bool platform = r.find("\"platform\":true") != std::string::npos;
-      bool webauthn = r.find("\"webauthn\":true") != std::string::npos;
-      g_passkey_status = !webauthn
-          ? "Passkeys: not offered by this page/engine context."
-          : platform
-              ? "Passkeys: supported here, and this device has a platform "
-                "authenticator (fingerprint/face/PIN). Sites create and use "
-                "passkeys through their own sign-in prompt; the private key "
-                "stays with the device, never in MewPaw or the vault."
-              : "Passkeys: WebAuthn offered, but no platform authenticator "
-                "detected on this device - a security key or phone may "
-                "still work through the site prompt.";
-      printf("PASSKEY probe %s\n", r.c_str()); fflush(stdout);
-      Broadcast();
-      return;
-    }
-    if (t.rfind(TitlePrefix("VIDEO"), 0) == 0) {
-      if (g_shell_ids.count(b->GetIdentifier()) ||
-          IsAgentBrowserId(b->GetIdentifier())) return;
-      std::string rest = t.substr(TitlePrefix("VIDEO").size());
-      bool prot = rest.rfind("1|", 0) == 0;
-      VideoFound(UrlDecode(rest.substr(2)), prot);
-      return;
-    }
-    if (t.rfind(TitlePrefix("VIDEODL"), 0) == 0) {
-      if (g_shell_ids.count(b->GetIdentifier()) ||
-          IsAgentBrowserId(b->GetIdentifier())) return;
-      VideoFound(UrlDecode(t.substr(TitlePrefix("VIDEODL").size())), false);
-      OpenPanel("downloads", 600);
-      g_scroll_to = "downloadVault";
-      
-      if (g_window) g_window->Layout();
-      Broadcast();
-      return;
-    }
-    if (t.rfind(TitlePrefix("LINK"),0)==0){
-      if(g_shell_ids.count(b->GetIdentifier()))return;
-      std::string u=UrlDecode(t.substr(TitlePrefix("LINK").size()));
-      g_link_label=u.empty()?"":mewpaw::pro::InspectLink(u).label;
-      Broadcast(); return; }
-    if (t.rfind(TitlePrefix("CLIP"),0)==0){
-      if(g_shell_ids.count(b->GetIdentifier()))return;
-      g_toast="Clipboard guard: this page changed what you copied. Paste carefully.";
-      g_pro_msg=g_toast; PlaySoundFile("mewpaw-security-alert.wav");
-      Broadcast(); return; }
-    if (t.rfind(TitlePrefix("COOKIE"),0)==0){
-      if(g_shell_ids.count(b->GetIdentifier()))return;
-      g_cookie_rejected++;
-      g_pro_msg="Cookie banner rejected silently ("+
-          std::to_string(g_cookie_rejected)+" this session).";
-      Broadcast(); return; }
-    if (t.rfind(TitlePrefix("SLEEP"),0)==0){
-      if(g_shell_ids.count(b->GetIdentifier()))return;
-      std::string j=UrlDecode(t.substr(TitlePrefix("SLEEP").size()));
-      for(size_t i=0;i<g_tabs.size();i++) if(g_tabs[i].view&&g_tabs[i].view->GetBrowser()&&
-        g_tabs[i].view->GetBrowser()->GetIdentifier()==b->GetIdentifier()){
-        if(j.find("\"audio\":1")!=std::string::npos){g_tabs[i].audio=true;
-          g_perf_msg="Kept awake: a tab is playing audio.";}
-        else {g_tabs[i].saved_state=j; SleepTabNow((int)i);} break;}
-      Broadcast(); return; }
-    if (t.rfind(TitlePrefix("SHRED"), 0) == 0) {
-      if (g_shell_ids.count(b->GetIdentifier())) return;
-      std::string r = t.substr(TitlePrefix("SHRED").size());
-      printf("SHRED-DEMO %s\n", r.c_str()); fflush(stdout);
-      if (r.rfind("set:", 0) == 0) {
-        g_shred_demo_stage = 2;
-        AddTabInContainer(g_shred_demo_url, "work");
-      } else if (r.rfind("work:", 0) == 0) {
-        g_shred_demo_stage = 3;
-        for (size_t i = 0; i < g_tabs.size(); i++)
-          if (g_tabs[i].container == "banking") ShowTab((int)i);
-        ContainerAction("shred-site", "");
-        ContainerAction("shred-confirm", "");
-      } else if (r.rfind("after:", 0) == 0) {
-        bool gone = r.find("mewpaw_shred") == std::string::npos;
-        printf("SHRED-DEMO proof cookies+storage %s\n",
-               gone ? "GONE" : "STILL PRESENT");
-        fflush(stdout);
-        CefPostDelayedTask(TID_UI, new FuncTask([]() {
-          if (g_window) g_window->Close(); else CefQuitMessageLoop();
-        }), 1200);
-      }
-      return;
-    }
-    if (t.rfind(TitlePrefix("EXT"), 0) == 0) {
-      // Extension storage write from shim. Only for an installed,
-      // enabled extension; vault/agent data is never reachable.
-      if (g_shell_ids.count(b->GetIdentifier()) ||
-          IsAgentBrowserId(b->GetIdentifier())) return;
-      std::string j = UrlDecode(t.substr(TitlePrefix("EXT").size()));
-      mewpaw::ExtJson v;
-      if (mewpaw::ExtParseJson(j, &v)) {
-        auto* e = g_ext.Find(v.Str("ext"));
-        std::string op = v.Str("op"), key = v.Str("k");
-        const mewpaw::ExtJson* val = v.Get("v");
-        if (e && e->enabled && !key.empty() && key.size() < 200) {
-          if (op == "remove") e->storage.erase(key);
-          else if (op == "set" && val) {
-            // Re-serialise the value minimally.
-            std::string raw;
-            if (val->type == mewpaw::ExtJson::StrT)
-              raw = "\"" + mewpaw::ExtJsonEscape(val->s) + "\"";
-            else if (val->type == mewpaw::ExtJson::Num) {
-              char buf[40];
-              snprintf(buf, 40, "%g", val->num);
-              raw = buf;
-            } else if (val->type == mewpaw::ExtJson::Bool)
-              raw = val->b ? "true" : "false";
-            else if (val->type == mewpaw::ExtJson::Null) raw = "null";
-            else raw = "\"\"";
-            if (raw.size() < 65536 && e->storage.size() < 1000) {
-              e->storage[key] = raw;
-              SaveExtensions();
-              printf("EXTENSIONS storage %s %s\n", e->name.c_str(),
-                     key.c_str());
-              fflush(stdout);
-            }
-          }
-        }
-      }
-      return;
-    }
-    if (t.rfind(TitlePrefix("COLOR"), 0) == 0) {
-      if (g_shell_ids.count(b->GetIdentifier())) return;
-      std::string colour = t.substr(TitlePrefix("COLOR").size());
-      g_toast = "Eyedropper sampled: " + colour;
-      SetTool("Eyedropper", "Sampled colour:\n" + colour +
-                                "\nTap Eyedropper again to sample another.");
-      printf("EYEDROPPER %s\n", colour.c_str()); fflush(stdout);
-      return;
+    // PAW-13 S1: internal commands never travel through document.title.
+    // Forged MEWPAW_* titles are ignored and treated as ordinary titles.
+    if (mewpaw::ipc::IsLegacyTitleCommand(t)) {
+      t.clear();
     }
     if (g_shell_ids.count(b->GetIdentifier())) return;
+    if (t.empty() && mewpaw::ipc::IsLegacyTitleCommand(title.ToString())) return;
     for (auto& tab : g_tabs)
       if (tab.view && tab.view->GetBrowser() &&
           tab.view->GetBrowser()->GetIdentifier() == b->GetIdentifier())
-        tab.title = title.ToString();
+        tab.title = t.empty() ? title.ToString() : t;
     Broadcast();
   }
   void OnLoadError(CefRefPtr<CefBrowser> b, CefRefPtr<CefFrame> f,
@@ -6366,23 +6401,34 @@ class Client : public CefClient, public CefLifeSpanHandler,
       if(la.suspicious){ g_toast="Lookalike warning: "+host+" ("+la.reason+
           "). Password autofill is blocked here.";
         g_pro_msg=g_toast; PlaySoundFile("mewpaw-security-alert.wav"); }
-      std::string js="(()=>{if(window.__mpPro)return;window.__mpPro=1;"
-        "const T=k=>"+JsString(TitlePrefix(""))+"+k;"
-        "document.addEventListener('mouseover',e=>{const a=e.target.closest&&e.target.closest('a[href]');"
-        "document.title=T('LINK:')+encodeURIComponent(a?a.href:'')},true);"
-        "document.addEventListener('copy',e=>{const sel=String(getSelection()||'');"
-        "setTimeout(()=>{},0);const dt=e.clipboardData;"
-        "if(dt){const got=dt.getData('text/plain');"
-        "if(sel&&got&&sel!==got)document.title=T('CLIP:1')}},true);";
-      if(g_reject_all) js+=
-        "const rej=()=>{const els=[...document.querySelectorAll('button,a,[role=button]')];"
-        "const pats=['reject all','decline all','only necessary','necessary only','essential only','only essential','refuse all','deny all','reject cookies','reject optional'];"
-        "for(const el of els){const t=(el.innerText||el.textContent||'').trim().toLowerCase();"
-        "if(pats.some(p=>t.includes(p))||t==='reject'||t==='decline'){el.click();"
-        "document.title=T('COOKIE:1');return}}};"
-        "rej();setTimeout(rej,800);setTimeout(rej,2500);";
-      js+="})();";
-      f->ExecuteJavaScript(js,f->GetURL(),0);
+      SendProbe(b, "PROTECT");
+      if (g_reject_all) SendProbe(b, "COOKIE");
+      {
+        struct GuardTick : CefTask {
+          CefRefPtr<CefBrowser> browser;
+          int left;
+          bool cookies;
+          bool video;
+          GuardTick(CefRefPtr<CefBrowser> b, int n, bool c, bool v)
+              : browser(b), left(n), cookies(c), video(v) {}
+          void Execute() override {
+            if (!browser) return;
+            SendProbe(browser, "PROTECT");
+            if (cookies) SendProbe(browser, "COOKIE");
+            if (video) SendProbe(browser, "VIDEOON");
+            if (left > 1)
+              CefPostDelayedTask(TID_UI,
+                  new GuardTick(browser, left - 1, cookies, video), 700);
+          }
+          IMPLEMENT_REFCOUNTING(GuardTick);
+        };
+        CefPostDelayedTask(TID_UI,
+            new GuardTick(b, 5, g_reject_all,
+                          g_video_popup &&
+                          !g_video_off_hosts.count(
+                              mewpaw::HostOf(f->GetURL().ToString()))),
+            700);
+      }
       if(b->GetHost()&&b->GetHost()->GetVisibleNavigationEntry()){
         auto ssl=b->GetHost()->GetVisibleNavigationEntry()->GetSSLStatus();
         if(ssl&&ssl->GetX509Certificate()){
@@ -6418,9 +6464,8 @@ class Client : public CefClient, public CefLifeSpanHandler,
         // Extension popup/options page: shim only.
         if (url.rfind(ExtBaseUrl(e), 0) == 0 && e.enabled &&
             !is_agent) {
-          f->ExecuteJavaScript(
-              mewpaw::ExtShimJs(e, TitlePrefix("EXT"), ExtBaseUrl(e)),
-              f->GetURL(), 0);
+          SendProbe(b, "EXTSHIM",
+                    mewpaw::ExtShimJs(e, "__mp_ext", ExtBaseUrl(e)));
           continue;
         }
         if (!e.RunsOn(host, is_private, is_agent)) continue;
@@ -6430,7 +6475,7 @@ class Client : public CefClient, public CefLifeSpanHandler,
             if (mewpaw::ExtMatchPattern(pat, url)) match = true;
           if (!match) continue;
           std::string js = mewpaw::ExtShimJs(
-              e, TitlePrefix("EXT"), ExtBaseUrl(e));
+              e, "__mp_ext", ExtBaseUrl(e));
           for (auto& cssf : cs.css) {
             if (!mewpaw::ExtSafeRelPath(cssf)) continue;
             std::string css = ReadFile(ExtDir() + "/" + e.source +
@@ -6450,7 +6495,7 @@ class Client : public CefClient, public CefLifeSpanHandler,
                   "\\n}catch(err){console.warn('MewPaw extension " +
                   JsonEscape(e.name) + "',err)}})();";
           }
-          f->ExecuteJavaScript(js, f->GetURL(), 0);
+          SendProbe(b, "EXTSHIM", js);
           printf("EXTENSIONS content %s on %s\\n", e.name.c_str(),
                  host.c_str());
           fflush(stdout);
@@ -6487,7 +6532,7 @@ class Client : public CefClient, public CefLifeSpanHandler,
       }
     }
     if (g_video_popup && !g_video_off_hosts.count(mewpaw::HostOf(f->GetURL().ToString())))
-      f->ExecuteJavaScript(VideoDetectJs(), f->GetURL(), 0);
+      SendProbe(b, "VIDEOON");
     for (auto& tab : g_tabs)
       if (tab.view && tab.view->GetBrowser() &&
           tab.view->GetBrowser()->GetIdentifier() == b->GetIdentifier()) {
@@ -6514,24 +6559,20 @@ class Client : public CefClient, public CefLifeSpanHandler,
         ((g_shred_demo_stage == 1 && demo_cont == "banking") ||
          (g_shred_demo_stage == 2 && demo_cont == "work") ||
          (g_shred_demo_stage == 3 && demo_cont == "banking"))) {
-      std::string pre = JsString(TitlePrefix("SHRED"));
       if (g_shred_demo_stage == 1) {
         g_shred_demo_stage = -1;
-        f->ExecuteJavaScript(
-            "document.cookie='mewpaw_shred=1; path=/';"
+        SendProbe(b, "SHRED",
+            "(()=>{document.cookie='mewpaw_shred=1; path=/';"
             "try{localStorage.setItem('mewpaw_shred','1')}catch(e){}"
-            "document.title=" + pre +
-            "+'set:cookie=['+document.cookie+'] storage=['+"
-            "(localStorage.getItem('mewpaw_shred')||'')+']';",
-            f->GetURL(), 0);
+            "return 'set:cookie=['+document.cookie+'] storage=['+"
+            "(localStorage.getItem('mewpaw_shred')||'')+']';})()");
       } else if (g_shred_demo_stage == 2 || g_shred_demo_stage == 3) {
         std::string stage = g_shred_demo_stage == 2 ? "work" : "after";
         g_shred_demo_stage = -1;
-        f->ExecuteJavaScript(
-            "document.title=" + pre + "+'" + stage +
+        SendProbe(b, "SHRED",
+            "(()=>{return '" + stage +
             ":cookie=['+document.cookie+'] storage=['+"
-            "(localStorage.getItem('mewpaw_shred')||'')+']';",
-            f->GetURL(), 0);
+            "(localStorage.getItem('mewpaw_shred')||'')+']';})()");
       }
     }
     if (g_selftest && !g_selftest_tool.empty()) {
@@ -6815,13 +6856,7 @@ static void PerfAction(const std::string& action,const std::string& arg){
       x.idle_sec=t.last_active?now-t.last_active:9999;
       if(!mewpaw::SleepEligible(x,action=="perf-trim"?0:300)||!t.view||!t.view->GetBrowser())continue;
       asked++;
-      t.view->GetBrowser()->GetMainFrame()->ExecuteJavaScript(
-        "(()=>{const a=[...document.querySelectorAll('video,audio')].some(v=>!v.paused&&!v.ended);"
-        "const f=[];document.querySelectorAll('input,textarea,select').forEach((e,i)=>{"
-        "if(e.type!=='password'&&e.value)f.push([i,e.value])});"
-        "document.title="+JsString(TitlePrefix("SLEEP"))+"+encodeURIComponent(JSON.stringify("
-        "{x:scrollX,y:scrollY,audio:a?1:0,f:f}));})();",
-        t.view->GetBrowser()->GetMainFrame()->GetURL(),0); }
+      SendProbe(t.view->GetBrowser(), "SLEEP"); }
     g_perf_msg=asked?"Sleeping idle tabs (pinned, audio and download tabs kept awake)."
                     :"No idle tabs to sleep right now.";
   } else if(action=="perf-lite-site"){ g_lite.CycleSite(ActiveHost()); SaveSettings();
@@ -7305,6 +7340,18 @@ class App : public CefApp, public CefBrowserProcessHandler,
     CefMessageRouterConfig config;
     g_router = CefMessageRouterBrowserSide::Create(config);
     g_router->AddHandler(new ShellHandler(), false);
+    {
+      std::string ui = FindAsset("ui.html");
+      g_shell_ui_path = ui;
+      auto slash = ui.find_last_of("/\\");
+      g_bundled_dir = slash == std::string::npos ? "." : ui.substr(0, slash);
+#ifdef _WIN32
+      _putenv_s("MEWPAW_UI_PATH", g_shell_ui_path.c_str());
+#else
+      setenv("MEWPAW_UI_PATH", g_shell_ui_path.c_str(), 1);
+#endif
+    }
+    EnsureDownloadBrowser();
     mewpaw::Vault::InitCrypto();
     LoadVaultState();
     if (const char* mf = getenv("MEWPAW_UPDATE_MANIFEST_FILE")) {
@@ -7406,10 +7453,12 @@ class App : public CefApp, public CefBrowserProcessHandler,
   }
   void OnContextCreated(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame,
                         CefRefPtr<CefV8Context> context) override {
-    if (IsShellUrl(frame->GetURL().ToString())) {
+    if (IsShellUrl(frame->GetURL().ToString()) ||
+        mewpaw::ipc::RendererIsShellUrl(frame->GetURL().ToString())) {
       renderer_router_->OnContextCreated(browser, frame, context);
       return;
     }
+    mewpaw::ipc::InstallProtect(frame, context);
     // Fingerprint injection at context creation: before page JS.
     if (!renderer_fp_init_) {
       renderer_fp_init_ = true;
@@ -7440,6 +7489,7 @@ class App : public CefApp, public CefBrowserProcessHandler,
           &renderer_fp_, &renderer_salt_);
       return true;
     }
+    if (mewpaw::ipc::HandleRendererCommand(frame, message)) return true;
     return renderer_router_->OnProcessMessageReceived(browser, frame, source, message);
   }
   IMPLEMENT_REFCOUNTING(App);
@@ -7703,12 +7753,30 @@ int main(int argc, char* argv[]) {
     return 2;
   }
   LoadSettings();
-  g_fp_salt = (uint32_t)time(nullptr) ^ (uint32_t)std::random_device{}();
   {
-    std::random_device rd;
-    const char* hex = "0123456789abcdef";
-    for (int i = 0; i < 16; i++) g_title_nonce += hex[rd() & 15];
+    std::string exe = ExeDirEarly(argv[0]);
+    std::vector<std::string> dirs = {exe, exe + "/assets",
+        exe + "/../Resources", exe + "/../src/desktop",
+        exe + "/../../src/desktop"};
+    for (auto& d : dirs) {
+      std::string p = d + "/ui.html";
+      if (FileExists(p)) {
+        g_shell_ui_path = p;
+        g_bundled_dir = d;
+        break;
+      }
+    }
+    if (g_shell_ui_path.empty()) {
+      g_shell_ui_path = exe + "/ui.html";
+      g_bundled_dir = exe;
+    }
+#ifdef _WIN32
+    _putenv_s("MEWPAW_UI_PATH", g_shell_ui_path.c_str());
+#else
+    setenv("MEWPAW_UI_PATH", g_shell_ui_path.c_str(), 1);
+#endif
   }
+  g_fp_salt = (uint32_t)time(nullptr) ^ (uint32_t)std::random_device{}();
   for (int i = 1; i < argc; i++) {
     std::string a = argv[i];
     if (a == "--selftest") g_selftest = true;

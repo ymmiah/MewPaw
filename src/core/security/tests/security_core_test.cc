@@ -171,6 +171,11 @@ int main() {
         ExternalProtocolDecision::Confirm);
   CHECK(ClassifyNavigationScheme("javascript:alert(1)") ==
         ExternalProtocolDecision::Refuse);
+  CHECK(ClassifyNavigationScheme("file:///etc/passwd") ==
+        ExternalProtocolDecision::Refuse);
+  CHECK(ClassifyNavigationScheme("file:///tmp/evil/ui.html") ==
+        ExternalProtocolDecision::Refuse);
+  CHECK(!IsInternalBrowseScheme("file"));
   CHECK(ClassifyNavigationScheme("ms-msdt:foo") ==
         ExternalProtocolDecision::Refuse);
   CHECK(ClassifyNavigationScheme("search-ms:query=x") ==

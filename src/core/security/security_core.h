@@ -454,7 +454,10 @@ inline std::string SchemeOfUrl(const std::string& url) {
   return Low(url.substr(0, p));
 }
 inline bool IsInternalBrowseScheme(const std::string& scheme) {
-  return scheme == "http" || scheme == "https" || scheme == "file" ||
+  // file:// is never a generic internal browse scheme. Only the exact
+  // bundled shell / allowlisted local pages may load, and that check
+  // lives with the desktop shell (PAW-13 S2).
+  return scheme == "http" || scheme == "https" ||
          scheme == "about" || scheme == "chrome-extension" ||
          scheme == "blob" || scheme == "mewpaw";
 }
@@ -470,6 +473,8 @@ inline ExternalProtocolDecision ClassifyNavigationScheme(
   std::string scheme = SchemeOfUrl(url);
   if (scheme.empty() || IsInternalBrowseScheme(scheme))
     return ExternalProtocolDecision::Internal;
+  if (scheme == "file")
+    return ExternalProtocolDecision::Refuse;
   if (IsDangerousExternalScheme(scheme))
     return ExternalProtocolDecision::Refuse;
   return ExternalProtocolDecision::Confirm;
