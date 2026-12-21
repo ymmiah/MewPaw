@@ -288,6 +288,15 @@ if(WIN32)
 endif()
 add_test(NAME paw13 COMMAND paw13_test)
 
+# PAW-14 Phase 2: disk-thread truncation FIFO, per-tab prompts,
+# crash-safe AtomicWriteFile, monotonic download progress.
+add_executable(paw14_test tests/paw14_test.cc)
+target_link_libraries(paw14_test mewpaw_dl_core Threads::Threads)
+if(WIN32)
+  target_link_libraries(paw14_test ws2_32)
+endif()
+add_test(NAME paw14 COMMAND paw14_test ${CMAKE_CURRENT_BINARY_DIR})
+
 # PAW-09 accessibility + Smart Listen core tests in ctest
 # (20-point prefs/presets, WCAG contrast, flash guard, exclude
 # chips, overview, language detect, TTS engine guidance).

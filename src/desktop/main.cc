@@ -127,6 +127,7 @@
 #include "ipc.h"
 #include "ipc_render.h"
 #include "download_guard.h"
+#include "disk_worker.h"
 
 static mewpaw::PawShield g_shield;
 static std::string g_start_url;
@@ -217,13 +218,13 @@ struct HttpsPrompt {
   bool is_private = false;
   int browser_id = -1;
 };
-static HttpsPrompt g_https_prompt;
+static mewpaw::sec::TabPromptStore<HttpsPrompt> g_https_prompts;
 struct ProtocolPrompt {
   bool active = false;
   std::string url, scheme;
   int browser_id = -1;
 };
-static ProtocolPrompt g_protocol_prompt;
+static mewpaw::sec::TabPromptStore<ProtocolPrompt> g_protocol_prompts;
 static std::set<std::string> g_protocol_allow_once;
 static double g_zoom = 1.0;
 static std::string g_selftest_tool;
@@ -1147,6 +1148,7 @@ struct DlItem {
   bool probed = false, range_ok = false;
   std::vector<std::string> mirrors;
   int64_t added_at = 0;
+  bool reconciling = false;  // disk-thread truncate/size in flight
 };
 static std::vector<DlItem> g_downloads;
 static std::map<uint32_t, std::pair<std::string, std::string>> g_native_dl;
@@ -1200,10 +1202,8 @@ static void EraseTabSecurity(int browser_id) {
   if (browser_id < 0) return;
   auto dropped = g_perm_prompts.EraseTab(browser_id);
   for (auto& p : dropped) CancelPermCallbacks(p.request_id, true);
-  if (g_https_prompt.active && g_https_prompt.browser_id == browser_id)
-    g_https_prompt = HttpsPrompt{};
-  if (g_protocol_prompt.active && g_protocol_prompt.browser_id == browser_id)
-    g_protocol_prompt = ProtocolPrompt{};
+  g_https_prompts.EraseTab(browser_id);
+  g_protocol_prompts.EraseTab(browser_id);
   g_tab_net.Erase(browser_id);
 }
 static void Broadcast() {
@@ -1263,17 +1263,21 @@ static void Broadcast() {
             ",isPrivate:" + (vis->is_private ? "true" : "false") + "}"
           : std::string("null"));
   }
-  js << ",httpsPrompt:" << (g_https_prompt.active &&
-          g_https_prompt.browser_id == ActiveBrowserId()
-          ? "{host:" + JsString(g_https_prompt.host) +
-            ",url:" + JsString(g_https_prompt.url) + "}"
-          : std::string("null"))
-     << ",protoPrompt:" << (g_protocol_prompt.active &&
-          g_protocol_prompt.browser_id == ActiveBrowserId()
-          ? "{url:" + JsString(g_protocol_prompt.url) +
-            ",scheme:" + JsString(g_protocol_prompt.scheme) + "}"
-          : std::string("null"))
-     << ",panelMode:" << JsString(g_panel_mode)
+  {
+    const auto* hp = g_https_prompts.For(ActiveBrowserId());
+    js << ",httpsPrompt:" << (hp
+          ? "{host:" + JsString(hp->host) +
+            ",url:" + JsString(hp->url) + "}"
+          : std::string("null"));
+  }
+  {
+    const auto* pp = g_protocol_prompts.For(ActiveBrowserId());
+    js << ",protoPrompt:" << (pp
+          ? "{url:" + JsString(pp->url) +
+            ",scheme:" + JsString(pp->scheme) + "}"
+          : std::string("null"));
+  }
+  js << ",panelMode:" << JsString(g_panel_mode)
      << ",settingsSection:" << JsString(g_settings_section)
      << ",toolsView:" << JsString(g_tools_view)
      << ",findOpen:" << (g_find.open ? "true" : "false")
@@ -2758,47 +2762,11 @@ static std::map<std::string, mewpaw::dl::TokenBucket> g_dl_buckets;
 static int64_t NowMs() { return mewpaw::dl::NowMs(); }
 static std::set<std::string> g_steal_cancels;
 
-// Disk I/O worker: .part writes, flushes, assembly and SHA-256 run
-// off the UI thread so the shell stays responsive.
-struct DiskWorker {
-  std::mutex mu;
-  std::condition_variable cv;
-  std::deque<std::function<void()>> q;
-  std::thread th;
-  bool stop = false;
-  DiskWorker() {
-    th = std::thread([this] {
-      for (;;) {
-        std::function<void()> job;
-        {
-          std::unique_lock<std::mutex> lk(mu);
-          cv.wait(lk, [&] { return stop || !q.empty(); });
-          if (stop && q.empty()) return;
-          job = std::move(q.front());
-          q.pop_front();
-        }
-        job();
-      }
-    });
-  }
-  ~DiskWorker() {
-    {
-      std::lock_guard<std::mutex> lk(mu);
-      stop = true;
-    }
-    cv.notify_all();
-    if (th.joinable()) th.join();
-  }
-  void Post(std::function<void()> fn) {
-    {
-      std::lock_guard<std::mutex> lk(mu);
-      q.push_back(std::move(fn));
-    }
-    cv.notify_one();
-  }
-};
-static DiskWorker& Disk() {
-  static DiskWorker w;
+// Disk I/O worker: .part writes, truncations, flushes, assembly and
+// SHA-256 run off the UI thread so the shell stays responsive.
+// Truncation is posted onto this same FIFO queue (PAW-14 B1).
+static mewpaw::DiskWorker& Disk() {
+  static mewpaw::DiskWorker w;
   return w;
 }
 
@@ -2920,6 +2888,7 @@ struct SegFetch : CefURLRequestClient {
   bool throttled = false;
   int64_t pace_wait_ms = 0;
   bool drained = false;
+  int64_t drained_disk = -1;  // .part size measured on the disk thread
   std::ofstream part;  // unused: writes go through the disk worker
   SegFetch(std::string i, size_t s, bool p = false)
       : id(std::move(i)), seg(s), probe(p) {}
@@ -2992,13 +2961,12 @@ struct SegFetch : CefURLRequestClient {
           int64_t now = NowMs();
           if (dd->kind == "stream") {
             if (dd->segments.empty()) dd->segments.push_back(mewpaw::Segment());
-            dd->segments[0].done = std::max(dd->segments[0].done, disk);
+            dd->segments[0].done = mewpaw::dl::MonotonicWriteDone(
+                dd->segments[0].done, disk, dd->segments[0].Length());
             dd->segments[0].last_data_ms = now;
           } else if (seg < dd->segments.size()) {
             auto& s = dd->segments[seg];
-            int64_t capped = disk;
-            if (s.Length() >= 0) capped = std::min(capped, s.Length());
-            s.done = std::max(s.done, capped);
+            s.done = mewpaw::dl::MonotonicWriteDone(s.done, disk, s.Length());
             s.last_data_ms = now;
             s.state = mewpaw::dl::SegState::Active;
           }
@@ -3054,7 +3022,22 @@ struct SegFetch : CefURLRequestClient {
       drained = true;
       CefRefPtr<SegFetch> self = this;
       CefRefPtr<CefURLRequest> rr = r;
-      Disk().Post([self, rr]() {
+      std::string path;
+      int64_t length = -1;
+      bool do_trunc = false;
+      if (!probe) {
+        path = PartPath(*d, d->kind == "stream" ? 0 : seg);
+        if (d->kind != "stream" && seg < d->segments.size() &&
+            d->segments[seg].Length() >= 0) {
+          length = d->segments[seg].Length();
+          do_trunc = true;
+        }
+      }
+      Disk().Post([self, rr, path, length, do_trunc]() {
+        // Truncate and measure on the disk thread, after every write
+        // that was queued for this .part (PAW-14 B1/B4).
+        if (do_trunc) mewpaw::dl::TruncateFile(path, length);
+        if (!path.empty()) self->drained_disk = mewpaw::dl::DiskFileSize(path);
         struct DrainTask : CefTask {
           CefRefPtr<SegFetch> self;
           CefRefPtr<CefURLRequest> rr;
@@ -3125,10 +3108,9 @@ struct SegFetch : CefURLRequestClient {
     }
     if (seg < d->segments.size()) {
       auto& s = d->segments[seg];
-      std::string part_path = PartPath(*d, d->kind == "stream" ? 0 : seg);
-      if (s.Length() >= 0) mewpaw::dl::TruncateFile(part_path, s.Length());
-      s.done = mewpaw::dl::ReconcileDone(
-          s.done, mewpaw::dl::DiskFileSize(part_path), s.Length());
+      // Size was measured on the disk thread after queued writes and
+      // truncation, so progress cannot dip from a UI-thread race.
+      s.done = mewpaw::dl::TruncatedSegmentDone(drained_disk, s.Length());
       if (s.state == mewpaw::dl::SegState::Active)
         s.state = mewpaw::dl::SegState::Idle;
     }
@@ -3218,12 +3200,47 @@ struct SegFetch : CefURLRequestClient {
               it->second->Cancel();
               d->segments[donor].state = mewpaw::dl::SegState::Idle;
             }
+            auto& donor_seg = d->segments[donor];
+            if (donor_seg.Length() >= 0 && donor_seg.done > donor_seg.Length())
+              donor_seg.done = donor_seg.Length();
             std::string donor_part = PartPath(*d, (size_t)donor);
-            if (d->segments[donor].Length() >= 0)
-              mewpaw::dl::TruncateFile(donor_part, d->segments[donor].Length());
+            int64_t donor_len = donor_seg.Length();
+            std::string steal_id = d->id;
+            int donor_i = donor;
+            // Queue truncation behind in-flight .part writes. Never
+            // resize the file on the UI thread (PAW-14 B1).
+            Disk().Post([donor_part, donor_len, steal_id, donor_i]() {
+              if (donor_len >= 0)
+                mewpaw::dl::TruncateFile(donor_part, donor_len);
+              int64_t disk = mewpaw::dl::DiskFileSize(donor_part);
+              struct AfterStealTrunc : CefTask {
+                std::string id;
+                int donor;
+                int64_t disk;
+                int64_t length;
+                AfterStealTrunc(std::string i, int dnr, int64_t dsk, int64_t len)
+                    : id(std::move(i)), donor(dnr), disk(dsk), length(len) {}
+                void Execute() override {
+                  DlItem* dd = FindDl(id);
+                  if (!dd) return;
+                  if (donor >= 0 && donor < (int)dd->segments.size()) {
+                    dd->segments[donor].done =
+                        mewpaw::dl::TruncatedSegmentDone(disk, length);
+                  }
+                  SaveDownloads();
+                  if (dd->status == "downloading") StartDownload(*dd);
+                  Broadcast();
+                }
+                IMPLEMENT_REFCOUNTING(AfterStealTrunc);
+              };
+              CefPostTask(TID_UI, new AfterStealTrunc(steal_id, donor_i, disk,
+                                                      donor_len));
+            });
+          } else if (d->status == "downloading") {
+            StartDownload(*d);
           }
           SaveDownloads();
-          StartDownload(*d);
+          Broadcast();
           return;
         }
       }
@@ -3351,20 +3368,71 @@ static void StartDownload(DlItem& d) {
   }
   std::string cur = mewpaw::MirrorUrl(d.url, d.mirrors, d.attempts);
   if (!d.probed) { FetchRange(d, 0, cur, 0, 0, true); Broadcast(); return; }
-  // Reconcile from disk before every (re)launch, then launch only
-  // idle/error segments: active segments are never duplicated.
+  if (d.reconciling) return;
+  // Reconcile from disk on the worker thread before every (re)launch,
+  // then launch only idle/error segments: active segments are never
+  // duplicated, and truncation stays FIFO with queued writes.
+  d.reconciling = true;
+  std::string id = d.id;
+  struct PartSnap {
+    std::string path;
+    int64_t length = -1;
+    bool active = false;
+  };
+  std::vector<PartSnap> snaps;
+  snaps.reserve(d.segments.size());
   for (size_t i = 0; i < d.segments.size(); i++) {
-    auto& s = d.segments[i];
-    if (s.state != mewpaw::dl::SegState::Active) {
-      if (s.Length() >= 0) mewpaw::dl::TruncateFile(PartPath(d, i), s.Length());
-      s.done = mewpaw::dl::ReconcileDone(
-          s.done, mewpaw::dl::DiskFileSize(PartPath(d, i)), s.Length());
-    }
-    if (s.Complete()) { s.state = mewpaw::dl::SegState::Done; continue; }
-    if (!mewpaw::dl::CanLaunch(s)) continue;
-    FetchRange(d, i, cur, s.ResumeOffset(), s.end);
+    PartSnap snap;
+    snap.path = PartPath(d, i);
+    snap.length = d.segments[i].Length();
+    snap.active = d.segments[i].state == mewpaw::dl::SegState::Active;
+    snaps.push_back(std::move(snap));
   }
-  Broadcast();
+  Disk().Post([id, snaps]() {
+    std::vector<int64_t> sizes(snaps.size(), -1);
+    for (size_t i = 0; i < snaps.size(); i++) {
+      if (!snaps[i].active && snaps[i].length >= 0)
+        mewpaw::dl::TruncateFile(snaps[i].path, snaps[i].length);
+      sizes[i] = mewpaw::dl::DiskFileSize(snaps[i].path);
+    }
+    struct LaunchAfterDisk : CefTask {
+      std::string id;
+      std::vector<int64_t> sizes;
+      std::vector<char> active;
+      LaunchAfterDisk(std::string i, std::vector<int64_t> s, std::vector<char> a)
+          : id(std::move(i)), sizes(std::move(s)), active(std::move(a)) {}
+      void Execute() override {
+        DlItem* dd = FindDl(id);
+        if (!dd) return;
+        dd->reconciling = false;
+        if (dd->status != "downloading") return;
+        std::string url = mewpaw::MirrorUrl(dd->url, dd->mirrors, dd->attempts);
+        for (size_t i = 0; i < dd->segments.size() && i < sizes.size(); i++) {
+          auto& s = dd->segments[i];
+          if (!active[i])
+            s.done = mewpaw::dl::TruncatedSegmentDone(sizes[i], s.Length());
+          if (s.Complete()) { s.state = mewpaw::dl::SegState::Done; continue; }
+          if (!mewpaw::dl::CanLaunch(s)) continue;
+          FetchRange(*dd, i, url, s.ResumeOffset(), s.end);
+        }
+        // A work-steal split during reconcile can append a tail that
+        // was not in the snapshot; launch it now that reconciling is off.
+        if (dd->status == "downloading") {
+          bool pending = false;
+          for (auto& s : dd->segments)
+            if (mewpaw::dl::CanLaunch(s)) pending = true;
+          if (pending) StartDownload(*dd);
+        }
+        Broadcast();
+      }
+      IMPLEMENT_REFCOUNTING(LaunchAfterDisk);
+    };
+    std::vector<char> active;
+    active.reserve(snaps.size());
+    for (auto& snap : snaps) active.push_back(snap.active ? 1 : 0);
+    CefPostTask(TID_UI, new LaunchAfterDisk(id, std::move(sizes),
+                                            std::move(active)));
+  });
 }
 static void MaybeStartQueue() {
   int active = 0;
@@ -5110,40 +5178,38 @@ class ShellHandler : public CefMessageRouterBrowserSide::Handler {
         g_toast = "Saved permissions forgotten for that site.";
       }
     } else if (action == "https-fallback") {
-      if (g_https_prompt.active && arg == "allow") {
-        g_https_fallback.Allow(g_https_prompt.container,
-                               g_https_prompt.host,
-                               g_https_prompt.is_private);
-        if (!g_https_prompt.is_private) SaveSettings();
-        std::string http_url = "http://" + g_https_prompt.url.substr(8);
+      int bid = ActiveBrowserId();
+      auto* hp = g_https_prompts.For(bid);
+      if (hp && arg == "allow") {
+        g_https_fallback.Allow(hp->container, hp->host, hp->is_private);
+        if (!hp->is_private) SaveSettings();
+        std::string http_url = "http://" + hp->url.substr(8);
         for (auto& t : g_tabs)
           if (t.view && t.view->GetBrowser() &&
-              t.view->GetBrowser()->GetIdentifier() ==
-                  g_https_prompt.browser_id)
+              t.view->GetBrowser()->GetIdentifier() == hp->browser_id)
             t.view->GetBrowser()->GetMainFrame()->LoadURL(http_url);
-        g_toast = "HTTP allowed for " + g_https_prompt.host +
+        g_toast = "HTTP allowed for " + hp->host +
                   " only. HTTPS stays the default everywhere else.";
-      } else if (g_https_prompt.active) {
-        g_toast = "Staying on HTTPS for " + g_https_prompt.host + ".";
+      } else if (hp) {
+        g_toast = "Staying on HTTPS for " + hp->host + ".";
       }
-      g_https_prompt = HttpsPrompt{};
+      g_https_prompts.Clear(bid);
     } else if (action == "proto-decide") {
-      if (g_protocol_prompt.active &&
-          g_protocol_prompt.browser_id == ActiveBrowserId()) {
+      int bid = ActiveBrowserId();
+      auto* pp = g_protocol_prompts.For(bid);
+      if (pp) {
         if (arg == "allow") {
-          g_protocol_allow_once.insert(g_protocol_prompt.url);
+          g_protocol_allow_once.insert(pp->url);
           for (auto& t : g_tabs)
             if (t.view && t.view->GetBrowser() &&
-                t.view->GetBrowser()->GetIdentifier() ==
-                    g_protocol_prompt.browser_id)
-              t.view->GetBrowser()->GetMainFrame()->LoadURL(
-                  g_protocol_prompt.url);
+                t.view->GetBrowser()->GetIdentifier() == pp->browser_id)
+              t.view->GetBrowser()->GetMainFrame()->LoadURL(pp->url);
           g_toast = "Opening external app for " +
-                    g_protocol_prompt.scheme + " at your confirmation.";
+                    pp->scheme + " at your confirmation.";
         } else {
           g_toast = "External app link cancelled.";
         }
-        g_protocol_prompt = ProtocolPrompt{};
+        g_protocol_prompts.Clear(bid);
       }
     } else if (action == "jitless-toggle") {
       g_jitless = !g_jitless;
@@ -6189,11 +6255,10 @@ class Client : public CefClient, public CefLifeSpanHandler,
       }
       if (decision == mewpaw::sec::ExternalProtocolDecision::Confirm &&
           !IsAgentBrowserId(browser->GetIdentifier())) {
-        g_protocol_prompt = ProtocolPrompt{};
-        g_protocol_prompt.active = true;
-        g_protocol_prompt.url = url;
-        g_protocol_prompt.scheme = mewpaw::sec::SchemeOfUrl(url);
-        g_protocol_prompt.browser_id = browser->GetIdentifier();
+        ProtocolPrompt prompt;
+        prompt.url = url;
+        prompt.scheme = mewpaw::sec::SchemeOfUrl(url);
+        g_protocol_prompts.Show(browser->GetIdentifier(), prompt);
         Broadcast();
         return true;
       }
@@ -6344,13 +6409,12 @@ class Client : public CefClient, public CefLifeSpanHandler,
       std::string failed_url = f->GetURL().ToString();
       if (mewpaw::sec::HttpsFailureEligible((int)error_code, failed_url)) {
         const Tab* tab = TabForBrowser(b->GetIdentifier());
-        g_https_prompt = HttpsPrompt{};
-        g_https_prompt.active = true;
-        g_https_prompt.url = failed_url;
-        g_https_prompt.host = mewpaw::HostOf(failed_url);
-        g_https_prompt.container = tab ? tab->container : "personal";
-        g_https_prompt.is_private = tab && tab->is_private;
-        g_https_prompt.browser_id = b->GetIdentifier();
+        HttpsPrompt prompt;
+        prompt.url = failed_url;
+        prompt.host = mewpaw::HostOf(failed_url);
+        prompt.container = tab ? tab->container : "personal";
+        prompt.is_private = tab && tab->is_private;
+        g_https_prompts.Show(b->GetIdentifier(), prompt);
         Broadcast();
         return;
       }
@@ -6363,6 +6427,16 @@ class Client : public CefClient, public CefLifeSpanHandler,
   void OnLoadStart(CefRefPtr<CefBrowser> b, CefRefPtr<CefFrame> f,
                    cef_transition_type_t) override {
     if (g_shell_ids.count(b->GetIdentifier())) return;
+    if (f && f->IsMain()) {
+      // Navigation drops this tab's interstitial only. Keep an HTTPS
+      // prompt if this start belongs to the same failed URL.
+      int id = b->GetIdentifier();
+      std::string started = f->GetURL().ToString();
+      const auto* hp = g_https_prompts.For(id);
+      if (hp && hp->url != started) g_https_prompts.Clear(id);
+      const auto* pp = g_protocol_prompts.For(id);
+      if (pp && pp->url != started) g_protocol_prompts.Clear(id);
+    }
     std::string host = mewpaw::HostOf(f->GetURL().ToString());
     std::string js = mewpaw::FpInjectJs(
         g_fp.For(host), mewpaw::FpSeed(host, g_fp_salt));
