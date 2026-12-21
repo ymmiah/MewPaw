@@ -232,7 +232,7 @@ static mewpaw::sec::TabPromptStore<ProtocolPrompt> g_protocol_prompts;
 static std::set<std::string> g_protocol_allow_once;
 static double g_zoom = 1.0;
 static std::string g_selftest_tool;
-static const char* kVersion = "0.1.0";
+static const char* kVersion = "0.2.0";
 static mewpaw::Vault g_vault;
 static std::string g_vault_msg, g_generated, g_passkey_status;
 static std::string g_update_url, g_skipped_version;

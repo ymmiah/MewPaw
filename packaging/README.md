@@ -1,4 +1,4 @@
-# MewPaw packaging — research comparison (v0.1.0)
+# MewPaw packaging — research comparison (v0.2.0)
 
 Chosen per platform after comparing evidence, licences and cost.
 All chosen tools are free; no packaging tool adds a licence burden
@@ -10,7 +10,7 @@ to MewPaw's AGPL-3.0-only + commercial dual licensing.
 | macOS | DMG via built-in `hdiutil` (drag-to-Applications, standard), .pkg via `pkgbuild` (installer UI, needs signing for trust), zip | **DMG (arm64 + x64)** | Standard user expectation, zero extra tooling. Ad-hoc signed, NOT notarised until signing secrets exist — labelled. |
 | Linux | AppImage (single file, needs pinned appimagetool download + FUSE at runtime), .deb via `dpkg-deb` (built into Ubuntu runners, proper uninstall), tar.gz (universal fallback) | **.deb + tar.gz** | No unverified tool download in the supply chain; deb gives desktop entry + clean removal, tar covers every distro. AppImage deferred until its tool can be hash-pinned. |
 
-## Honest signing state for v0.1.0
+## Honest signing state for v0.2.0
 
 - Windows installer/exe: **unsigned** (SmartScreen "Unknown publisher"
   expected) until Authenticode secrets are configured.

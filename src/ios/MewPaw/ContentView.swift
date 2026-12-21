@@ -313,7 +313,7 @@ struct ContentView: View {
     private func fetchSuggestions(query: String, url: URL, generation: Int) {
         var request = URLRequest(url: url)
         request.timeoutInterval = 3
-        request.setValue("MewPaw/0.1.0", forHTTPHeaderField: "User-Agent")
+        request.setValue("MewPaw/0.2.0", forHTTPHeaderField: "User-Agent")
         request.httpShouldHandleCookies = false
         let session = URLSession(configuration: .ephemeral)
         session.dataTask(with: request) { data, _, _ in
