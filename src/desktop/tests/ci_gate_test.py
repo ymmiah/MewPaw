@@ -21,7 +21,7 @@ cmake = read("src/desktop/CMakeLists.txt")
 for t in SUITES:
     check((ROOT / f"src/desktop/tests/{t}_test.cc").exists() and t in cmake,
           f"ctest registers {t}_test")
-check(all(x in cmake for x in ["security_core","accessibility","student","document","developer","map_test","map_session_test","paw13","paw14","paw15"]), "ctest registers core+map suites")
+check(all(x in cmake for x in ["security_core","accessibility","student","document","developer","map_test","map_session_test","paw13","paw14","paw15","paw16"]), "ctest registers core+map suites")
 check("add_test(NAME ${_t}" in cmake and "dl_core_http" in cmake,
       "ctest add_test loop + downloader HTTP E2E registered")
 
@@ -98,7 +98,7 @@ _inter = read("src/desktop/interstitial.html")
 check("logo.webp" not in _inter and "#8B5CF6" not in _inter and "gradient" not in _inter and "mewpaw-vault-paw" in _inter or "Vault-Paw" in _inter, "interstitial luxury + exact emblem, no purple/gradient/old logo")
 check("onclick=" not in ui_html, "ui.html zero inline onclick (delegated data-*)")
 check("script-src 'unsafe-inline'" not in ui_html, "ui.html CSP drops script unsafe-inline")
-check("<script src=\"ui.js\">" in ui_html and "<script>" not in ui_html.replace("<script src=\"ui.js\">", ""),
+check("<script src=\"ui.js\">" in ui_html and "<script>" not in ui_html.replace("<script src=\"ui.js\">", "").replace("<script src=\"i18n.js\">", ""),
       "ui.html loads bundled ui.js with no inline script blocks")
 check("oninput=" not in ui_html and "onchange=" not in ui_html,
       "ui.html has no inline input/change handlers")
@@ -116,5 +116,24 @@ _keys = set(_locs["en"]) - {"_meta"}
 check(all(set(v)-{"_meta"} == _keys for v in _locs.values()), "locale key parity en/ur/bn")
 check(_locs["ur"]["_meta"]["dir"] == "rtl" and "applyLocale" in ui and "data-i18n" in ui, "i18n/RTL foundation wired")
 check("themes/themes.css" in ui and "themes/themes.css" in read("src/desktop/start.html"), "themes.css is live token source")
+# PAW-16 Phase 4A gates
+_settings = read("src/desktop/settings.html"); _i18n = read("src/desktop/i18n.js")
+check("script-src 'unsafe-inline'" not in _settings and "<script>" not in _settings,
+      "settings.html strict CSP, no inline script")
+check("IsExactSettingsUrl" in main and "IsSettingsRoute" in main and "mewpaw://settings" in _settings,
+      "mewpaw://settings routed to exact bundled settings.html")
+check("locale-load" in main and "LocaleCodeAllowed" in main and "locale=" in main,
+      "dynamic locale loading + persisted locale wired natively")
+check("_locales" not in ui_js and "locales/" in _i18n and "locale-load" in _i18n,
+      "no hard-coded _locales; locales/*.json loaded dynamically")
+_cov = ui_html.count("data-i18n") + _settings.count("data-i18n")
+check(_cov >= 80, f"data-i18n coverage shell+settings >=80 (got {_cov})")
+check(len(_keys) >= 80, f"locale keys >=80 (got {len(_keys)})")
+for wf in ["linux-build", "macos-build", "windows-build"]:
+    s = read(f".github/workflows/{wf}.yml")
+    check("settings.html" in s and "i18n.js" in s and "locales" in s,
+          f"{wf} stages settings page + locales")
+check(all(x in cmake for x in ["settings.html","settings.js","settings.css","i18n.js","locales"]),
+      "CMake copies settings page, i18n.js and locales")
 print(f"\nci_gate: {len(fails)} failures")
 sys.exit(1 if fails else 0)
