@@ -1277,7 +1277,7 @@ static void Broadcast() {
             ",scheme:" + JsString(pp->scheme) + "}"
           : std::string("null"));
   }
-     << ",panelMode:" << JsString(g_panel_mode)
+  js << ",panelMode:" << JsString(g_panel_mode)
      << ",settingsSection:" << JsString(g_settings_section)
      << ",toolsView:" << JsString(g_tools_view)
      << ",findOpen:" << (g_find.open ? "true" : "false")
