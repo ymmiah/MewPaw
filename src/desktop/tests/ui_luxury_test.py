@@ -431,5 +431,22 @@ if "onclick" in dev_seg: fails.append("PAW-12 dev panel uses inline onclick")
 if fails:
     print("FAIL:", fails)
     sys.exit(1)
+
+# Audit-fix: interstitial luxury/logo, zero onclick, palette, i18n, themes live, icons wired
+inter=(R/"interstitial.html").read_text(encoding="utf-8")
+for bad in ["logo.webp","#8B5CF6","gradient","midnight","cloud","violet"]:
+    if bad in inter: fails.append(f"interstitial contains '{bad}'")
+if "Vault-Paw" not in inter or "themes/themes.css" not in inter: fails.append("interstitial emblem/themes missing")
+if "onclick=" in ui: fails.append("ui.html inline onclick remains")
+for req in ['id="palettePanel"','palette-open','Ctrl+Shift+K','localePick','applyLocale','data-i18n','themes/themes.css']:
+    if req not in ui: fails.append(f"audit-fix ui missing '{req}'")
+if "themes/themes.css" not in start: fails.append("start.html themes.css not live")
+for icon in ["mp-icon-folder","mp-icon-home","mp-icon-retry","mp-icon-webrtc","mp-icon-eye"]:
+    if ui.count("#"+icon)<1: fails.append(f"icon {icon} unwired")
+import json as _json
+for code in ["en","ur","bn"]:
+    if not (R/f"locales/{code}.json").exists(): fails.append(f"locale {code} missing")
+if fails:
+    print("FAIL:", fails); sys.exit(1)
 print(f"ui_luxury {len(icons)} icons ({len(mp_refs)} wired), 4 themes, CSS/rail/statusBar/masking/theme-sync + PAW-02 panels/menu/shortcuts + PAW-03 download core + PAW-04 download drawer + PAW-05 privacy/security + PAW-07 speed/RAM + PAW-08 pro security + PAW-09 accessibility/Smart Listen + PAW-10 document/print + PAW-11 student/daily-driver + PAW-12 developer/doctor OK")
 sys.exit(0)

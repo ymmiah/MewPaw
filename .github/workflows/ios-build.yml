@@ -4,9 +4,9 @@ permissions:
 on:
   workflow_call:
   pull_request:
-    paths: ["src/ios/**", "src/core/downloader/**", "src/design/**", ".github/workflows/ios-build.yml"]
+    paths: ["src/ios/**", "src/core/**", "src/desktop/locales/**", "src/design/**", ".github/workflows/ios-build.yml"]
   push:
-    paths: ["src/ios/**", "src/core/downloader/**", "src/design/**", ".github/workflows/ios-build.yml"]
+    paths: ["src/ios/**", "src/core/**", "src/desktop/locales/**", "src/design/**", ".github/workflows/ios-build.yml"]
   workflow_dispatch:
 jobs:
   build:

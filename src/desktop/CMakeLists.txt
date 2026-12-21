@@ -190,6 +190,11 @@ add_custom_command(TARGET mewpaw POST_BUILD
   COMMENT "Copying MewPaw bespoke SVG icon pack beside the executable")
 add_custom_command(TARGET mewpaw POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_directory
+    ${CMAKE_CURRENT_SOURCE_DIR}/locales
+    $<TARGET_FILE_DIR:mewpaw>/locales
+  COMMENT "Copying MewPaw locales beside the executable")
+add_custom_command(TARGET mewpaw POST_BUILD
+  COMMAND ${CMAKE_COMMAND} -E copy_directory
     ${CMAKE_CURRENT_SOURCE_DIR}/themes
     $<TARGET_FILE_DIR:mewpaw>/themes
   COMMENT "Copying MewPaw luxury themes beside the executable")
@@ -208,19 +213,6 @@ add_custom_command(TARGET mewpaw POST_BUILD
 # missing optional asset (the app already tolerates their absence).
 set(_MEWPAW_OPTIONAL_ASSETS "")
 
-# logo.webp: prefer a copy beside the sources, else the canonical
-# branding asset in app/assets (present in the repo).
-if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/logo.webp")
-  list(APPEND _MEWPAW_OPTIONAL_ASSETS
-    "${CMAKE_CURRENT_SOURCE_DIR}/logo.webp")
-elseif(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../app/assets/logo.webp")
-  list(APPEND _MEWPAW_OPTIONAL_ASSETS
-    "${CMAKE_CURRENT_SOURCE_DIR}/../../app/assets/logo.webp")
-else()
-  message(WARNING
-    "MewPaw: logo.webp not found in src/desktop or app/assets; "
-    "building without it.")
-endif()
 
 # logo.png (window icon): copy only if it exists; never generate or
 # require it here.
@@ -310,3 +302,16 @@ add_test(NAME document COMMAND document_test)
 add_executable(developer_test
   ${CMAKE_CURRENT_SOURCE_DIR}/../core/developer/tests/developer_test.cc)
 add_test(NAME developer COMMAND developer_test)
+
+# MAP agent-language tests in ctest (typed intents, encrypted serious
+# payloads, owner-audit rendering, session pairing/revoke).
+add_executable(map_test ${CMAKE_CURRENT_SOURCE_DIR}/../map/tests/map_test.cc)
+target_link_libraries(map_test mewpaw_crypto_lib)
+add_test(NAME map COMMAND map_test)
+add_executable(map_session_test ${CMAKE_CURRENT_SOURCE_DIR}/../map/tests/session_test.cc)
+target_link_libraries(map_session_test mewpaw_crypto_lib)
+if(WIN32)
+  # session.h uses Winsock (accept/send/recv/WSAStartup) directly.
+  target_link_libraries(map_session_test ws2_32)
+endif()
+add_test(NAME map_session COMMAND map_session_test)

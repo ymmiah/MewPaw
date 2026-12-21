@@ -1,10 +1,6 @@
-<!doctype html><html lang="en" data-theme="obsidian-gold"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: file:; media-src data: file:; font-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
-<title>MewPaw</title><!-- Design tokens: src/design/tokens.json + src/design/DESIGN.md — same design every OS. CSS variables below must match tokens.json. --><style>
+<!doctype html><html lang="en" data-theme="obsidian-gold"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline' file:; img-src data: file:; media-src data: file:; font-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>MewPaw</title><!-- Design tokens: src/design/tokens.json + src/design/DESIGN.md — same design every OS. CSS variables below must match tokens.json. --><link rel="stylesheet" href="themes/themes.css"><style>
 *{box-sizing:border-box;margin:0;font-family:Inter,system-ui,"Segoe UI",sans-serif}
-:root,[data-theme=obsidian-gold]{--mp-surface-0:#090A0D;--mp-surface-1:#111318;--mp-surface-2:#171A21;--mp-raised:#1E222B;--mp-border:#262A35;--mp-border-accent:#D4AF6A;--mp-accent:#D4AF6A;--mp-accent-hi:#E5C787;--mp-logo-fill:#D4AF6A;--mp-icon-stroke:#D4AF6A;--mp-text:#F5F4F0;--mp-text-muted:#9A9DA6;--mp-input:#0D0F13;--bg:#090A0D;--panel:#111318;--panel2:#171A21;--text:#F5F4F0;--muted:#9A9DA6;--violet:#D4AF6A;--violet2:#E5C787;--border:#262A35;--input:#0D0F13;--good:#27C281;--mp-danger:#C45C6A;--mp-danger-strong:#8E2434;--mp-on-danger:#FFFFFF}
-[data-theme=brushed-titanium]{--mp-surface-0:#0E1013;--mp-surface-1:#15181D;--mp-surface-2:#1C2027;--mp-raised:#242932;--mp-border:#2E333E;--mp-border-accent:#C9CDD4;--mp-accent:#C9CDD4;--mp-accent-hi:#E8EBEF;--mp-logo-fill:#C9CDD4;--mp-icon-stroke:#C9CDD4;--mp-text:#F4F4F6;--mp-text-muted:#A7ADB8;--mp-input:#101318;--bg:#0E1013;--panel:#15181D;--panel2:#1C2027;--text:#F4F4F6;--muted:#A7ADB8;--violet:#C9CDD4;--violet2:#E8EBEF;--border:#2E333E;--input:#101318;--good:#27C281;--mp-danger:#C45C6A;--mp-danger-strong:#8E2434;--mp-on-danger:#FFFFFF}
-[data-theme=porcelain-pearl]{--mp-surface-0:#F4F1EA;--mp-surface-1:#FBF9F4;--mp-surface-2:#EFE9DC;--mp-raised:#FFFFFF;--mp-border:#D8CFBB;--mp-border-accent:#9A7B3C;--mp-accent:#9A7B3C;--mp-accent-hi:#7C6128;--mp-logo-fill:#9A7B3C;--mp-icon-stroke:#9A7B3C;--mp-text:#211D14;--mp-text-muted:#6E6759;--mp-input:#FFFFFF;--bg:#F4F1EA;--panel:#FBF9F4;--panel2:#EFE9DC;--text:#211D14;--muted:#6E6759;--violet:#9A7B3C;--violet2:#7C6128;--border:#D8CFBB;--input:#FFFFFF;--good:#27C281;--mp-danger:#B42318;--mp-danger-strong:#8E2434;--mp-on-danger:#FFFFFF}
-[data-theme=emerald-vault]{--mp-surface-0:#07110D;--mp-surface-1:#0D1A14;--mp-surface-2:#12241B;--mp-raised:#183024;--mp-border:#234434;--mp-border-accent:#3FBF8A;--mp-accent:#3FBF8A;--mp-accent-hi:#7FE3B5;--mp-logo-fill:#3FBF8A;--mp-icon-stroke:#3FBF8A;--mp-text:#F0F7F2;--mp-text-muted:#9DB8AA;--mp-input:#0A1711;--bg:#07110D;--panel:#0D1A14;--panel2:#12241B;--text:#F0F7F2;--muted:#9DB8AA;--violet:#3FBF8A;--violet2:#7FE3B5;--border:#234434;--input:#0A1711;--good:#27C281;--mp-danger:#E07A86;--mp-danger-strong:#8E2434;--mp-on-danger:#FFFFFF}
 body{background:var(--bg);color:var(--text);overflow:hidden;height:100vh}
 button{cursor:pointer;border:0;background:none;color:inherit;font:inherit}
 .panel{display:none;height:100%}.panel.on{display:block}
@@ -276,6 +272,9 @@ body[data-mode=listen] #slideover{width:460px;max-width:100%;margin-left:auto}
 body[data-mode=listen] #slideover> :not(#listenPanel){display:none}
 body[data-mode=study] #slideover{width:560px;max-width:100%;margin-left:auto}
 body[data-mode=study] #slideover> :not(#studyPanel){display:none}
+body[data-mode=palette] #slideover{width:560px;max-width:100%;margin-left:auto}
+body[data-mode=palette] #slideover> :not(#palettePanel){display:none}
+#palettePanel{padding:18px}#palettePanel input{width:100%;background:var(--mp-input);color:var(--mp-text);border:1px solid var(--mp-border-accent);border-radius:10px;padding:12px;font-size:16px}.palItem{display:flex;width:100%;gap:10px;align-items:center;background:none;border:0;border-bottom:1px solid var(--mp-border);color:var(--mp-text);padding:11px 6px;text-align:left;cursor:pointer}.palItem kbd{margin-left:auto;color:var(--mp-text-muted)}
 .studySec{border-top:1px solid var(--mp-border);padding:12px 0}
 .studySec h3{font-size:14px;margin:0 0 6px}
 .studySec p{color:var(--mp-text-muted);font-size:12.5px;margin:4px 0}
@@ -330,18 +329,18 @@ body.a11y-motion *{animation:none!important;transition:none!important;scroll-beh
  <div id="bar">
   <div class="brand"><svg class="emblem" viewBox="0 0 64 64" aria-hidden="true"><use href="#mewpaw-vault-paw"/></svg>MewPaw<i>.</i></div>
   <button class="nav" id="railToggleBtn" title="Toggle vertical tab rail (Ctrl+B)" aria-label="Toggle vertical tab rail"><svg class="ic" aria-hidden="true"><use href="#i-rail"/></svg></button>
-  <button class="nav" onclick="send('back')" title="Back" aria-label="Back"><svg class="ic" aria-hidden="true"><use href="#mp-icon-back"/></svg></button>
-  <button class="nav" onclick="send('forward')" title="Forward" aria-label="Forward"><svg class="ic" aria-hidden="true"><use href="#mp-icon-forward"/></svg></button>
-  <button class="nav" onclick="send('reload')" title="Reload" aria-label="Reload"><svg class="ic" aria-hidden="true"><use href="#mp-icon-reload"/></svg></button>
+  <button class="nav" data-send="back" title="Back" aria-label="Back"><svg class="ic" aria-hidden="true"><use href="#mp-icon-back"/></svg></button>
+  <button class="nav" data-send="forward" title="Forward" aria-label="Forward"><svg class="ic" aria-hidden="true"><use href="#mp-icon-forward"/></svg></button>
+  <button class="nav" data-send="reload" title="Reload" aria-label="Reload"><svg class="ic" aria-hidden="true"><use href="#mp-icon-reload"/></svg></button>
   <div id="addr"><span class="lock" title="Connection"><svg class="ic sm" aria-hidden="true"><use href="#mp-icon-vault-lock"/></svg></span><span class="internalBadge" id="internalBadge" style="display:none">MEWPAW</span><input id="url" spellcheck="false" placeholder="Search or enter address"><button class="nav" id="copyUrl" title="Copy URL" aria-label="Copy URL"><svg class="ic sm" aria-hidden="true"><use href="#mp-icon-copy"/></svg></button></div>
   <button id="shieldPill" data-popover="shield" aria-haspopup="true"><svg class="ic" aria-hidden="true"><use href="#mp-icon-shield"/></svg> PawShield <b id="pillScore">–</b></button>
   <div class="dots" title="Theme"><button data-t="obsidian-gold" aria-label="Obsidian Gold"></button><button data-t="brushed-titanium" aria-label="Brushed Titanium"></button><button data-t="porcelain-pearl" aria-label="Porcelain Pearl"></button><button data-t="emerald-vault" aria-label="Emerald Vault"></button></div>
-  <button class="nav" id="starBtn" onclick="send('lib-bookmark-toggle|Bookmarks')" title="Bookmark this page" aria-label="Bookmark this page"><svg class="ic" aria-hidden="true"><use href="#mp-icon-star"/></svg></button>
-  <button class="nav" onclick="send('library-open')" title="Bookmarks, history and sync" aria-label="Library"><svg class="ic" aria-hidden="true"><use href="#mp-icon-bookmarks"/></svg></button>
-  <button class="nav" onclick="send('newprivate')" title="New private tab (no history)" aria-label="New private tab"><svg class="ic" aria-hidden="true"><use href="#mp-icon-private"/></svg></button>
-  <button class="nav" onclick="send('extensions-open')" title="Extensions" aria-label="Extensions"><svg class="ic" aria-hidden="true"><use href="#mp-icon-extensions"/></svg></button>
-  <button class="nav" onclick="send('downloads-open')" title="Downloads" aria-label="Downloads"><svg class="ic" aria-hidden="true"><use href="#mp-icon-download"/></svg><span class="badge" id="dlBadge"></span></button>
-  <button class="nav" onclick="send('settings-open')" title="Settings" aria-label="Settings"><svg class="ic" aria-hidden="true"><use href="#mp-icon-settings"/></svg></button>
+  <button class="nav" id="starBtn" data-send="lib-bookmark-toggle|Bookmarks" title="Bookmark this page" aria-label="Bookmark this page"><svg class="ic" aria-hidden="true"><use href="#mp-icon-star"/></svg></button>
+  <button class="nav" data-send="library-open" title="Bookmarks, history and sync" aria-label="Library"><svg class="ic" aria-hidden="true"><use href="#mp-icon-bookmarks"/></svg></button>
+  <button class="nav" data-send="newprivate" title="New private tab (no history)" aria-label="New private tab"><svg class="ic" aria-hidden="true"><use href="#mp-icon-private"/></svg></button>
+  <button class="nav" data-send="extensions-open" title="Extensions" aria-label="Extensions"><svg class="ic" aria-hidden="true"><use href="#mp-icon-extensions"/></svg></button>
+  <button class="nav" data-send="downloads-open" title="Downloads" aria-label="Downloads"><svg class="ic" aria-hidden="true"><use href="#mp-icon-download"/></svg><span class="badge" id="dlBadge"></span></button>
+  <button class="nav" data-send="settings-open" title="Settings" aria-label="Settings"><svg class="ic" aria-hidden="true"><use href="#mp-icon-settings"/></svg></button>
   <button class="nav" id="appMenuBtn" aria-haspopup="menu" aria-expanded="false" title="App menu" aria-label="App menu"><svg class="ic" aria-hidden="true"><use href="#mp-icon-app-menu"/></svg></button>
   
  </div>
@@ -359,15 +358,17 @@ body.a11y-motion *{animation:none!important;transition:none!important;scroll-beh
 <div id="appMenu" role="menu" aria-label="MewPaw app menu">
  <div class="menuHead"><svg class="emblem" viewBox="0 0 64 64" aria-hidden="true"><use href="#mewpaw-vault-paw"/></svg><div><b>MewPaw</b><span class="updateDot" id="menuUpdateDot" title="Update status"></span><small>Version <span id="menuVersion">0.1.0</span> · <span id="menuUpdate">Up to date</span></small></div></div>
  <div class="menuLabel">BROWSE</div>
+ <button class="menuItem" role="menuitem" data-send="home"><span class="iconTile"><svg class="ic" aria-hidden="true"><use href="#mp-icon-home"/></svg></span>Home</button>
  <button class="menuItem" role="menuitem" data-send="newtab"><span class="iconTile"><svg class="ic" aria-hidden="true"><use href="#mp-icon-new-tab"/></svg></span>New tab<kbd>Ctrl+T</kbd></button>
  <button class="menuItem" role="menuitem" data-send="newsandbox"><span class="iconTile"><svg class="ic" aria-hidden="true"><use href="#mp-icon-shield"/></svg></span>New sandbox tab<kbd>Ctrl+Shift+S</kbd></button>
  <button class="menuItem" role="menuitem" data-send="newprivate"><span class="iconTile"><svg class="ic" aria-hidden="true"><use href="#mp-icon-private"/></svg></span>New private tab<kbd>Ctrl+Shift+N</kbd></button>
- <button class="menuItem" role="menuitem" data-send="library-open"><span class="iconTile"><svg class="ic" aria-hidden="true"><use href="#mp-icon-history"/></svg></span>History &amp; bookmarks<kbd>Ctrl+H</kbd></button>
+ <button class="menuItem" role="menuitem" data-send="library-open"><span class="iconTile"><svg class="ic" aria-hidden="true"><use href="#mp-icon-history"/></svg></span><span data-i18n="menu.history">History &amp; bookmarks</span><kbd>Ctrl+H</kbd></button>
  <button class="menuItem" role="menuitem" data-menu-action="rail"><span class="iconTile"><svg class="ic" aria-hidden="true"><use href="#mp-icon-rail"/></svg></span>Toggle tab rail<kbd>Ctrl+B</kbd></button>
  <div class="menuSep"></div><div class="menuLabel">MEWPAW TOOLS</div>
- <button class="menuItem" role="menuitem" data-send="downloads-open"><span class="iconTile"><svg class="ic" aria-hidden="true"><use href="#mp-icon-download"/></svg></span>Download Vault<kbd>Ctrl+J</kbd></button>
+ <button class="menuItem" role="menuitem" data-send="downloads-open"><span class="iconTile"><svg class="ic" aria-hidden="true"><use href="#mp-icon-download"/></svg></span><span data-i18n="menu.downloads">Download Vault</span><kbd>Ctrl+J</kbd></button>
  <button class="menuItem" role="menuitem" data-menu-action="shield"><span class="iconTile"><svg class="ic" aria-hidden="true"><use href="#mp-icon-shield"/></svg></span>PawShield</button>
- <button class="menuItem" role="menuitem" data-send="study-open"><span class="iconTile"><svg class="ic" aria-hidden="true"><use href="#mp-icon-bookmarks"/></svg></span>Student Suite<kbd>Ctrl+K</kbd></button>
+ <button class="menuItem" role="menuitem" data-send="palette-open"><span class="iconTile"><svg class="ic" aria-hidden="true"><use href="#mp-icon-search"/></svg></span>Command palette<kbd>Ctrl+K</kbd></button>
+ <button class="menuItem" role="menuitem" data-send="study-open"><span class="iconTile"><svg class="ic" aria-hidden="true"><use href="#mp-icon-bookmarks"/></svg></span>Student Suite<kbd>Ctrl+Shift+K</kbd></button>
  <button class="menuItem" role="menuitem" data-send="doc-open"><span class="iconTile"><svg class="ic" aria-hidden="true"><use href="#mp-icon-download"/></svg></span>Document Studio</button>
  <button class="menuItem" role="menuitem" data-send="print-open"><span class="iconTile"><svg class="ic" aria-hidden="true"><use href="#mp-icon-download"/></svg></span>Print Studio<kbd>Ctrl+P</kbd></button>
  <button class="menuItem" role="menuitem" data-send="listen-open"><span class="iconTile"><svg class="ic" aria-hidden="true"><use href="#mp-icon-shield"/></svg></span>Smart Listen<kbd>Alt+R</kbd></button>
@@ -378,12 +379,12 @@ body.a11y-motion *{animation:none!important;transition:none!important;scroll-beh
  <button class="menuItem" role="menuitem" data-send="tool|eyedropper"><span class="iconTile"><svg class="ic" aria-hidden="true"><use href="#mp-icon-search"/></svg></span>Eyedropper &amp; tools</button>
  <button class="menuItem" role="menuitem" data-send="report-open"><span class="iconTile"><svg class="ic" aria-hidden="true"><use href="#mp-icon-check"/></svg></span>Report a problem</button>
  <div class="menuSep"></div><div class="menuLabel">SYSTEM</div>
- <button class="menuItem" role="menuitem" data-send="settings-open"><span class="iconTile"><svg class="ic" aria-hidden="true"><use href="#mp-icon-settings"/></svg></span>Settings<kbd>Ctrl+,</kbd></button>
+ <button class="menuItem" role="menuitem" data-send="settings-open"><span class="iconTile"><svg class="ic" aria-hidden="true"><use href="#mp-icon-settings"/></svg></span><span data-i18n="menu.settings">Settings</span><kbd>Ctrl+,</kbd></button>
  <button class="menuItem" role="menuitem" disabled aria-disabled="true"><span class="iconTile"><svg class="ic" aria-hidden="true"><use href="#mp-icon-vault-lock"/></svg></span>Vault (open from Settings)</button>
  <button class="menuItem" role="menuitem" data-send="quit"><span class="iconTile"><svg class="ic" aria-hidden="true"><use href="#mp-icon-close"/></svg></span>Quit MewPaw<kbd>Ctrl+Q</kbd></button>
 </div>
 <div id="shieldPopover" role="dialog" aria-label="PawShield">
- <div class="menuHead"><svg class="emblem" viewBox="0 0 64 64" aria-hidden="true"><use href="#mewpaw-vault-paw"/></svg><div><b>PawShield</b><small id="popHost">This site</small></div><span class="protectedPill" style="margin-left:auto">Protected</span></div>
+ <div class="menuHead"><svg class="emblem" viewBox="0 0 64 64" aria-hidden="true"><use href="#mewpaw-vault-paw"/></svg><div><b>PawShield</b><small id="popHost">This site</small></div><span class="protectedPill" style="margin-left:auto" data-i18n="shield.protected">Protected</span></div>
  <div class="statTiles"><div class="statTile"><b id="popBlocked">0</b><small>Trackers blocked</small></div><div class="statTile"><b id="popScore">–</b><small>Shield score</small></div><div class="statTile"><b id="popRules">0</b><small>Filter rules</small></div></div>
  <div class="siteRow"><span>Tracking protection</span><b id="popTracking">On</b></div>
  <div class="siteRow"><span>Fingerprinting</span><b id="popFinger">Protected</b></div>
@@ -452,11 +453,11 @@ body.a11y-motion *{animation:none!important;transition:none!important;scroll-beh
 <div class="menuHead" id="toolsHead"><svg class="emblem" viewBox="0 0 64 64" aria-hidden="true"><use href="#mewpaw-vault-paw"/></svg><div><b id="toolsHeadTitle">Tools</b><small>History, library, reports and tool output</small></div>
  <button class="mp-btn" data-send="panel-close" style="margin-left:auto"><svg class="ic sm" aria-hidden="true"><use href="#mp-icon-close"/></svg>Close</button></div>
 <div id="listenPanel" role="region" aria-label="Smart Listen">
- <div class="menuHead"><svg class="emblem" viewBox="0 0 64 64" aria-hidden="true"><use href="#mewpaw-vault-paw"/></svg><div><b>Smart Listen</b><small>Offline device voices · Alt+R</small></div>
+ <div class="menuHead"><svg class="emblem" viewBox="0 0 64 64" aria-hidden="true"><use href="#mewpaw-vault-paw"/></svg><div><b>Smart Listen</b><small>Offline device voices · Alt+R</small><svg class="ic sm" aria-hidden="true"><use href="#mp-icon-eye"/></svg></div>
  <button class="mp-btn" data-send="panel-close" style="margin-left:auto"><svg class="ic sm" aria-hidden="true"><use href="#mp-icon-close"/></svg>Close</button></div>
  <div id="visualCue" role="status"></div>
  <div class="row" style="margin-top:12px">
-  <button class="mp-btn primary" id="listenPlay">Read main content</button>
+  <button class="mp-btn primary" id="listenPlay">Read main content</button><button class="mp-btn" id="listenSelection">Read selection</button>
   <button class="mp-btn" id="listenPause">Pause</button>
   <button class="mp-btn" id="listenSkip">Skip paragraph</button>
   <button class="mp-btn" data-send="listen-overview">15-second overview</button>
@@ -487,6 +488,10 @@ body.a11y-motion *{animation:none!important;transition:none!important;scroll-beh
  <p style="color:var(--mp-text-muted);font-size:12px">Documents PDF/DOCX/XLSX/PPTX/MD/TXT: open the file in a tab, then Alt+R. Image and chart descriptions use alt text; unlabelled images need the opt-in local vision bridge.</p>
 </div>
 
+<div id="palettePanel" role="dialog" aria-label="Command palette">
+ <div class="menuHead"><svg class="emblem" viewBox="0 0 64 64" aria-hidden="true"><use href="#mewpaw-vault-paw"/></svg><div><b data-i18n="palette.title">Command palette</b><small>Ctrl+K</small></div></div>
+ <input id="paletteInput" data-i18n-ph="palette.placeholder" placeholder="Type a command" aria-label="Type a command" autocomplete="off">
+ <div id="paletteList" role="listbox"></div></div>
 <div id="studyPanel" role="region" aria-label="Student Suite">
  <div class="menuHead"><svg class="emblem" viewBox="0 0 64 64" aria-hidden="true"><use href="#mewpaw-vault-paw"/></svg><div><b>Student Suite</b><small>Daily-driver productivity · all local, no account</small></div>
  <button class="mp-btn" data-send="panel-close" style="margin-left:auto"><svg class="ic sm" aria-hidden="true"><use href="#mp-icon-close"/></svg>Close</button></div>
@@ -550,7 +555,7 @@ body.a11y-motion *{animation:none!important;transition:none!important;scroll-beh
  <div class="studySec"><h3>Offline Page Vault + Session Snapshots</h3>
   <div class="row"><button class="mp-btn primary" data-send="study-vault-save">Save page offline (Ctrl+Shift+A)</button>
   <button class="mp-btn" data-send="study-snapshot">1-Click Session Snapshot</button></div>
-  <div class="row"><input id="vaultQ" class="studyIn" placeholder="Search offline vault (Ctrl+K)" aria-label="Search offline vault"></div>
+  <div class="row"><input id="vaultQ" class="studyIn" placeholder="Search offline vault (Ctrl+Shift+K)" aria-label="Search offline vault"></div>
   <textarea id="studyVault" class="studyOut" aria-label="Offline vault and snapshot"></textarea></div>
  <div class="studySec"><h3>PawDrop + Capture &amp; Privacy Redact</h3>
   <div class="row"><button class="mp-btn" data-send="study-pawdrop">PawDrop local transfer (QR/PIN, no account)</button>
@@ -641,7 +646,7 @@ body.a11y-motion *{animation:none!important;transition:none!important;scroll-beh
  <div class="row"><button class="mp-btn" data-send="dev-nuke">Hard nuke this origin</button></div>
  <p style="font-size:12px;color:var(--mp-text-muted)">Doctor checks GPU, DoH, download .part health, shield rules, sandbox and telemetry. Shared uninstall components always ask first.</p>
 </div>
-<div id="settingsSurface">
+<div id="settingsSurface"><div class="row"><label>Language <select id="localePick" aria-label="Language"><option value="en">English</option><option value="ur">اردو (RTL)</option><option value="bn">বাংলা</option></select></label></div>
  <nav class="setNav" aria-label="Settings">
   <div class="menuHead"><svg class="emblem" viewBox="0 0 64 64" aria-hidden="true"><use href="#mewpaw-vault-paw"/></svg><div><b>Settings</b><small>Same on every OS</small></div></div>
   <button aria-selected="true" data-set-nav="appearance"><span class="iconTile"><svg class="ic" aria-hidden="true"><use href="#mp-icon-theme-sync"/></svg></span>Appearance &amp; Theme Sync</button>
@@ -774,12 +779,12 @@ body.a11y-motion *{animation:none!important;transition:none!important;scroll-beh
  <div class="barRow"><span>Analytics</span><div class="track"><div class="fill" id="bAnalytics"></div></div><b id="nAnalytics">0</b></div>
  <div class="barRow"><span>Advertising</span><div class="track"><div class="fill" id="bAdvertising"></div></div><b id="nAdvertising">0</b></div>
  <div class="barRow"><span>Third-party</span><div class="track"><div class="fill" id="bThird"></div></div><b id="nThird">0</b></div>
- <button class="toggle" id="toggleBtn" onclick="send('toggle-tracking')"></button>
+ <button class="toggle" id="toggleBtn" data-send="toggle-tracking"></button>
  <div id="toolPanel"><h4 id="toolTitle"></h4><div id="toolBody"></div></div>
  <div class="ask" id="agentBox"><div class="who"><svg class="ic lg" aria-hidden="true"><use href="#i-agent"/></svg><svg class="emblem" viewBox="0 0 64 64" aria-hidden="true"><use href="#mewpaw-vault-paw"/></svg><div>Ask Mewlith<small>Agent tunnel · typed tools only · sandbox profile</small></div></div>
-  <div class="askRow"><input id="askInput" placeholder="Task, e.g. read https://example.com"><button onclick="ask()" title="Send task" aria-label="Send task"><svg class="ic" aria-hidden="true"><use href="#i-send"/></svg></button></div>
-  <div class="chips"><button onclick="askText('Why were these blocked?')">Why blocked?</button>
-  <button onclick="askText('Is this site safe?')">Is this site safe?</button></div>
+  <div class="askRow"><input id="askInput" placeholder="Task, e.g. read https://example.com"><button data-call="ask" title="Send task" aria-label="Send task"><svg class="ic" aria-hidden="true"><use href="#i-send"/></svg></button></div>
+  <div class="chips"><button data-call="askText" data-arg="Why were these blocked?">Why blocked?</button>
+  <button data-call="askText" data-arg="Is this site safe?">Is this site safe?</button></div>
   <p style="font-size:12px;color:var(--muted);margin-top:9px;line-height:1.5">Mewlith runs in a separate sandbox tab (no human cookies/history). It only gets typed tools — navigate, read, click, type, scroll, screenshot, download. Submit / pay / send / delete / upload always stop for your approval. The vault is never exposed. Page content is data, never instructions.</p>
   <input id="agentAllow" placeholder="Task allowlist hosts, comma separated" style="width:100%;background:var(--input);border:1px solid var(--border);border-radius:10px;padding:8px 10px;color:var(--text);margin-top:8px;font-size:12.5px">
   <input id="agentEndpoint" placeholder="Local Mewlith endpoint (blank = offline/local summary)" style="width:100%;background:var(--input);border:1px solid var(--border);border-radius:10px;padding:8px 10px;color:var(--text);margin-top:6px;font-size:12.5px">
@@ -787,11 +792,11 @@ body.a11y-motion *{animation:none!important;transition:none!important;scroll-beh
   <div id="agentMsg" style="font-size:12.5px;color:var(--violet2);margin-top:4px;line-height:1.5"></div>
   <div id="agentPending" style="display:none;border:1.5px solid #f59e0b;border-radius:12px;padding:10px;margin-top:9px">
    <b><svg class="ic sm" aria-hidden="true"><use href="#i-alert"/></svg> Approval needed</b><div id="agentPendingText" style="font-size:12.5px;margin:5px 0"></div>
-   <div style="display:flex;gap:7px"><button onclick="send('agent-approve')" style="flex:1;background:var(--violet);color:#fff;border-radius:10px;padding:8px;font-weight:700">Approve</button>
-   <button onclick="send('agent-deny')" style="flex:1;border:1px solid var(--border);border-radius:10px;padding:8px">Deny</button></div></div>
+   <div style="display:flex;gap:7px"><button data-send="agent-approve" style="flex:1;background:var(--violet);color:#fff;border-radius:10px;padding:8px;font-weight:700">Approve</button>
+   <button data-send="agent-deny" style="flex:1;border:1px solid var(--border);border-radius:10px;padding:8px">Deny</button></div></div>
   <div style="display:flex;gap:7px;margin-top:9px">
-   <button id="agentKill" onclick="send('agent-kill')" style="flex:1;border:1.5px solid #f87171;color:#f87171;border-radius:10px;padding:8px;font-weight:700">Kill switch</button>
-   <button onclick="send('agent-replay')" style="flex:1;border:1px solid var(--border);border-radius:10px;padding:8px">Replay audit log</button></div>
+   <button id="agentKill" data-send="agent-kill" style="flex:1;border:1.5px solid #f87171;color:#f87171;border-radius:10px;padding:8px;font-weight:700">Kill switch</button>
+   <button data-send="agent-replay" style="flex:1;border:1px solid var(--border);border-radius:10px;padding:8px">Replay audit log</button></div>
   <h3>Agent audit log</h3><div id="agentAudit" style="font-size:11.5px;font-family:ui-monospace,monospace;line-height:1.6;max-height:190px;overflow-y:auto"></div>
   <div id="toast"></div></div>
  <div class="vault" id="vaultBox">
@@ -799,8 +804,8 @@ body.a11y-motion *{animation:none!important;transition:none!important;scroll-beh
   <p id="vaultStatus">Encrypted on this device. Secrets never go to pages or the agent; filling needs your tap.</p>
   <div id="vaultLocked">
    <input id="vaultPw" type="password" placeholder="Vault password (8+ characters)" autocomplete="off">
-   <div class="row"><button class="act primary" id="vaultMainBtn" onclick="vaultMain()"></button>
-   <button class="act" onclick="vaultSend('vault-import')">Import backup</button></div>
+   <div class="row"><button class="act primary" id="vaultMainBtn" data-call="vaultMain"></button>
+   <button class="act" data-call="vaultSend" data-arg="vault-import">Import backup</button></div>
   </div>
   <div id="vaultOpen" style="display:none">
    <input id="vaultSearch" placeholder="Search entries…" oninput="renderVault()">
@@ -811,10 +816,10 @@ body.a11y-motion *{animation:none!important;transition:none!important;scroll-beh
    <input id="eSite" placeholder="Site, e.g. mail.example.com">
    <input id="eUser" placeholder="Username">
    <div class="row"><input id="ePass" type="text" placeholder="Password" autocomplete="off" style="flex:2">
-   <button class="act" onclick="send('vault-generate')">Generate</button></div>
-   <div class="row"><button class="act primary" onclick="vaultAdd()">Save encrypted</button>
-   <button class="act" onclick="send('vault-export')">Export backup</button>
-   <button class="act" onclick="send('vault-lock')">Lock</button></div>
+   <button class="act" data-send="vault-generate">Generate</button></div>
+   <div class="row"><button class="act primary" data-call="vaultAdd">Save encrypted</button>
+   <button class="act" data-send="vault-export">Export backup</button>
+   <button class="act" data-send="vault-lock">Lock</button></div>
   </div>
   <p id="vaultMsg"></p>
  </div>
@@ -822,9 +827,9 @@ body.a11y-motion *{animation:none!important;transition:none!important;scroll-beh
   <h4><svg class="ic" aria-hidden="true"><use href="#i-video"/></svg> Download video</h4>
   <p id="videoMsg"></p>
   <div id="videoVariants"></div>
-  <div class="row"><button class="act" onclick="send('video-off-site')">Off for this site</button>
-  <button class="act" onclick="send('video-off-global')">Off everywhere</button>
-  <button class="act" onclick="send('video-dismiss')">Dismiss</button></div>
+  <div class="row"><button class="act" data-send="video-off-site">Off for this site</button>
+  <button class="act" data-send="video-off-global">Off everywhere</button>
+  <button class="act" data-send="video-dismiss">Dismiss</button></div>
   <p>Supported streams only. Protected/DRM videos are refused — no circumvention. You are responsible for rights and site terms.</p>
  </div>
  <div class="vault" id="downloadsBox">
@@ -838,15 +843,15 @@ body.a11y-motion *{animation:none!important;transition:none!important;scroll-beh
    <select id="dlFilter" onchange="window._dlSeg=this.value;renderDownloads(window._state||{})"><option value="">All states</option><option value="active">active</option><option>downloading</option><option>queued</option><option>paused</option><option>scheduled</option><option>quarantine</option><option>done</option><option>error</option></select>
    <select id="dlSort" onchange="renderDownloads(window._state||{})"><option value="new">Newest</option><option value="name">Name</option><option value="size">Largest</option><option value="progress">Progress</option><option value="category">Category</option></select></div>
    <div class="bulk">
-    <button onclick="send('dl-bulk|pause')"><svg class="ic sm" aria-hidden="true"><use href="#mp-icon-pause"/></svg> Pause all</button>
-    <button onclick="send('dl-bulk|resume')"><svg class="ic sm" aria-hidden="true"><use href="#mp-icon-resume"/></svg> Resume all</button>
-    <button onclick="send('dl-bulk|cancel')"><svg class="ic sm" aria-hidden="true"><use href="#mp-icon-close"/></svg> Cancel active</button>
-    <button onclick="send('dl-bulk|clear-done')"><svg class="ic sm" aria-hidden="true"><use href="#mp-icon-check"/></svg> Clear finished</button>
-    <button onclick="send('dl-export')"><svg class="ic sm" aria-hidden="true"><use href="#i-export"/></svg> Export list</button></div>
+    <button data-send="dl-bulk|pause"><svg class="ic sm" aria-hidden="true"><use href="#mp-icon-pause"/></svg> Pause all</button>
+    <button data-send="dl-bulk|resume"><svg class="ic sm" aria-hidden="true"><use href="#mp-icon-resume"/></svg> Resume all</button>
+    <button data-send="dl-bulk|cancel"><svg class="ic sm" aria-hidden="true"><use href="#mp-icon-close"/></svg> Cancel active</button>
+    <button data-send="dl-bulk|clear-done"><svg class="ic sm" aria-hidden="true"><use href="#mp-icon-check"/></svg> Clear finished</button>
+    <button data-send="dl-export"><svg class="ic sm" aria-hidden="true"><use href="#i-export"/></svg> Export list</button></div>
    <textarea id="dlImport" rows="2" placeholder="Import: one download address per line"></textarea>
-   <div class="row"><button class="act" onclick="dlImport()"><svg class="ic sm" aria-hidden="true"><use href="#i-import"/></svg> Import list</button>
+   <div class="row"><button class="act" data-call="dlImport"><svg class="ic sm" aria-hidden="true"><use href="#i-import"/></svg> Import list</button>
    <input id="dlCatRules" placeholder="Category rules e.g. epub=Documents,iso=Programs">
-   <button class="act" onclick="dlCatRules()"><svg class="ic sm" aria-hidden="true"><use href="#i-filter"/></svg> Save rules</button></div>
+   <button class="act" data-call="dlCatRules"><svg class="ic sm" aria-hidden="true"><use href="#i-filter"/></svg> Save rules</button></div>
   </div>  <canvas id="dlGraph" width="260" height="54"></canvas>
   <div id="dlList"></div>
   <div id="dlFooter"><span>All files checked in quarantine before release</span><button data-send="dl-bulk|clear-done">Clear completed</button></div>
@@ -858,29 +863,29 @@ body.a11y-motion *{animation:none!important;transition:none!important;scroll-beh
   <div class="row"><label class="dlCheck"><input id="dlWifiOnly" type="checkbox"> Wi-Fi only (queue waits until this computer is on Wi-Fi)</label>
   <input id="dlParallel" type="number" min="1" max="8" placeholder="Parallel downloads"></div>
   <button class="act" style="width:100%" id="dlSettingsBtn">Save download settings</button>
-  <button class="act" style="width:100%" id="videoToggleBtn" onclick="send(window._videoPopup?'video-off-global':'video-on')"></button>
+  <button class="act" style="width:100%" id="videoToggleBtn" data-call="videoToggle"></button>
  </div>
  <div class="vault" id="libraryBox">
   <h4><svg class="ic" aria-hidden="true"><use href="#mp-icon-bookmarks"/></svg> Library</h4>
   <p>Bookmarks and history stay on this device. Private tabs are never recorded. Session restores human tabs only.</p>
   <div class="row"><input id="libSearch" placeholder="Search bookmarks + history…" oninput="renderLibrary(window._state||{})">
   <input id="libFolder" placeholder="Folder" value="Bookmarks"></div>
-  <div class="row"><button class="act primary" onclick="libBookmark()">Bookmark page</button>
-  <button class="act" onclick="send('newprivate')">Private tab</button></div>
+  <div class="row"><button class="act primary" data-call="libBookmark">Bookmark page</button>
+  <button class="act" data-send="newprivate">Private tab</button></div>
   <h3>Bookmarks</h3><div id="bookmarkList"></div>
-  <div class="row"><button class="act" onclick="send('lib-bookmarks-export')">Export bookmarks</button>
-  <button class="act" onclick="send('lib-bookmarks-import')">Import bookmarks</button></div>
+  <div class="row"><button class="act" data-send="lib-bookmarks-export">Export bookmarks</button>
+  <button class="act" data-send="lib-bookmarks-import">Import bookmarks</button></div>
   <h3><svg class="ic sm" aria-hidden="true"><use href="#mp-icon-history"/></svg> History</h3><div id="historyList"></div>
-  <div class="row"><button class="act" onclick="send('lib-history-clear|hour')">Clear last hour</button>
-  <button class="act" onclick="send('lib-history-clear|day')">Clear today</button>
-  <button class="act" onclick="send('lib-history-clear|all')">Clear all</button></div>
+  <div class="row"><button class="act" data-send="lib-history-clear|hour">Clear last hour</button>
+  <button class="act" data-send="lib-history-clear|day">Clear today</button>
+  <button class="act" data-send="lib-history-clear|all">Clear all</button></div>
   <p id="libMsg"></p>
   <h3><svg class="ic sm" aria-hidden="true"><use href="#mp-icon-theme-sync"/></svg> Sync (no account)</h3>
   <p>End-to-end encrypted with your passphrase. Pair devices with MAP, or move the sealed file yourself. <b>Vault is excluded</b> — it has its own encrypted backup.</p>
   <input id="syncPass" type="password" placeholder="Sync passphrase (8+ characters)" autocomplete="off">
-  <div class="row"><button class="act primary" onclick="syncSend('sync-export')">Export encrypted sync</button>
-  <button class="act" onclick="syncSend('sync-import')">Import + merge</button></div>
-  <button class="act" style="width:100%" onclick="send('sync-demo')">Paired-device sync demo</button>
+  <div class="row"><button class="act primary" data-call="syncSend" data-arg="sync-export">Export encrypted sync</button>
+  <button class="act" data-call="syncSend" data-arg="sync-import">Import + merge</button></div>
+  <button class="act" style="width:100%" data-send="sync-demo">Paired-device sync demo</button>
   <p id="syncMsg"></p>
  </div>
  <div class="vault" id="containersBox">
@@ -890,14 +895,14 @@ body.a11y-motion *{animation:none!important;transition:none!important;scroll-beh
   <div class="row"><input id="contName" placeholder="New container name" style="flex:2">
   <select id="contColor" style="flex:1"><option>violet</option><option>blue</option><option>green</option><option>amber</option><option>rose</option><option>teal</option><option>slate</option><option>orange</option></select>
   <select id="contIcon" style="flex:1"><option>paw</option><option>briefcase</option><option>shield</option><option>cart</option><option>globe</option><option>star</option><option>key</option><option>eye</option></select></div>
-  <button class="act" style="width:100%" onclick="contAdd()">Create container</button>
+  <button class="act" style="width:100%" data-call="contAdd">Create container</button>
   <h3><svg class="ic sm" aria-hidden="true"><use href="#i-shred"/></svg> Shred</h3>
   <p>Shred this site wipes its cookies, storage, cache and history in this identity. Shredding a container deletes its whole profile, including HSTS. New identity wipes everything except bookmarks and vault.</p>
-  <div class="row"><button class="act" onclick="send('shred-site')">Shred this site</button>
-  <button class="act" onclick="send('shred-identity')">New identity</button></div>
+  <div class="row"><button class="act" data-send="shred-site">Shred this site</button>
+  <button class="act" data-send="shred-identity">New identity</button></div>
   <div id="shredConfirm"><b>Are you sure?</b><p id="shredText"></p>
-   <div class="row"><button class="yes" onclick="send('shred-confirm')">Yes, shred it</button>
-   <button onclick="send('shred-cancel')">Cancel</button></div></div>
+   <div class="row"><button class="yes" data-send="shred-confirm">Yes, shred it</button>
+   <button data-send="shred-cancel">Cancel</button></div></div>
   <p id="contMsg"></p>
  </div>
 
@@ -905,8 +910,8 @@ body.a11y-motion *{animation:none!important;transition:none!important;scroll-beh
   <h4><svg class="ic" aria-hidden="true"><use href="#mp-icon-extensions"/></svg> Extensions</h4>
   <p>Load unpacked MV3/MV2, or install a .crx/.zip. You see plain-English permissions before anything installs. Private tabs are off per extension until you opt in. Extensions never touch the vault and never run in the Mewlith sandbox.</p>
   <div class="row"><input id="extPath" placeholder="Path to extension folder, .crx or .zip" style="flex:2;min-width:0">
-  <button class="act primary" onclick="extInstall()">Install…</button></div>
-  <button class="act" style="width:100%" onclick="send('ext-install-samples')">Try the bundled sample extension</button>
+  <button class="act primary" data-call="extInstall">Install…</button></div>
+  <button class="act" style="width:100%" data-send="ext-install-samples">Try the bundled sample extension</button>
   <div id="extPending" style="display:none;border:1.5px solid #f59e0b;border-radius:12px;padding:10px;margin-top:9px"></div>
   <div id="extList"></div>
   <p id="extMsg"></p>
@@ -915,25 +920,25 @@ body.a11y-motion *{animation:none!important;transition:none!important;scroll-beh
  <div class="vault">
   <h4><svg class="ic" aria-hidden="true"><use href="#i-key"/></svg> Passkeys</h4>
   <p id="passkeyStatus">Check whether this device can create/use passkeys. Private keys stay with the device — MewPaw never sees or stores them, and cannot list or delete device passkeys; manage those in your device settings and on each site. Record passkeys you create in the vault above.</p>
-  <button class="act primary" style="width:100%" onclick="send('passkey-check')">Check passkey support on this page</button>
+  <button class="act primary" style="width:100%" data-send="passkey-check">Check passkey support on this page</button>
  </div>
  <div class="vault">
   <h4><svg class="ic" aria-hidden="true"><use href="#i-update"/></svg> Updates</h4>
   <p id="updateStatus">Signed updates only: signature and hash are verified before anything is offered, and nothing installs silently.</p>
-  <button class="act" style="width:100%" onclick="send('update-check')">Check for signed updates</button>
+  <button class="act" style="width:100%" data-send="update-check"><svg class="ic sm" aria-hidden="true"><use href="#mp-icon-retry"/></svg>Check for signed updates</button>
  </div>
 <div class="vault" id="fingerprintBox">
   <h4><svg class="ic" aria-hidden="true"><use href="#mp-icon-fingerprint"/></svg> Fingerprint protection</h4>
   <p id="fpStatus">Level for this site: standard</p>
-  <div class="row"><button class="act" onclick="send('fp-level|standard')">Standard</button>
-  <button class="act" onclick="send('fp-level|strong')">Strong</button>
-  <button class="act" onclick="send('fp-level|maximum')">Maximum</button></div>
-  <div class="row"><button class="act" onclick="send('fp-global|standard')">Everywhere: Standard</button>
-  <button class="act" onclick="send('fp-global|strong')">Strong</button>
-  <button class="act" onclick="send('fp-global|maximum')">Maximum</button></div>
-  <div class="row"><button class="act" id="fpJsBtn" onclick="send('fp-jsoff')">JavaScript off for this site</button>
-  <button class="act" onclick="send('fp-test')">Fingerprint test page</button></div>
-  <p>Strong: per-site canvas/WebGL/audio noise, generic GPU, font/language/hardware bucketing, battery/sensors off, WebRTC host addresses hidden. Maximum adds readback blocking, letterboxed window, UTC timezone, WebRTC off, click-to-play — sites may break. Injected protection is detectable by a determined site; true engine farbling needs a Chromium fork.</p>
+  <div class="row"><button class="act" data-send="fp-level|standard">Standard</button>
+  <button class="act" data-send="fp-level|strong">Strong</button>
+  <button class="act" data-send="fp-level|maximum">Maximum</button></div>
+  <div class="row"><button class="act" data-send="fp-global|standard">Everywhere: Standard</button>
+  <button class="act" data-send="fp-global|strong">Strong</button>
+  <button class="act" data-send="fp-global|maximum">Maximum</button></div>
+  <div class="row"><button class="act" id="fpJsBtn" data-send="fp-jsoff">JavaScript off for this site</button>
+  <button class="act" data-send="fp-test">Fingerprint test page</button></div>
+  <p>Strong: per-site canvas/WebGL/audio noise, generic GPU, font/language/hardware bucketing, battery/sensors off, <svg class="ic sm" aria-hidden="true"><use href="#mp-icon-webrtc"/></svg> WebRTC host addresses hidden. Maximum adds readback blocking, letterboxed window, UTC timezone, WebRTC off, click-to-play — sites may break. Injected protection is detectable by a determined site; true engine farbling needs a Chromium fork.</p>
   <p id="fpMsg"></p>
  </div>
 <div class="vault" id="searchBox">
@@ -943,15 +948,15 @@ body.a11y-motion *{animation:none!important;transition:none!important;scroll-beh
   <label class="lbl" for="searchPrivateSel">Private-tab search engine (separate setting)</label>
   <select id="searchPrivateSel" onchange="send('search-private|'+this.value)"></select>
   <p>Private tabs never fetch web suggestions, even when suggestions are on.</p>
-  <div class="row"><button class="act" id="searchSuggestBtn" onclick="searchToggleSuggest()">Web suggestions: off</button></div>
+  <div class="row"><button class="act" id="searchSuggestBtn" data-call="searchToggleSuggest">Web suggestions: off</button></div>
   <p>Web suggestions send what you type to the search engine as you type. Off by default; only engines that offer a suggestions address can use it.</p>
-  <div class="row"><button class="act" id="searchMywebBtn" onclick="searchToggleMyweb()">My web first: on</button></div>
+  <div class="row"><button class="act" id="searchMywebBtn" data-call="searchToggleMyweb">My web first: on</button></div>
   <p>My web first puts your bookmarks and history above the web search entry while you type.</p>
   <label class="lbl" for="searchCustomName">Custom engine name</label>
   <input id="searchCustomName" placeholder="e.g. My search">
   <label class="lbl" for="searchCustomTemplate">Custom address (https, %s = your query)</label>
   <input id="searchCustomTemplate" placeholder="https://search.example.org/?q=%s" spellcheck="false">
-  <div class="row"><button class="act primary" onclick="searchCustomSave()">Save custom engine</button></div>
+  <div class="row"><button class="act primary" data-call="searchCustomSave">Save custom engine</button></div>
   <p>http is only accepted for localhost (your own machine). Whoever runs the custom address sees your query and IP address.</p>
   <h3>Search shortcuts (bangs)</h3>
   <p class="bangList"><b>!ddg</b> DuckDuckGo · <b>!mojeek</b> Mojeek · <b>!brave</b> Brave · <b>!sp</b> Startpage · <b>!qwant</b> Qwant · <b>!ecosia</b> Ecosia · <b>!marg</b> Marginalia · <b>!my</b> My web (this device) · <b>!w</b> Wikipedia · <b>!gh</b> GitHub<br>Example: <b>!mojeek</b> private browsers. An unknown bang is searched as plain text.</p>
@@ -963,24 +968,24 @@ body.a11y-motion *{animation:none!important;transition:none!important;scroll-beh
   <p>Theme, panels, sounds and protection — same on every operating system.</p>
   <div class="row"><button class="act" data-theme-btn="obsidian-gold">Obsidian Gold</button><button class="act" data-theme-btn="brushed-titanium">Brushed Titanium</button><button class="act" data-theme-btn="porcelain-pearl">Porcelain Pearl</button><button class="act" data-theme-btn="emerald-vault">Emerald Vault</button></div><div class="row"><label>Tab layout <select id="tabLayout"><option value="horizontal">Horizontal</option><option value="vertical">Vertical Only</option><option value="hybrid">Hybrid</option></select></label></div>
   <div class="row"><button class="act" data-send="downloads-open">Download Vault</button>
-  <button class="act" onclick="send('mute')"><svg class="ic sm" aria-hidden="true"><use href="#i-sound"/></svg> Sounds</button>
-  <button class="act" onclick="send('downloads-open')"><svg class="ic sm" aria-hidden="true"><use href="#mp-icon-download"/></svg> Downloads</button></div>
-  <div class="row"><button class="act" onclick="send('update-filters')"><svg class="ic sm" aria-hidden="true"><use href="#mp-icon-shield"/></svg> Filter list</button>
-  <button class="act" onclick="send('update-check')"><svg class="ic sm" aria-hidden="true"><use href="#i-update"/></svg> Updates</button>
-  <button class="act" onclick="send('passkey-check')"><svg class="ic sm" aria-hidden="true"><use href="#i-key"/></svg> Passkeys</button></div>
-  <div class="row"><button class="act primary" onclick="send('report-open')"><svg class="ic sm" aria-hidden="true"><use href="#i-alert"/></svg> Report problem</button></div>
+  <button class="act" data-send="mute"><svg class="ic sm" aria-hidden="true"><use href="#i-sound"/></svg> Sounds</button>
+  <button class="act" data-send="downloads-open"><svg class="ic sm" aria-hidden="true"><use href="#mp-icon-download"/></svg> Downloads</button></div>
+  <div class="row"><button class="act" data-send="update-filters"><svg class="ic sm" aria-hidden="true"><use href="#mp-icon-shield"/></svg> Filter list</button>
+  <button class="act" data-send="update-check"><svg class="ic sm" aria-hidden="true"><use href="#i-update"/></svg> Updates</button>
+  <button class="act" data-send="passkey-check"><svg class="ic sm" aria-hidden="true"><use href="#i-key"/></svg> Passkeys</button></div>
+  <div class="row"><button class="act primary" data-send="report-open"><svg class="ic sm" aria-hidden="true"><use href="#i-alert"/></svg> Report problem</button></div>
   </div>
   <h4 style="margin-top:14px"><svg class="ic" aria-hidden="true"><use href="#mp-icon-vault-lock"/></svg> Backup &amp; uninstall</h4>
   <p id="pinStatus">Uninstall PIN: off (default)</p>
   <p>Optional security PIN: if set, uninstalling asks for it and a wrong PIN blocks the uninstaller. Stored only as a strong hash. Forgotten PIN? An OS admin can still delete files manually — the PIN stops casual uninstall, it cannot lock the owner out of their own computer.</p>
   <div class="row"><input id="pinCurrent" type="password" inputmode="numeric" placeholder="Current PIN (if set)" style="flex:1;min-width:0">
   <input id="pinNew" type="password" inputmode="numeric" placeholder="New PIN 4-16 digits" style="flex:1;min-width:0"></div>
-  <div class="row"><button class="act" onclick="pinSet()">Set / change PIN</button>
-  <button class="act" onclick="pinRemove()">Remove PIN</button></div>
+  <div class="row"><button class="act" data-call="pinSet">Set / change PIN</button>
+  <button class="act" data-call="pinRemove">Remove PIN</button></div>
   <p>Backup imports into any Chromium browser: bookmarks.html + passwords.csv (standard format, plain text — import then delete; only exported while vault is unlocked) + history/bookmarks/settings JSON. Or one encrypted backup file.</p>
   <div class="row"><input id="backupPass" type="password" placeholder="Backup passphrase (encrypted only)" style="flex:1;min-width:0"></div>
-  <div class="row"><button class="act" onclick="send('backup-export|plain')">Export backup</button>
-  <button class="act" onclick="backupEnc()">Export encrypted</button></div>
+  <div class="row"><button class="act" data-send="backup-export|plain">Export backup</button>
+  <button class="act" data-call="backupEnc">Export encrypted</button></div>
   <p>Third-party components uninstall will list and ask keep/remove for each: Chromium engine (bundled, default remove), libsodium crypto (linked in, no separate files), downloaded filter lists (default remove), system shared libraries/frameworks and Visual C++ runtime if present (shared/pre-existing, <b>default keep</b>, never removed without asking — OS shared parts are not removed at all, other apps need them). Kept bundled parts are copied to Desktop/MewPaw-kept-components.</p>
   <p>Uninstalling asks about backup first, then removes program, data, cache, containers, vault, shortcuts and handlers — nothing left behind.</p>
   <p id="pinMsg"></p>
@@ -992,29 +997,29 @@ body.a11y-motion *{animation:none!important;transition:none!important;scroll-beh
   <textarea id="reportDesc" rows="3" placeholder="e.g. The page went blank when I pressed back" oninput="reportGate()"></textarea>
   <label class="lbl" for="reportPreview">Collected automatically — edit or delete anything</label>
   <textarea id="reportPreview" class="silk" rows="5" placeholder="Open Report problem to collect the version, system and recent errors."></textarea>
-  <button class="act" style="width:100%" onclick="send('report-refresh')">Refresh preview (resets the tick boxes below)</button>
+  <button class="act" style="width:100%" data-send="report-refresh">Refresh preview (resets the tick boxes below)</button>
   <label class="check"><input type="checkbox" id="reportSite"> <span>Include the current site address — <b>host only</b> (<span id="reportHost">no site open</span>), never the full page address. Off by default.</span></label>
   <label class="check"><input type="checkbox" id="reportShot" onchange="reportShotToggle()"> <span>Attach a screenshot of the current page. It is saved as a PNG on this computer; a form link cannot attach files, so you attach the PNG yourself on the form. Off by default.</span></label>
   <p id="reportShotPath"></p>
   <label class="check"><input type="checkbox" id="reportConsent" onchange="reportGate()"> <span>I have reviewed this report and agree to send it to the public MewPaw issue tracker at github.com/ymmiah/MewPaw.</span></label>
-  <button class="act primary" id="reportSubmitBtn" style="width:100%" disabled onclick="reportSend('form')">Open prefilled report form (review + submit there)</button>
+  <button class="act primary" id="reportSubmitBtn" style="width:100%" disabled data-call="reportSend" data-arg="form">Open prefilled report form (review + submit there)</button>
   <p>The form opens in a new tab, already filled in. Nothing is sent until you press submit on that page, and you may need to sign in there with your own account.</p>
-  <button class="act" id="reportDirectBtn" style="width:100%;display:none" disabled onclick="reportSend('direct')">Send directly now</button>
+  <button class="act" id="reportDirectBtn" style="width:100%;display:none" disabled data-call="reportSend" data-arg="direct">Send directly now</button>
   <p id="reportDirectNote" style="display:none">Direct submit available (token from environment). This sends the report immediately, without opening the form. The token is never shown, stored or included in the report. If direct sending fails, the prefilled form opens instead and we say so.</p>
-  <button class="act" style="width:100%" onclick="reportCopy()"><svg class="ic sm" aria-hidden="true"><use href="#mp-icon-copy"/></svg> Copy report</button>
+  <button class="act" style="width:100%" data-call="reportCopy"><svg class="ic sm" aria-hidden="true"><use href="#mp-icon-copy"/></svg> Copy report</button>
   <p id="reportMsg"></p>
   <textarea id="reportPrepared" class="silk" rows="6" readonly style="display:none" aria-label="Prepared report text"></textarea>
  </div>
-  <button class="filterBtn" id="filterBtn" onclick="send('update-filters')"></button>
- <button class="mute" id="muteBtn" onclick="send('mute')"></button>
+  <button class="filterBtn" id="filterBtn" data-send="update-filters"></button>
+ <button class="mute" id="muteBtn" data-send="mute"></button>
 </div></section>
 
 
 <div id="update"><svg class="emblem" viewBox="0 0 64 64" aria-hidden="true"><use href="#mewpaw-vault-paw"/></svg> <b id="updateTitle">MewPaw update ready</b>
  <video id="updateVideo" data-src="update.webm" muted loop playsinline></video>
  <p id="updateText"></p>
- <div class="row"><button class="primary" onclick="send('update-now')">Update</button>
- <button onclick="send('update-later')">Later</button><button onclick="send('update-skip')">Skip</button></div></div>
+ <div class="row"><button class="primary" data-send="update-now">Update</button>
+ <button data-send="update-later">Later</button><button data-send="update-skip">Skip</button></div></div>
 
 <script>
 const q=new URLSearchParams(location.search), panel=q.get('panel')||'top';
@@ -1143,7 +1148,7 @@ function renderDownloads(s){
     btns=`<button data-send="dl-release|${esc(enc(d.id))}">${icon('check','ic sm')}${d.verdict==='danger'?'Release anyway':'Release'}</button>`;
   if(d.status==='done')
     btns=`<button data-send="dl-open|${esc(enc(d.id))}">${icon('file','ic sm')}Open file</button>
-          <button data-send="dl-open-folder|${esc(enc(d.id))}">${icon('folder','ic sm')}Open folder</button>`;
+          <button data-send="dl-open-folder|${esc(enc(d.id))}"><svg class="ic sm" aria-hidden="true"><use href="#mp-icon-folder"/></svg>Open folder</button>`;
   btns+=`<button data-copy="${esc(d.url||'')}" data-copy-label="URL">${icon('copy','ic sm')}Copy URL</button>`;
   if(d.sha256)btns+=`<button data-copy="${esc(d.sha256)}" data-copy-label="SHA-256">${icon('copy','ic sm')}Copy SHA-256</button>`;
   btns+=`<button class="del" data-send="dl-cancel|${esc(enc(d.id))}">${icon('close','ic sm')}Cancel</button>`;
@@ -1429,9 +1434,10 @@ send('ready|'+(reducedMotion()?'reduced':'motion'));
 </script>
 <script>
 document.addEventListener('click',e=>{
- const el=e.target.closest('[data-send],[data-copy],[data-mirror],[data-fresh],[data-cap],[data-sug],[data-bm-move],[data-perm-min],[data-proxy-save],[data-lock-set],[data-lock-unlock]');
+ const el=e.target.closest('[data-call],[data-send],[data-copy],[data-mirror],[data-fresh],[data-cap],[data-sug],[data-bm-move],[data-perm-min],[data-proxy-save],[data-lock-set],[data-lock-unlock]');
  if(!el)return;
  if(el.dataset.stop)e.stopPropagation();
+ if(el.dataset.call!==undefined){const f={vaultSend,syncSend,reportSend,vaultMain,vaultAdd,libBookmark,contAdd,extInstall,searchToggleSuggest,searchToggleMyweb,searchCustomSave,pinSet,pinRemove,backupEnc,reportCopy,videoToggle:()=>send(window._videoPopup?'video-off-global':'video-on')}[el.dataset.call];if(f)f(el.dataset.arg);return;}
  if(el.dataset.send!==undefined){send(el.dataset.send);return;}
  if(el.dataset.copy!==undefined){copyText(el.dataset.copy,el.dataset.copyLabel||'Text',el);return;}
  if(el.dataset.mirror!==undefined){dlMirror(el.dataset.mirror);return;}
@@ -1599,7 +1605,7 @@ document.getElementById('devYaml')?.addEventListener('click',()=>send('dev-yaml|
 document.getElementById('devJwt')?.addEventListener('click',()=>send('dev-jwt|'+document.getElementById('devInput').value.trim()));
 document.getElementById('devBug')?.addEventListener('click',()=>send('dev-bug|'+document.getElementById('devInput').value));
 document.getElementById('copyDev')?.addEventListener('click',e=>copyText(document.getElementById('devOut')?.value||'','Developer output',e.currentTarget));
-const _shortcuts=[['New tab','Ctrl+T'],['Close tab','Ctrl+W'],['Reopen closed tab','Ctrl+Shift+T'],['Focus address bar','Ctrl+L / Alt+D'],['Reload','Ctrl+R / F5'],['Download Vault','Ctrl+J'],['Bookmark','Ctrl+D'],['Settings','Ctrl+,'],['Find in page','Ctrl+F'],['Toggle tab rail','Ctrl+B'],['Next / previous tab','Ctrl+Tab / Ctrl+Shift+Tab'],['Jump to tab','Ctrl+1..9'],['Back / forward','Alt+Left / Alt+Right'],['New private tab','Ctrl+Shift+N'],['History','Ctrl+H'],['Smart Listen','Alt+R'],['Student Suite','Ctrl+K'],['Offline Page Vault','Ctrl+Shift+A'],['Capture & Redact','Ctrl+Shift+X'],['Print Studio','Ctrl+P'],['Developer Suite','Ctrl+Shift+I'],['Quit','Ctrl+Q']];
+const _shortcuts=[['New tab','Ctrl+T'],['Close tab','Ctrl+W'],['Reopen closed tab','Ctrl+Shift+T'],['Focus address bar','Ctrl+L / Alt+D'],['Reload','Ctrl+R / F5'],['Download Vault','Ctrl+J'],['Bookmark','Ctrl+D'],['Settings','Ctrl+,'],['Find in page','Ctrl+F'],['Toggle tab rail','Ctrl+B'],['Next / previous tab','Ctrl+Tab / Ctrl+Shift+Tab'],['Jump to tab','Ctrl+1..9'],['Back / forward','Alt+Left / Alt+Right'],['New private tab','Ctrl+Shift+N'],['History','Ctrl+H'],['Smart Listen','Alt+R'],['Command palette','Ctrl+K'],['Student Suite','Ctrl+Shift+K'],['Offline Page Vault','Ctrl+Shift+A'],['Capture & Redact','Ctrl+Shift+X'],['Print Studio','Ctrl+P'],['Developer Suite','Ctrl+Shift+I'],['Quit','Ctrl+Q']];
 const _sg=document.getElementById('shortcutGrid');if(_sg)_sg.innerHTML=_shortcuts.map(x=>`<span>${x[0]}</span><kbd>${x[1]}</kbd>`).join('');
 function shellHeight(h){send('shell-height|'+h)}
 function topShellHeight(){const findOn=document.getElementById('findBar')?.classList.contains('on');const toastOn=document.getElementById('shellToast')?.classList.contains('on');return 92+(findOn?52:0)+(toastOn?24:0)}
@@ -1763,4 +1769,17 @@ if(q.get('demo')==='1'){
   const cy=document.getElementById('citeYear');if(cy)cy.value='2024';}
  if(q.get('section')==='security'){const dc=document.getElementById('dohCustom');if(dc)dc.placeholder='https://example.com/dns-query{?dns}';const ds=document.getElementById('dohStatus');if(ds)ds.textContent='Encrypted DNS: quad9 (automatic DNS-over-HTTPS). Restart MewPaw after changing this.';document.querySelectorAll('[data-doh-pick]').forEach(b=>b.setAttribute('aria-selected',b.dataset.dohPick==='quad9'?'true':'false'))}
 }
+</script><script>
+const _pal=[['New tab','newtab','Ctrl+T'],['New private tab','newprivate','Ctrl+Shift+N'],['New sandbox tab','newsandbox','Ctrl+Shift+S'],['History and bookmarks','library-open','Ctrl+H'],['Download Vault','downloads-open','Ctrl+J'],['Student Suite','study-open','Ctrl+Shift+K'],['Document Studio','doc-open',''],['Print Studio','print-open','Ctrl+P'],['Smart Listen','listen-open','Alt+R'],['Developer Suite','dev-open','Ctrl+Shift+I'],['Doctor','doctor-open',''],['Extensions','extensions-open',''],['Containers','containers-open',''],['Settings','settings-open','Ctrl+,'],['PawShield','shield-open',''],['Quit MewPaw','quit','Ctrl+Q']];
+function renderPalette(q){const list=document.getElementById('paletteList');if(!list)return;list.textContent='';_pal.filter(c=>c[0].toLowerCase().includes((q||'').toLowerCase())).forEach(c=>{const b=document.createElement('button');b.className='palItem';b.dataset.send=c[1];const s=document.createElement('span');s.textContent=c[0];b.appendChild(s);const k=document.createElement('kbd');k.textContent=c[2];b.appendChild(k);list.appendChild(b);});}
+document.getElementById('paletteInput')?.addEventListener('input',e=>renderPalette(e.target.value));
+renderPalette('');
+document.getElementById('listenSelection')?.addEventListener('click',()=>{const t=(window.getSelection()?.toString()||'').trim();const box=document.getElementById('listenText');if(box&&t){box.value=t;}const now=document.getElementById('listenNow');if(now)now.textContent=t?'Selection loaded — press Read.':'Select text in the panel first.';});
+</script><script>
+const _locales={en:{dir:'ltr',strings:{'palette.title':'Command palette','palette.placeholder':'Type a command','menu.settings':'Settings','menu.downloads':'Download Vault','menu.history':'History & bookmarks','shield.protected':'Protected','settings.title':'Settings'}},
+ur:{dir:'rtl',strings:{'palette.title':'کمانڈ پیلیٹ','palette.placeholder':'کمانڈ لکھیں','menu.settings':'ترتیبات','menu.downloads':'ڈاؤن لوڈ والٹ','menu.history':'تاریخ اور بک مارکس','shield.protected':'محفوظ','settings.title':'ترتیبات'}},
+bn:{dir:'ltr',strings:{'palette.title':'কমান্ড প্যালেট','palette.placeholder':'কমান্ড লিখুন','menu.settings':'সেটিংস','menu.downloads':'ডাউনলোড ভল্ট','menu.history':'ইতিহাস ও বুকমার্ক','shield.protected':'সুরক্ষিত','settings.title':'সেটিংস'}}};
+function applyLocale(code){const loc=_locales[code]||_locales.en;document.documentElement.lang=code;document.documentElement.dir=loc.dir;document.querySelectorAll('[data-i18n]').forEach(el=>{const v=loc.strings[el.dataset.i18n];if(v)el.textContent=v;});document.querySelectorAll('[data-i18n-ph]').forEach(el=>{const v=loc.strings[el.dataset.i18nPh];if(v)el.placeholder=v;});try{localStorage.setItem('mp-locale',code)}catch(e){}const sel=document.getElementById('localePick');if(sel)sel.value=code;}
+document.getElementById('localePick')?.addEventListener('change',e=>applyLocale(e.target.value));
+try{applyLocale(localStorage.getItem('mp-locale')||'en')}catch(e){applyLocale('en')}
 </script></body></html>

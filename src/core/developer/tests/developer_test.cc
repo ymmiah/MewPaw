@@ -42,7 +42,7 @@ int main() {
 
   // {"alg":"none"} . {"sub":"1","exp":100} . sig
   Jwt j = DecodeJwt("eyJhbGciOiJub25lIn0.eyJzdWIiOiIxIiwiZXhwIjoxMDB9.sig");
-  CHECK(j.ok);
+  CHECK(!j.ok && j.none_alg);
   CHECK(j.payload.find("\"sub\"") != std::string::npos);
   CHECK(j.exp == 100);
   CHECK(JwtExpired(j, 200));
@@ -118,6 +118,9 @@ int main() {
   CHECK(!SafeToRemove({"/", false, false}, true));
   CHECK(UninstallText(UninstallPlan("linux", "/home/u")).find("ask first") != std::string::npos);
 
+  CHECK(DecodeJwt("eyJhbGciOiJub25lIn0.eyJleHAiOjF9.").none_alg);
+  CHECK(!DecodeJwt("eyJhbGciOiJub25lIn0.eyJleHAiOjF9.").ok);
+  CHECK(YamlToJsonish("a: 1\n- x\n").find("_item") != std::string::npos);
   std::printf("DEV %s %d checks %d failures\n", fails ? "FAIL" : "PASS", checks, fails);
   return fails ? 1 : 0;
 }

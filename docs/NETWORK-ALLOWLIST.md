@@ -16,3 +16,6 @@ User-initiated / user-configured only:
 
 Hardcoded hosts in the desktop shell are limited to the examples and
 the user-initiated services above; see the gate test for the exact set.
+
+
+Audit-fix: allowlist gate now also scans `src/desktop/*.h` and `src/core/**/*.h` (DoH Quad9/NextDNS, RDAP, private-search providers). All user-initiated or user-selected; no telemetry.

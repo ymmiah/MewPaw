@@ -201,6 +201,8 @@ inline std::string YamlToJsonish(const std::string& s) {
                                               ? std::string::npos : nl - pos));
     pos = nl == std::string::npos ? s.size() + 1 : nl + 1;
     if (line.empty() || line[0] == '#') continue;
+    if (line.rfind("- ", 0) == 0) { if (!first) o += ",\n"; first = false;
+      o += "  \"_item\": " + PyQuote(Trim(line.substr(2))); continue; }
     auto colon = line.find(':');
     if (colon == std::string::npos) continue;
     std::string k = Trim(line.substr(0, colon));
@@ -226,7 +228,7 @@ inline std::string B64UrlDecode(const std::string& in) {
   }
   return o;
 }
-struct Jwt { bool ok = false; std::string header, payload; long long exp = 0; };
+struct Jwt { bool ok = false; std::string header, payload, alg; long long exp = 0; bool none_alg = false; };
 inline Jwt DecodeJwt(const std::string& token) {
   Jwt j;
   auto a = token.find('.'); if (a == std::string::npos) return j;
@@ -239,11 +241,16 @@ inline Jwt DecodeJwt(const std::string& token) {
     auto colon = j.payload.find(':', e);
     if (colon != std::string::npos) j.exp = std::atoll(j.payload.c_str() + colon + 1);
   }
-  j.ok = true;
+  auto al = j.header.find("\"alg\"");
+  if (al != std::string::npos) { auto c1 = j.header.find('"', j.header.find(':', al) + 1);
+    auto c2 = c1 == std::string::npos ? c1 : j.header.find('"', c1 + 1);
+    if (c1 != std::string::npos && c2 != std::string::npos) j.alg = j.header.substr(c1 + 1, c2 - c1 - 1); }
+  j.none_alg = (Low(j.alg) == "none");
+  j.ok = !j.none_alg;  // unsigned tokens are never trusted
   return j;
 }
 inline bool JwtExpired(const Jwt& j, long long now) {
-  return j.ok && j.exp > 0 && now >= j.exp;
+  return j.exp > 0 && now >= j.exp;
 }
 
 // ---- Multi-role container testing ----

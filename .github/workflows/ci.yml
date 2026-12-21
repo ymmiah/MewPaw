@@ -21,6 +21,10 @@ jobs:
           python-version: "3.12"
       - name: Shell v1 node tests
         run: node app/tests/v1.test.js
+      - name: PawShield JS tests
+        run: node src/tests/pawshield.test.js
+      - name: MAP tests registered in ctest gate
+        run: grep -q map_session_test src/desktop/CMakeLists.txt
       - name: Shell smoke tests
         run: python3 app/tests/smoke_test.py
       - name: Desktop luxury UI tests
