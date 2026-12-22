@@ -80,7 +80,7 @@ jobs:
       # packaged app and require the process to stay up. The uploaded
       # artifact above stays unsigned for the Store.
       - name: Packaged install + launch smoke
-        shell: pwsh
+        shell: powershell
         timeout-minutes: 5
         run: |
           $publisher = "CN=6392B54C-D23B-441D-B853-F99264C9E49D"
