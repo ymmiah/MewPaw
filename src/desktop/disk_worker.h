@@ -4,6 +4,7 @@
 // unit tests drive the same worker the desktop shell uses.
 #pragma once
 #include <condition_variable>
+#include <cstdint>
 #include <deque>
 #include <functional>
 #include <mutex>
@@ -49,6 +50,27 @@ struct DiskWorker {
       q.push_back(std::move(fn));
     }
     cv.notify_one();
+  }
+  int64_t queued_bytes = 0;
+  static constexpr int64_t kMaxQueuedBytes = 16 * 1024 * 1024;
+  // False when full: caller writes synchronously (backpressure).
+  bool PostBytes(int64_t n, std::function<void()> fn) {
+    {
+      std::lock_guard<std::mutex> lk(mu);
+      if (n < 0 || queued_bytes + n > kMaxQueuedBytes) return false;
+      queued_bytes += n;
+      q.push_back([this, n, fn = std::move(fn)]() mutable {
+        fn();
+        std::lock_guard<std::mutex> lk2(mu);
+        queued_bytes -= n;
+      });
+    }
+    cv.notify_one();
+    return true;
+  }
+  int64_t QueuedBytes() {
+    std::lock_guard<std::mutex> lk(mu);
+    return queued_bytes;
   }
   // Block until every job posted before this call has finished.
   void Drain() {
