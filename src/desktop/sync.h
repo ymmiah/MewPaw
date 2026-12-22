@@ -77,7 +77,7 @@ inline bool SyncOpen(const std::string& blob,
   }
   unsigned long long ops = 0, mem_ull = 0;
   if (!ParseU64Strict(lines[2], &ops) ||
-      !ParseU64Strict(lines[3], &mem_ull) || mem_ull > kMaxSyncBlob ||
+      !ParseU64Strict(lines[3], &mem_ull) ||
       !KdfParamsOk(ops, (size_t)mem_ull)) {
     *why = "Sync file has unsafe key parameters - refused.";
     return false;

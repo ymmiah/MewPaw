@@ -258,8 +258,8 @@ class Vault {
     if (!get("salt", &s) || !get("nonce", &n) || !get("ct", &c) ||
         !get("ops", &o) || !get("mem", &m)) return false;
     unsigned long long mem_ull = 0;
-    if (!ParseU64Strict(o, ops) || !ParseU64Strict(m, &mem_ull) ||
-        mem_ull > kMaxSyncBlob) return false;
+    if (!ParseU64Strict(o, ops) || !ParseU64Strict(m, &mem_ull))
+      return false;
     *mem = (size_t)mem_ull;
     if (!KdfParamsOk(*ops, *mem)) return false;
     // salt=16B, nonce=24B: base64 fields are tiny; ct capped so
