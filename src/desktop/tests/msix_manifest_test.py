@@ -54,8 +54,12 @@ app = root.find("m:Applications/m:Application", NS)
 check(app.get("Executable") == "mewpaw.exe", "executable is bootstrap mewpaw.exe")
 check(app.get("EntryPoint") == "Windows.FullTrustApplication", "full-trust entry point")
 visual = app.find("uap:VisualElements", NS)
-for attr in ("Square150x150Logo", "Square44x44Logo", "Square310x310Logo", "Wide310x150Logo"):
+for attr in ("Square150x150Logo", "Square44x44Logo"):
     check(bool(visual.get(attr)), f"visual asset declared: {attr}")
+tile = visual.find("uap:DefaultTile", NS)
+check(tile is not None, "DefaultTile declared")
+for attr in ("Square310x310Logo", "Wide310x150Logo"):
+    check(bool(tile.get(attr)),f"tile asset declared: {attr}")
 
 caps = [c.get("Name") for c in root.findall("m:Capabilities/rescap:Capability", NS)]
 caps += [c.get("Name") for c in root.findall("m:Capabilities/m:Capability", NS)]
