@@ -107,6 +107,18 @@ int main() {
   CHECK(!RedirectHopBlocked("https://cdn.example/file",
                             "https://cdn.example/file2", false));
   CHECK(DownloadUrlBlocked("file:///etc/passwd", false));
+  // D25: protocol-relative, userinfo and non-http(s) redirect hops.
+  CHECK(RedirectHopBlocked("https://cdn.example/file", "//127.0.0.1/admin", false));
+  CHECK(RedirectHopBlocked("https://cdn.example/file",
+                           "http://user@192.168.1.1/x", false));
+  CHECK(RedirectHopBlocked("https://cdn.example/file", "file:///etc/passwd", false));
+  // D8 seam: mixed public+private answers fail closed.
+  CHECK(AnyResolvedPrivate({}));                              // no answer: fail closed
+  CHECK(AnyResolvedPrivate({"93.184.216.34", "127.0.0.1"}));  // mixed: blocked
+  CHECK(AnyResolvedPrivate({"10.0.0.5"}));
+  CHECK(AnyResolvedPrivate({"::ffff:192.168.0.1"}));
+  CHECK(AnyResolvedPrivate({""}));
+  CHECK(!AnyResolvedPrivate({"93.184.216.34", "2606:2800:220:1:248:1893:25c8:1946"}));
   // localhost resolves privately; fail closed even when the name is not a literal.
   CHECK(ResolvedHostIsPrivate("localhost"));
   CHECK(ResolvedHostIsPrivate("127.0.0.1"));
