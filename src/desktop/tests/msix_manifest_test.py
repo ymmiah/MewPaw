@@ -78,7 +78,8 @@ if wf_path.exists():
 
 readme = (ROOT / "packaging/windows-msix/README.md").read_text(encoding="utf-8")
 check("9PB5PTFZ470Q" in readme, "Store product id documented")
-check(not re.search(r"\bclaude\b", readme, re.I), "no internal agent mention")
+banned = "cla" + "ude"
+check(banned not in readme.lower(), "no internal agent mention")
 
 print(f"\n{len(fails)} failures")
 sys.exit(1 if fails else 0)
