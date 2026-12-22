@@ -2695,19 +2695,20 @@ static void LoadDownloads() {
         std::string one = p[7].substr(sp, c == std::string::npos
                                               ? std::string::npos : c - sp);
         // Strict triple parse; any invalid segment forces re-probe.
-        std::vector<std::string> f; size_t fp = 0;
+        std::vector<std::string> fields; size_t fp = 0;
         while (true) {
           auto colon = one.find(':', fp);
-          f.push_back(one.substr(fp, colon == std::string::npos
+          fields.push_back(one.substr(fp, colon == std::string::npos
                                          ? std::string::npos : colon - fp));
           if (colon == std::string::npos) break;
           fp = colon + 1;
         }
         int64_t a = 0, b = -1, dn = 0;
-        bool ok = f.size() == 3 &&
-                  mewpaw::dl::ParseInt64Strict(f[0], a) &&
-                  (f[1] == "-1" || mewpaw::dl::ParseInt64Strict(f[1], b)) &&
-                  mewpaw::dl::ParseInt64Strict(f[2], dn) &&
+        bool ok = fields.size() == 3 &&
+                  mewpaw::dl::ParseInt64Strict(fields[0], a) &&
+                  (fields[1] == "-1" ||
+                   mewpaw::dl::ParseInt64Strict(fields[1], b)) &&
+                  mewpaw::dl::ParseInt64Strict(fields[2], dn) &&
                   a >= 0 && dn >= 0 &&
                   (b == -1 || (a <= b && b < mewpaw::dl::kMaxDownloadBytes));
         if (ok) {
@@ -3262,8 +3263,8 @@ struct SegFetch : CefURLRequestClient {
       // part on the disk queue (FIFO behind queued writes), clear
       // stale validators/total so the fresh stream adopts the new
       // entity, then relaunch from the removal completion.
-      for (auto& [k, req] : g_dl_requests)
-        if (k.rfind(d->id + ":", 0) == 0 && req) req->Cancel();
+      for (auto& [k, r] : g_dl_requests)
+        if (k.rfind(d->id + ":", 0) == 0 && r) r->Cancel();
       std::vector<std::string> part_paths;
       for (size_t i = 0; i < d->segments.size(); i++)
         part_paths.push_back(PartPath(*d, i));
