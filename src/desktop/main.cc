@@ -181,7 +181,16 @@ static std::string g_toast;
 static CefRefPtr<CefWindow> g_window;
 static CefRefPtr<CefMessageRouterBrowserSide> g_router;
 static std::set<int> g_shell_ids;
-static std::set<std::string> g_phish_allowed;  // proceed-anyway hosts
+static mewpaw::PhishPendingStore g_phish;  // D4: per-tab pending + allowance
+// D7: toast/sound once per tab+host for blocked embedded frames.
+static std::set<std::pair<int, std::string>> g_phish_frame_toasted;
+static std::string NewPhishToken() {  // 128-bit, hex; empty = refuse
+  if (sodium_init() < 0) return "";
+  unsigned char raw[16]; randombytes_buf(raw, sizeof raw);
+  static const char* hex = "0123456789abcdef"; std::string out;
+  for (unsigned char b : raw) { out += hex[b >> 4]; out += hex[b & 15]; }
+  return out;
+}
 static std::string g_filter_url;               // settings filter_url=
 // Signed auto-update: default is the list published with the app
 // source; settings filter_url=off disables, a custom https URL
@@ -297,7 +306,13 @@ static std::string g_uninstall_pin_hash;  // Argon2id, empty=off (default)
 static std::string g_pin_msg;
 static std::string g_highest_update_seen;  // anti-replay, persisted
 static std::string g_filter_version_seen;  // signed filter anti-replay
-static CefRefPtr<CefRequestContext> g_isolated_ctx;
+// D12: three context classes, never one shared jar. Background
+// (app fetches/downloads) is cookieless; the private-tab session is
+// its own in-memory jar, reset when the last private tab closes.
+// There is deliberately no generic "isolated" context: every caller
+// must choose which jar it means.
+static CefRefPtr<CefRequestContext> g_background_ctx;  // app fetches/downloads
+static CefRefPtr<CefRequestContext> g_private_ctx;     // private-tab session
 static void BlockThirdPartyCookies(CefRefPtr<CefRequestContext> ctx) {
   if (!ctx) return;
   auto v = CefValue::Create();
@@ -305,17 +320,32 @@ static void BlockThirdPartyCookies(CefRefPtr<CefRequestContext> ctx) {
   CefString err;
   ctx->SetPreference("profile.block_third_party_cookies", v, err);
 }
-// Isolated in-memory context for downloads/fetches: no human cookies.
-static CefRefPtr<CefRequestContext> IsolatedContext() {
-  if (!g_isolated_ctx) {
-    CefRequestContextSettings rcs;
-    CefString(&rcs.accept_language_list) = "en";
-    rcs.persist_session_cookies = false;
-    g_isolated_ctx = CefRequestContext::CreateContext(rcs, nullptr);
-    BlockThirdPartyCookies(g_isolated_ctx);
+static CefRefPtr<CefRequestContext> MakeMemoryContext(bool block_cookies) {
+  CefRequestContextSettings rcs;
+  CefString(&rcs.accept_language_list) = "en";
+  rcs.persist_session_cookies = false;
+  auto ctx = CefRequestContext::CreateContext(rcs, nullptr);
+  BlockThirdPartyCookies(ctx);
+  if (block_cookies && ctx) {  // background: no cookies stored or sent
+    // NOTE (CEF verification pending): preference effect must be
+    // proven by the echo-fixture test in the packaged build; if the
+    // shipped CEF ignores it, fall back to a fresh context per fetch.
+    auto v = CefValue::Create(); v->SetInt(2);  // CONTENT_SETTING_BLOCK
+    CefString err;
+    ctx->SetPreference("profile.default_content_setting_values.cookies", v, err);
   }
-  return g_isolated_ctx;
+  return ctx;
 }
+static CefRefPtr<CefRequestContext> BackgroundContext() {
+  if (!g_background_ctx) g_background_ctx = MakeMemoryContext(true);
+  return g_background_ctx;
+}
+static CefRefPtr<CefRequestContext> PrivateContext() {
+  if (!g_private_ctx) g_private_ctx = MakeMemoryContext(false);
+  return g_private_ctx;
+}
+// Defined after g_tabs; called after every tab-erase site.
+static void MaybeResetPrivateContext();
 
 class DlHopGuard : public CefResourceRequestHandler {
  public:
@@ -368,7 +398,7 @@ static void EnsureDownloadBrowser() {
   CefBrowserSettings settings;
   CefRefPtr<DlFetchClient> client = new DlFetchClient();
   CefBrowserHost::CreateBrowser(info, client, "about:blank", settings, nullptr,
-                                IsolatedContext());
+                                BackgroundContext());
 }
 
 static bool IsAgentBrowserId(int id);
@@ -591,10 +621,11 @@ static bool IsSettingsUrl(const std::string& u) {
 static bool AllowContentFileUrl(const std::string& u) {
   return mewpaw::shell::AllowContentFileUrl(u, g_bundled_dir, ExtDir());
 }
-static bool IsInterstitialUrl(const std::string& u){
- if(u.rfind("file://",0)!=0)return false;
- std::string path=u.substr(7); auto q=path.find('?'); if(q!=std::string::npos)path=path.substr(0,q);
- return path.size()>=18 && path.compare(path.size()-18,18,"/interstitial.html")==0;}
+static bool IsInterstitialUrl(const std::string& u) {
+  // D4: exact bundled page only, never a /interstitial.html suffix
+  // (extension/downloaded copies must not mint exemptions).
+  return mewpaw::shell::IsExactShellUrl(u, FindAsset("interstitial.html"));
+}
 static bool HttpsOrLocal(const std::string& u){
  if(u.rfind("https://",0)==0)return true;
  return u.rfind("http://127.0.0.1",0)==0||u.rfind("http://localhost",0)==0;}
@@ -820,10 +851,24 @@ struct Tab {
   bool is_private = false;  // memory-only: never history/session/sync
   std::string container = "personal";  // isolated identity profile
   bool pinned=false, sleeping=false, audio=false, sandbox=false;
-  CefRefPtr<CefRequestContext> sandbox_ctx;
+  // D12: tab-owned jar (sandbox / agent). Private tabs use the
+  // shared private session; normal tabs use their container.
+  CefRefPtr<CefRequestContext> own_ctx;
   int64_t last_active=0; std::string saved_state;  // scroll+form JSON
 };
 static std::vector<Tab> g_tabs;
+// D12: closing the last private tab ends the private session; the
+// next private tab starts clean. Sleeping private tabs still in
+// g_tabs keep the session alive (correct). Dropping our ref only
+// destroys the jar once erased tabs' views release it.
+static void MaybeResetPrivateContext() {
+  for (auto& t : g_tabs)
+    if (t.is_private && !t.sandbox) return;  // session still live
+  g_private_ctx = nullptr;
+}
+// Forward: defined with the container/shred code below; RestoreTab
+// (earlier) must restore into the tab's own jar, not a shared one.
+static CefRefPtr<CefRequestContext> TabContext(const Tab& t);
 static int g_active = 0;
 static std::vector<std::string> g_closed_tabs;
 static mewpaw::Library g_library;
@@ -1107,6 +1152,9 @@ struct DlItem {
   int attempts = 0;
   std::string sha256, verdict, findings, final_path, error, etag;
   std::string last_modified, container;  // If-Range validator + auth context
+  // D12: which jar a download may use: background|container|private.
+  // Never persisted as a container name; legacy rows normalise on load.
+  std::string ctx_kind = "background";
   std::string page_url;                  // source page for fresh-link reopen
   int64_t speed_cap_kbps = 0;            // per-download cap (0 = global only)
   int64_t last_flush_ms = 0, bytes_since_flush = 0;
@@ -1174,6 +1222,11 @@ static void EraseTabSecurity(int browser_id) {
   g_https_prompts.EraseTab(browser_id);
   g_protocol_prompts.EraseTab(browser_id);
   g_tab_net.Erase(browser_id);
+  g_phish.EraseTab(browser_id);  // D4: pending + allowance die with tab
+  for (auto it = g_phish_frame_toasted.begin();
+       it != g_phish_frame_toasted.end();)
+    it = it->first == browser_id ? g_phish_frame_toasted.erase(it)
+                                 : std::next(it);
 }
 static void Broadcast() {
   std::ostringstream js;
@@ -2037,7 +2090,7 @@ static void StartFilterUpdate() {
   auto req = CefRequest::Create();
   req->SetURL(url);
   req->SetMethod("GET");
-  CefURLRequest::Create(req, new FilterFetch(), IsolatedContext());
+  CefURLRequest::Create(req, new FilterFetch(), BackgroundContext());
   g_toast = "Checking for filter list updates...";
 }
 
@@ -2058,7 +2111,9 @@ static int64_t NowDays() { return (int64_t)time(nullptr) / 86400; }
 struct RdapFetch : CefURLRequestClient {
   std::string reg, data;
   bool demo = false;
-  RdapFetch(std::string r, bool d) : reg(r), demo(d) {}
+  int browser_id = -1;  // D4: allowance is per-tab; -1 = never allowed
+  RdapFetch(std::string r, bool d, int bid = -1)
+      : reg(r), demo(d), browser_id(bid) {}
   void OnDownloadData(CefRefPtr<CefURLRequest>, const void* d, size_t n) override {
     if (data.size() < 512 * 1024) data.append((const char*)d, n);
   }
@@ -2081,7 +2136,9 @@ struct RdapFetch : CefURLRequestClient {
     if (demo) { g_toast = g_domain_age_label; }
     if (age >= 0 && age < 30) {
       auto verdict = mewpaw::CheckPhishing("https://" + reg + "/", age);
-      if (!verdict.brand.empty() && !g_phish_allowed.count(reg)) {
+      if (!verdict.brand.empty() &&
+          !g_phish.Allowed(browser_id, verdict.host,
+                           (int64_t)time(nullptr))) {
         PlaySoundFile("mewpaw-security-alert.wav");
         g_toast = verdict.message;
       }
@@ -2096,7 +2153,8 @@ struct RdapFetch : CefURLRequestClient {
   }
   IMPLEMENT_REFCOUNTING(RdapFetch);
 };
-static void StartRdapLookup(const std::string& registrable, bool demo) {
+static void StartRdapLookup(const std::string& registrable, bool demo,
+                            int browser_id = -1) {
   std::string url = mewpaw::RdapUrl(registrable);
   // Test hook: localhost fixture server only, never a remote override.
   if (const char* base = getenv("MEWPAW_RDAP_BASE"))
@@ -2120,10 +2178,11 @@ static void StartRdapLookup(const std::string& registrable, bool demo) {
   auto req = CefRequest::Create();
   req->SetURL(url);
   req->SetMethod("GET");
-  CefURLRequest::Create(req, new RdapFetch(registrable, demo),
-                        IsolatedContext());
+  CefURLRequest::Create(req, new RdapFetch(registrable, demo, browser_id),
+                        BackgroundContext());
 }
-static int CachedAgeOrFetch(const std::string& registrable) {
+static int CachedAgeOrFetch(const std::string& registrable,
+                            int browser_id = -1) {
   int age;
   if (g_rdap_cache.Get(registrable, (int64_t)time(nullptr), &age)) {
     auto info = mewpaw::AgeFromRegistration(
@@ -2131,7 +2190,15 @@ static int CachedAgeOrFetch(const std::string& registrable) {
     g_domain_age_label = registrable + " - " + info.label + " (cached)";
     return age;
   }
-  StartRdapLookup(registrable, false);
+  StartRdapLookup(registrable, false, browser_id);
+  return -1;
+}
+// D7: cache-read only, never a fetch. Subframe verdicts must not
+// trigger an RDAP lookup per embedded host (fetch storm + leak).
+static int CachedAgeOnly(const std::string& registrable) {
+  int age;
+  if (g_rdap_cache.Get(registrable, (int64_t)time(nullptr), &age))
+    return age;
   return -1;
 }
 
@@ -2382,7 +2449,7 @@ static void ReportAction(const std::string& action,
       client->body = prep.body;
       client->screenshot_path =
           screenshot ? g_report_screenshot_path : "";
-      CefURLRequest::Create(req, client, IsolatedContext());
+      CefURLRequest::Create(req, client, BackgroundContext());
       g_report_msg = "Sending the report directly (token from the "
                      "environment; it is not stored or shown)...";
       return;
@@ -2596,14 +2663,14 @@ static void StartUpdateCheck() {
   }
   auto req = CefRequest::Create();
   req->SetURL(g_update_url); req->SetMethod("GET");
-  CefURLRequest::Create(req, new UpdateFetch(true), IsolatedContext());
+  CefURLRequest::Create(req, new UpdateFetch(true), BackgroundContext());
   g_update_msg = "Checking for signed updates...";
 }
 static void StartUpdateDownload() {
   if (!g_update_available) { g_update_msg = "No verified update waiting."; return; }
   auto req = CefRequest::Create();
   req->SetURL(g_pending_update.url); req->SetMethod("GET");
-  CefURLRequest::Create(req, new UpdateFetch(false), IsolatedContext());
+  CefURLRequest::Create(req, new UpdateFetch(false), BackgroundContext());
   g_update_msg = "Downloading update " + g_pending_update.version + "...";
 }
 
@@ -2650,6 +2717,7 @@ static void SaveDownloads() {
         << UrlEncode(d.last_modified) << "\t" << (d.range_ok ? 1 : 0)
         << "\t" << UrlEncode(d.container) << "\t" << d.speed_cap_kbps
         << "\t" << UrlEncode(d.page_url)
+        << "\t" << UrlEncode(d.ctx_kind)  // D12, trailing: old readers ignore
         << "\n";
   }
   // Atomic replace: a crash mid-save never leaves a torn manifest.
@@ -2710,6 +2778,22 @@ static void LoadDownloads() {
     if (p.size() > 14) d.container = UrlDecode(p[14]);
     if (p.size() > 15) d.speed_cap_kbps = atoll(p[15].c_str());
     if (p.size() > 16) d.page_url = UrlDecode(p[16]);
+    if (p.size() > 17) d.ctx_kind = UrlDecode(p[17]);
+    // D12: legacy rows recorded container="private"/"sandbox" (or an
+    // unknown id), which used to fall back to the persistent Personal
+    // jar. They load as background, never Personal. A persisted
+    // private download resumes in a fresh private jar (cookies gone).
+    if (d.ctx_kind == "private") {
+      d.container.clear();
+    } else if (d.ctx_kind == "container" &&
+               g_containers.Find(d.container)) {
+      // keep container id as recorded
+    } else if (p.size() <= 17 && g_containers.Find(d.container)) {
+      d.ctx_kind = "container";  // legacy real-container download
+    } else {
+      d.ctx_kind = "background";
+      d.container.clear();
+    }
     if (!d.etag.empty() || d.range_ok) d.probed = d.total > 0;
     // Crash recovery: disk is truth. Reconcile every segment against
     // its actual .part size so resume starts at the flushed offset.
@@ -3326,12 +3410,21 @@ static void FetchRange(DlItem& d, size_t seg, const std::string& url,
   auto client = new SegFetch(d.id, seg, probe);
   client->expect_from = from;
   client->expect_to = to;
-  // Authenticated downloads keep the originating tab's container
-  // context (cookies/auth); everything else stays isolated.
+  // D12: authenticated downloads keep the originating tab's jar
+  // (private session or container); everything else is cookieless
+  // background. Unknown kinds never fall back to Personal.
   CefRefPtr<CefRequestContext> ctx =
-      d.container.empty() ? IsolatedContext()
-                          : ContainerContext(d.container);
-  if (g_dl_browser && g_dl_browser->GetMainFrame())
+      d.ctx_kind == "private" ? PrivateContext()
+      : d.ctx_kind == "container" && g_containers.Find(d.container)
+          ? ContainerContext(d.container)
+          : BackgroundContext();
+  // Download-browser frame (DlHopGuard per-hop checks) only when its
+  // jar IS the intended jar; otherwise direct request in the right
+  // context. Trade: container/private downloads lose per-hop checks
+  // until manual-redirect handling lands; preflight + final-URL
+  // checks above/below still apply.
+  if (d.ctx_kind == "background" && g_dl_browser &&
+      g_dl_browser->GetMainFrame())
     client->req = g_dl_browser->GetMainFrame()->CreateURLRequest(req, client);
   else
     client->req = CefURLRequest::Create(req, client, ctx);
@@ -3546,7 +3639,8 @@ static std::string AddDownload(const std::string& url,
                                const std::string& name_override = "",
                                const std::vector<std::string>& seg_urls = {},
                                const std::string& container = "",
-                               const std::string& page_url = "") {
+                               const std::string& page_url = "",
+                               const std::string& ctx_kind = "background") {
   if (url.rfind("https://",0)!=0 && url.rfind("http://",0)!=0) { g_dl_msg="Download refused: only http/https addresses."; Broadcast(); return ""; }
   if (!g_selftest_dl && mewpaw::DownloadUrlBlocked(url, true)) {
     g_dl_msg = "Download refused: private/local address (" +
@@ -3577,7 +3671,17 @@ static std::string AddDownload(const std::string& url,
   d.category = mewpaw::CategoryWithRules(d.name, g_dl_cat_rules);
   if (d.category.empty() || d.category == "Other")
     d.category = mewpaw::dl::CategoryRoute(d.name);
-  d.container = container;
+  // D12 normalisation: explicit private wins; a known container id
+  // means container jar; anything else (incl. legacy "private"/
+  // "sandbox" passed as a container name) is background, never
+  // the persistent Personal profile.
+  if (ctx_kind == "private") {
+    d.ctx_kind = "private"; d.container.clear();
+  } else if (g_containers.Find(container)) {
+    d.ctx_kind = "container"; d.container = container;
+  } else {
+    d.ctx_kind = "background"; d.container.clear();
+  }
   d.page_url = page_url;
   d.added_at = (int64_t)time(nullptr);
   if (!seg_urls.empty()) {
@@ -3993,7 +4097,7 @@ static void FetchPlaylist(const std::string& url, int variant_index) {
   if (g_dl_browser && g_dl_browser->GetMainFrame())
     g_dl_browser->GetMainFrame()->CreateURLRequest(req, new PlaylistFetch(url, variant_index));
   else
-    CefURLRequest::Create(req, new PlaylistFetch(url, variant_index), IsolatedContext());
+    CefURLRequest::Create(req, new PlaylistFetch(url, variant_index), BackgroundContext());
 }
 static void VideoFound(const std::string& url, bool page_protected) {
   if ((url.rfind("https://",0)!=0 && url.rfind("http://",0)!=0) ||
@@ -4404,7 +4508,7 @@ static void StartAgentTask(const std::string& task,
     el->SetToBytes(payload.size(), payload.data());
     post->AddElement(el);
     req->SetPostData(post);
-    CefURLRequest::Create(req, new AgentFetch(), IsolatedContext());
+    CefURLRequest::Create(req, new AgentFetch(), BackgroundContext());
     g_agent_msg = "Asking local Mewlith endpoint for typed tool calls...";
     Broadcast(); return;
   }
@@ -4729,7 +4833,7 @@ static void MaybeFetchSuggestions(const std::string& input) {
     headers.insert({"DNT", "1"});
     req->SetHeaderMap(headers);
     CefURLRequest::Create(req, new SearchSuggestFetch(seq, input),
-                          IsolatedContext());
+                          BackgroundContext());
   }), 350);  // debounce: one fetch per pause, not per keystroke
 }
 static void HandleNavigate(const std::string& arg,
@@ -5025,11 +5129,20 @@ static void ExtAction(const std::string& action,
       g_ext_msg = "Update check refused: update address is not https.";
       return;
     }
+    // D14 phase 1: extension-declared URL is attacker-influenced, so
+    // it gets the same private-address gate as downloads (https to a
+    // local name is still refused; HttpsOrLocal alone allowed it).
+    // Residual: DNS rebinding between this check and CEF's connect
+    // cannot be closed with CefURLRequest (no peer-IP/pinning API).
+    if (mewpaw::DownloadUrlBlocked(e->update_url, true)) {
+      g_ext_msg = "Update check refused: update address is private/local.";
+      return;
+    }
     auto req = CefRequest::Create();
     req->SetURL(e->update_url);
     req->SetMethod("GET");
     CefURLRequest::Create(req, new ExtUpdateFetch(e->id),
-                          IsolatedContext());
+                          BackgroundContext());
     g_ext_msg = "Checking " + e->name + " for updates...";
     return;
   }
@@ -5134,6 +5247,7 @@ class ShellHandler : public CefMessageRouterBrowserSide::Handler {
         if (i == g_agent_tab) g_agent_tab = -1;
         else if (i < g_agent_tab) g_agent_tab--;
         g_tabs.erase(g_tabs.begin() + i);
+        MaybeResetPrivateContext();  // D12
         ShowTab(g_active >= (int)g_tabs.size() ? (int)g_tabs.size() - 1 : g_active);
         SaveLibrary();
       }
@@ -5391,11 +5505,25 @@ class ShellHandler : public CefMessageRouterBrowserSide::Handler {
   }
 };
 
+// D6: the initiating frame's host, not the (possibly stale) top
+// captured at handler creation. file:// initiators (bundled start
+// page) yield an empty host and are exempt in PrivateNetworkBlocked.
+static std::string InitiatorHost(CefRefPtr<CefFrame> frame,
+                                 const std::string& fallback_top) {
+  if (frame) {
+    std::string host = mewpaw::HostOf(frame->GetURL().ToString());
+    // about:blank / file:// frames have no host: judge by the top
+    // page that embedded them (empty for the bundled start page).
+    if (!host.empty()) return host;
+  }
+  return fallback_top;
+}
+
 class ResourceHandler : public CefResourceRequestHandler {
  public:
   explicit ResourceHandler(std::string top) : top_(std::move(top)) {}
   ReturnValue OnBeforeResourceLoad(CefRefPtr<CefBrowser> browser,
-      CefRefPtr<CefFrame>, CefRefPtr<CefRequest> req,
+      CefRefPtr<CefFrame> frame, CefRefPtr<CefRequest> req,
       CefRefPtr<CefCallback>) override {
     std::string url = req->GetURL().ToString();
     {  // Fingerprint network reduction: strip client hints, trim
@@ -5433,12 +5561,17 @@ class ResourceHandler : public CefResourceRequestHandler {
       if (changed) req->SetHeaderMap(headers);
     }
     std::string category = g_shield.BlockCategory(url, top_);
-    // Private Network Access: a public page may not probe
-    // localhost / LAN addresses (router scanning, drive-by).
-    if (category.empty() && !top_.empty() &&
-        !mewpaw::sec::IsLocalHostExact(top_) &&
-        mewpaw::sec::IsLocalHostExact(mewpaw::HostOf(url)) &&
-        !mewpaw::sec::SameSite(top_, mewpaw::HostOf(url)))
+    // D6 phase 1: a public initiator may not probe local-spelling
+    // addresses (router scanning, drive-by). Union judge (intranet
+    // suffixes/single-label + numeric IPv4 forms), real initiating
+    // frame, no same-site exemption. Resolved-private rebinding is
+    // the phase-2 residual (Chromium PNA defence-in-depth only).
+    // Main-frame loads are exempt here: typed/bookmark LAN browsing
+    // is user intent, and public-referrer link clicks are judged in
+    // OnBeforeBrowse (D6.2.3). Redirect hops are judged below.
+    if (category.empty() &&
+        (int)req->GetResourceType() != 0 /* RT_MAIN_FRAME */ &&
+        mewpaw::PrivateNetworkBlocked(InitiatorHost(frame, top_), url))
       category = "third-party";
     bool blocked = !category.empty();
     if (!blocked && mewpaw::LiteBlock((int)req->GetResourceType(),mewpaw::HostOf(url),top_,g_lite.Effective(top_))){
@@ -5479,6 +5612,28 @@ class ResourceHandler : public CefResourceRequestHandler {
       net.main_headers["status"] = std::to_string(resp->GetStatus());
     }
     return false;
+  }
+  void OnResourceRedirect(CefRefPtr<CefBrowser> browser,
+      CefRefPtr<CefFrame> frame, CefRefPtr<CefRequest>,
+      CefRefPtr<CefResponse>, CefString& new_url) override {
+    std::string next = new_url.ToString();
+    if (next.rfind("http://", 0) != 0 && next.rfind("https://", 0) != 0)
+      return;
+    // D7/D6: every redirect hop re-checked (phishing for frames,
+    // private-network for public initiators). Main-frame redirect
+    // to a local address is blocked even though the initial typed
+    // navigation was user intent: the redirector chose the target.
+    if (frame && !frame->IsMain()) {
+      auto verdict = mewpaw::CheckPhishing(next, -1);
+      if (verdict.verdict == "block" && browser &&
+          !g_phish.Allowed(browser->GetIdentifier(), verdict.host,
+                           (int64_t)time(nullptr))) {
+        new_url = "about:blank";
+        return;
+      }
+    }
+    if (mewpaw::PrivateNetworkBlocked(InitiatorHost(frame, top_), next))
+      new_url = "about:blank";
   }
   IMPLEMENT_REFCOUNTING(ResourceHandler);
  private:
@@ -5584,12 +5739,17 @@ static void HandleContentIpc(CefRefPtr<CefBrowser> b, const std::string& kind,
           pos, nl == std::string::npos ? std::string::npos : nl - pos);
       pos = nl == std::string::npos ? joined.size() : nl + 1;
       if (u.empty() || !mewpaw::dl::IsGrabbableUrl(u)) continue;
-      std::string container;
+      // D12: derive the download jar from the origin tab kind.
+      std::string container, ctx_kind = "background";
       for (auto& tab : g_tabs)
         if (tab.view && tab.view->GetBrowser() &&
-            tab.view->GetBrowser()->GetIdentifier() == b->GetIdentifier())
-          container = tab.container;
-      if (!AddDownload(u, "", {}, container).empty()) added++;
+            tab.view->GetBrowser()->GetIdentifier() == b->GetIdentifier()) {
+          if (tab.is_private && !tab.sandbox) ctx_kind = "private";
+          else if (!tab.sandbox && !tab.agent) {
+            ctx_kind = "container"; container = tab.container;
+          }
+        }
+      if (!AddDownload(u, "", {}, container, "", ctx_kind).empty()) added++;
     }
     g_dl_msg = added ? "Grabbed " + std::to_string(added) +
                            " file(s) from this page."
@@ -6034,20 +6194,27 @@ class Client : public CefClient, public CefLifeSpanHandler,
       return true;
     }
     // Route browser downloads into the MewPaw manager + quarantine,
-    // preserving the suggested name and the tab container so
+    // preserving the suggested name and the origin tab's jar so
     // authenticated downloads keep their cookies/auth context.
-    std::string container;
+    // D12: private -> private session, sandbox/agent -> cookieless
+    // background, real container -> that container. Never Personal
+    // by fallback.
+    std::string container, ctx_kind = "background";
     if (browser) {
       for (auto& tab : g_tabs)
         if (tab.view && tab.view->GetBrowser() &&
             tab.view->GetBrowser()->GetIdentifier() ==
-                browser->GetIdentifier())
-          container = tab.container;
+                browser->GetIdentifier()) {
+          if (tab.is_private && !tab.sandbox) ctx_kind = "private";
+          else if (!tab.sandbox && !tab.agent) {
+            ctx_kind = "container"; container = tab.container;
+          }
+        }
     }
     std::string page;
     if (browser && browser->GetMainFrame())
       page = browser->GetMainFrame()->GetURL().ToString();
-    AddDownload(url, name, {}, container, page);
+    AddDownload(url, name, {}, container, page, ctx_kind);
     OpenPanel("downloads", 600);
     g_scroll_to = "downloadVault";
     return false;  // cancel the engine's own download
@@ -6158,6 +6325,7 @@ class Client : public CefClient, public CefLifeSpanHandler,
         if (i == g_agent_tab) g_agent_tab = -1;
         else if (i < g_agent_tab) g_agent_tab--;
         g_tabs.erase(g_tabs.begin() + i);
+        MaybeResetPrivateContext();  // D12
         ShowTab(g_active >= (int)g_tabs.size()
                     ? (int)g_tabs.size() - 1 : g_active);
         SaveLibrary();
@@ -6261,9 +6429,46 @@ class Client : public CefClient, public CefLifeSpanHandler,
   bool OnBeforeBrowse(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame,
       CefRefPtr<CefRequest> request, bool, bool) override {
     if (g_router) g_router->OnBeforeBrowse(browser, frame);
-    if (!frame->IsMain() || g_shell_ids.count(browser->GetIdentifier()))
-      return false;
+    if (g_shell_ids.count(browser->GetIdentifier())) return false;
     std::string url = request->GetURL().ToString();
+    if (!frame->IsMain()) {
+      // D7: embedded frames get the same phishing verdict as the
+      // top level. Block = cancel the frame (no in-frame warning
+      // page to clickjack); warn verdicts stay silent for frames.
+      // D6: a public page may not frame a local-spelling address.
+      if (url.rfind("http://", 0) == 0 || url.rfind("https://", 0) == 0) {
+        std::string ref = request->GetReferrerURL().ToString();
+        std::string initiator = !ref.empty()
+            ? mewpaw::HostOf(ref)
+            : mewpaw::HostOf(
+                  browser->GetMainFrame()->GetURL().ToString());
+        if (mewpaw::PrivateNetworkBlocked(initiator, url)) {
+          g_toast = "Blocked a public page framing a local address: " +
+                    mewpaw::HostOf(url);
+          LogError("private-frame-block", "block");
+          Broadcast();
+          return true;
+        }
+        auto verdict = mewpaw::CheckPhishing(url, CachedAgeOnly(
+            mewpaw::Registrable(mewpaw::HostOf(url))));
+        if (verdict.verdict == "block" &&
+            !g_phish.Allowed(browser->GetIdentifier(), verdict.host,
+                             (int64_t)time(nullptr))) {
+          // Toast/sound once per tab+host (ad-frame spam guard).
+          if (g_phish_frame_toasted
+                  .insert({browser->GetIdentifier(), verdict.host})
+                  .second) {
+            PlaySoundFile("mewpaw-security-alert.wav");
+            g_toast = "PawShield blocked an embedded fake-login frame: " +
+                      verdict.registrable;
+            Broadcast();
+          }
+          LogError("phishing-frame-block", "block");
+          return true;  // cancel frame navigation
+        }
+      }
+      return false;
+    }
     std::string settings_section;
     if (mewpaw::shell::IsSettingsRoute(url, &settings_section)) {
       browser->GetMainFrame()->LoadURL(
@@ -6287,15 +6492,29 @@ class Client : public CefClient, public CefLifeSpanHandler,
     }
     if (url.rfind("mewpaw://proceed", 0) == 0 &&
         IsInterstitialUrl(browser->GetMainFrame()->GetURL().ToString())) {
-      auto q = url.find("url=");
-      std::string target = q == std::string::npos ? "" : UrlDecode(url.substr(q + 4));
-      g_phish_allowed.insert(mewpaw::HostOf(target));
-      g_toast = "Proceeding to " + mewpaw::HostOf(target) + " at your choice - careful.";
+      // D4: target comes from the native pending verdict, never the
+      // page. Any legacy url= param is ignored entirely. Forged,
+      // replayed or other-tab tokens do nothing.
+      std::string token;
+      auto q = url.find("token=");
+      if (q != std::string::npos) token = UrlDecode(url.substr(q + 6));
+      std::string target, host;
+      if (!g_phish.Consume(browser->GetIdentifier(), token,
+                           (int64_t)time(nullptr), &target, &host) ||
+          (target.rfind("http://", 0) != 0 &&
+           target.rfind("https://", 0) != 0)) {
+        g_toast = "That warning is no longer valid - nothing was allowed.";
+        Broadcast();
+        return true;
+      }
+      g_phish.Grant(browser->GetIdentifier(), host, (int64_t)time(nullptr));
+      g_toast = "Proceeding to " + host + " at your choice - careful.";
       browser->GetMainFrame()->LoadURL(target);
       return true;
     }
     if (url.rfind("mewpaw://back", 0) == 0 &&
         IsInterstitialUrl(browser->GetMainFrame()->GetURL().ToString())) {
+      g_phish.ClearPending(browser->GetIdentifier());
       if (browser->CanGoBack()) browser->GoBack();
       else browser->GetMainFrame()->LoadURL(StartPageUrl());
       return true;
@@ -6390,23 +6609,47 @@ class Client : public CefClient, public CefLifeSpanHandler,
         return true;
       }
     }
+    // D6 phase 1: a public referrer may not send the user to a
+    // local-spelling address. Typed/bookmark/address-bar navigation
+    // has no public referrer, so LAN browsing by intent still works.
+    // (GetReferrerURL population on link clicks is on the CEF
+    // verification checklist; redirect hops are covered regardless
+    // by ResourceHandler::OnResourceRedirect.) Agent tabs are judged
+    // by the allowlist check above, incl. explicit private hosts.
+    if (!IsAgentBrowserId(browser->GetIdentifier())) {
+      std::string ref = request->GetReferrerURL().ToString();
+      if (!ref.empty() &&
+          mewpaw::PrivateNetworkBlocked(mewpaw::HostOf(ref), url)) {
+        g_toast = "Blocked a public page sending you to a local address: " +
+                  mewpaw::HostOf(url);
+        PlaySoundFile("mewpaw-security-alert.wav"); Broadcast();
+        return true;
+      }
+    }
     int live_age = CachedAgeOrFetch(
-        mewpaw::Registrable(mewpaw::HostOf(url)));
+        mewpaw::Registrable(mewpaw::HostOf(url)),
+        browser->GetIdentifier());
     auto verdict = mewpaw::CheckPhishing(url, live_age);
     if (verdict.verdict == "block" &&
-        !g_phish_allowed.count(verdict.host)) {
+        !g_phish.Allowed(browser->GetIdentifier(), verdict.host,
+                         (int64_t)time(nullptr))) {
       PlaySoundFile("mewpaw-security-alert.wav");
       std::string findings;
       for (size_t i = 0; i < verdict.findings.size(); i++) {
         if (i) findings += ",";
         findings += verdict.findings[i];
       }
+      // D4: native pending verdict + single-use token; the blocked
+      // URL itself no longer travels in the interstitial URL.
+      std::string token = NewPhishToken();
+      g_phish.Show(browser->GetIdentifier(), url, verdict.host, token,
+                   (int64_t)time(nullptr));
       std::string interstitial = FileUrl(FindAsset("interstitial.html")) +
           "?theme=" + g_theme + "&host=" + UrlEncode(verdict.registrable) +
           "&real=" + UrlEncode(verdict.real_site) +
           "&msg=" + UrlEncode(verdict.message) +
           "&findings=" + UrlEncode(findings) +
-          "&url=" + UrlEncode(url);
+          "&token=" + token;
       LogError("phishing-block", "block");
       printf("PHISHING blocked %s verdict=%s findings=%s\n",
              verdict.registrable.c_str(), verdict.verdict.c_str(),
@@ -6506,6 +6749,10 @@ class Client : public CefClient, public CefLifeSpanHandler,
       if (hp && hp->url != started) g_https_prompts.Clear(id);
       const auto* pp = g_protocol_prompts.For(id);
       if (pp && pp->url != started) g_protocol_prompts.Clear(id);
+      // D4: navigating anywhere but the exact interstitial drops the
+      // pending prompt (reload of the interstitial keeps it;
+      // Proceed's own LoadURL is safe, pending already consumed).
+      if (!IsInterstitialUrl(started)) g_phish.ClearPending(id);
     }
     std::string host = mewpaw::HostOf(f->GetURL().ToString());
     std::string js = mewpaw::FpInjectJs(
@@ -6787,7 +7034,9 @@ void AddTabJs(const std::string& url, bool js_off) {
   CefBrowserSettings settings;
   if (js_off) settings.javascript = STATE_DISABLED;
   Tab tab; tab.url = url;
-  tab.container = (g_active >= 0 && g_active < (int)g_tabs.size())
+  // D12: never inherit a private/sandbox pseudo-container name.
+  tab.container = (g_active >= 0 && g_active < (int)g_tabs.size() &&
+                   g_containers.Find(g_tabs[g_active].container))
                       ? g_tabs[g_active].container : "personal";
   tab.view = CefBrowserView::CreateBrowserView(
       g_client, url, settings, nullptr,
@@ -6804,10 +7053,10 @@ void AddSandboxTab(const std::string& url) {
   tab.is_private=true; tab.sandbox=true; tab.container="sandbox";
   CefRequestContextSettings rcs; CefString(&rcs.accept_language_list)="en";
   rcs.persist_session_cookies=false;
-  tab.sandbox_ctx=CefRequestContext::CreateContext(rcs,nullptr);
-  BlockThirdPartyCookies(tab.sandbox_ctx);
+  tab.own_ctx=CefRequestContext::CreateContext(rcs,nullptr);
+  BlockThirdPartyCookies(tab.own_ctx);
   tab.view=CefBrowserView::CreateBrowserView(g_client,tab.url,settings,
-      nullptr,tab.sandbox_ctx,new ContentDelegate());
+      nullptr,tab.own_ctx,new ContentDelegate());
   if(!tab.view){g_toast="Sandbox tab could not be created.";return;}
   g_tabs.push_back(tab); g_content->AddChildView(tab.view);
   g_content->GetLayout()->AsBoxLayout()->SetFlexForView(tab.view,1);
@@ -6822,7 +7071,7 @@ void AddPrivateTab() {
   tab.is_private = true;
   tab.container = "private";
   tab.view = CefBrowserView::CreateBrowserView(
-      g_client, tab.url, settings, nullptr, IsolatedContext(),
+      g_client, tab.url, settings, nullptr, PrivateContext(),
       new ContentDelegate());
   if (!tab.view) { g_toast = "Private tab could not be created."; return; }
   g_tabs.push_back(tab);
@@ -6836,6 +7085,7 @@ static void AddAgentTabView(const std::string& url,
                             CefRefPtr<CefRequestContext> ctx) {
   CefBrowserSettings settings;
   Tab tab; tab.url = url; tab.agent = true;
+  tab.own_ctx = ctx;  // D12: shred/restore must find the agent jar
   tab.title = "AutoMoto agent (sandbox)";
   tab.view = CefBrowserView::CreateBrowserView(
       g_client, url, settings, nullptr, ctx, new ContentDelegate());
@@ -6864,7 +7114,7 @@ static void SleepTabNow(int idx){
 }
 static void RestoreTab(int idx){
   Tab& t=g_tabs[idx]; CefBrowserSettings settings;
-  auto ctx=t.is_private?IsolatedContext():ContainerContext(t.container);
+  auto ctx=TabContext(t);  // D12: own/private/container jar, as created
   t.view=CefBrowserView::CreateBrowserView(g_client,t.url,settings,nullptr,ctx,new ContentDelegate());
   t.sleeping=false; t.last_active=(int64_t)time(nullptr);
   if(t.view){g_content->AddChildView(t.view);
@@ -7046,7 +7296,8 @@ struct CacheClearDone : CefCompletionCallback {
   IMPLEMENT_REFCOUNTING(CacheClearDone);
 };
 static CefRefPtr<CefRequestContext> TabContext(const Tab& t) {
-  if (t.is_private || t.agent) return IsolatedContext();
+  if (t.own_ctx) return t.own_ctx;              // sandbox / agent
+  if (t.is_private) return PrivateContext();
   return ContainerContext(t.container);
 }
 // Wipe one site in the active tab's identity: cookies (host +
@@ -7102,6 +7353,7 @@ static void CloseTabsWhere(const std::function<bool(const Tab&)>& pred) {
     else if (i < g_agent_tab) g_agent_tab--;
     g_tabs.erase(g_tabs.begin() + i);
   }
+  MaybeResetPrivateContext();  // D12
   if (g_active >= (int)g_tabs.size())
     g_active = std::max(0, (int)g_tabs.size() - 1);
 }
@@ -7148,7 +7400,14 @@ static void NewIdentityNow() {
   for (auto& d : g_containers.defs) ids.push_back(d.id);
   CloseTabsWhere([](const Tab& t) { return !t.agent; });
   g_cont_ctx.clear();
-  g_isolated_ctx = nullptr;
+  // D12: both memory jars die, and the hidden download browser
+  // (which holds the background jar) is closed with them.
+  g_private_ctx = nullptr;
+  g_background_ctx = nullptr;
+  if (g_dl_browser) {
+    if (g_dl_browser->GetHost()) g_dl_browser->GetHost()->CloseBrowser(true);
+    g_dl_browser = nullptr;
+  }
   for (auto& id : ids) DeleteProfileDir(id);
   int hist = g_library.ClearHistory(0, (int64_t)time(nullptr));
   g_library.session_tabs.clear();
@@ -7260,7 +7519,7 @@ static void ProAction(const std::string& action, const std::string& arg) {
       req->SetURL("https://api.pwnedpasswords.com/range/" +
                   hash.substr(0, 5));
       req->SetMethod("GET");
-      CefURLRequest::Create(req, fetch, IsolatedContext());
+      CefURLRequest::Create(req, fetch, BackgroundContext());
       g_pro_msg = "Checking breaches for " + e->title +
                   " (only a 5-character hash prefix leaves this device)...";
     }

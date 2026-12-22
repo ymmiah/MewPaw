@@ -57,6 +57,23 @@ int main() {
   CHECK(!shell::IsExactShellUrl("https://example.com/ui.html", ui));
   CHECK(!shell::IsExactShellUrl("file:///opt/mewpaw/start.html", ui));
 
+  // D4: interstitial recognised only at the exact bundled path;
+  // forged copies (downloaded/extension/.bak) must not mint a
+  // Proceed exemption.
+  const std::string inter = "/opt/mewpaw/interstitial.html";
+  CHECK(shell::IsExactShellUrl(
+      "file:///opt/mewpaw/interstitial.html?token=abc", inter));
+  CHECK(!shell::IsExactShellUrl("file:///tmp/evil/interstitial.html", inter));
+  CHECK(!shell::IsExactShellUrl(
+      "file:///home/user/.mewpaw/extensions/evil/interstitial.html?url=x",
+      inter));
+  CHECK(!shell::IsExactShellUrl(
+      "file:///opt/mewpaw/interstitial.html.bak", inter));
+  CHECK(!shell::IsExactShellUrl(
+      "file:///opt/mewpaw/sub/interstitial.html", inter));
+  CHECK(!shell::IsExactShellUrl(
+      "https://example.com/interstitial.html", inter));
+
   const std::string bundled = "/opt/mewpaw";
   CHECK(shell::AllowContentFileUrl("file:///opt/mewpaw/start.html", bundled, ""));
   CHECK(shell::AllowContentFileUrl(
@@ -107,6 +124,30 @@ int main() {
   CHECK(!RedirectHopBlocked("https://cdn.example/file",
                             "https://cdn.example/file2", false));
   CHECK(DownloadUrlBlocked("file:///etc/passwd", false));
+  // D6 phase 1: download gate sees intranet spellings too.
+  CHECK(DownloadUrlBlocked("http://printer.lan/x", false));
+  CHECK(DownloadUrlBlocked("http://nas/x", false));
+  CHECK(DownloadUrlBlocked("http://host.home.arpa/x", false));
+  CHECK(!DownloadUrlBlocked("https://example.lan.com/x", false));
+  // D6 PrivateNetworkBlocked matrix (public initiator, local target).
+  CHECK(PrivateNetworkBlocked("example.com", "http://192.168.1.1/"));
+  CHECK(PrivateNetworkBlocked("example.com", "http://printer.lan/"));
+  CHECK(PrivateNetworkBlocked("example.com", "http://nas/"));
+  CHECK(PrivateNetworkBlocked("example.com", "http://0x7f000001/"));
+  CHECK(PrivateNetworkBlocked("example.com", "http://2130706433/"));
+  CHECK(PrivateNetworkBlocked("example.com", "http://0177.0.0.1/"));
+  CHECK(PrivateNetworkBlocked("example.com", "http://[::1]/"));
+  CHECK(PrivateNetworkBlocked("app.example.com",
+                              "http://192.168.1.1/"));  // no same-site pass
+  CHECK(!PrivateNetworkBlocked("192.168.1.1", "http://192.168.1.2/"));
+  CHECK(!PrivateNetworkBlocked("printer.lan", "http://nas/"));
+  CHECK(!PrivateNetworkBlocked("example.com", "https://example.com/"));
+  CHECK(!PrivateNetworkBlocked("example.com", "https://cdn.example.net/"));
+  CHECK(!PrivateNetworkBlocked("", "http://192.168.1.1/"));  // typed/file
+  // Documented residual: public-spelling same-site name is allowed
+  // by spelling; resolved-private needs the phase-2 resolver gate.
+  CHECK(!PrivateNetworkBlocked("app.example.com",
+                               "http://nas.example.com/"));
   // localhost resolves privately; fail closed even when the name is not a literal.
   CHECK(ResolvedHostIsPrivate("localhost"));
   CHECK(ResolvedHostIsPrivate("127.0.0.1"));
