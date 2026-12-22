@@ -1,0 +1,120 @@
+name: Windows MSIX (Microsoft Store)
+permissions:
+  contents: read
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "packaging/windows-msix/**"
+      - ".github/workflows/windows-msix.yml"
+      - ".github/workflows/windows-build.yml"
+  pull_request:
+    paths:
+      - "packaging/windows-msix/**"
+      - "src/desktop/tests/msix_manifest_test.py"
+      - ".github/workflows/windows-msix.yml"
+      - ".github/workflows/windows-build.yml"
+
+jobs:
+  build:
+    uses: ./.github/workflows/windows-build.yml
+
+  msix:
+    needs: build
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Manifest gate
+        shell: pwsh
+        run: |
+          python src/desktop/tests/msix_manifest_test.py
+          if ($LASTEXITCODE -ne 0) { throw "msix manifest gate failed" }
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: mewpaw-desktop-windows-x64
+          path: stage
+
+      # Startup smoke on the exact payload that goes into the package:
+      # bootstrap must load mewpaw.dll and reach client code.
+      - name: Startup smoke (staged payload)
+        shell: pwsh
+        timeout-minutes: 2
+        run: |
+          foreach ($p in @("stage/mewpaw.exe", "stage/mewpaw.dll",
+                           "stage/libcef.dll", "stage/settings.html",
+                           "stage/locales/en.json")) {
+            if (-not (Test-Path $p)) { throw "payload missing: $p" }
+          }
+          $p = Start-Process stage/mewpaw.exe -ArgumentList "--startup-check" -Wait -PassThru -NoNewWindow
+          if ($p.ExitCode -ne 0) { throw "mewpaw.exe --startup-check exit $($p.ExitCode)" }
+          Write-Host "Startup smoke OK"
+
+      - name: Pack unsigned MSIX for the Store
+        shell: pwsh
+        timeout-minutes: 10
+        run: |
+          Copy-Item packaging/windows-msix/AppxManifest.xml stage/AppxManifest.xml
+          & packaging/windows-msix/make-assets.ps1 -Source stage/logo.png -OutDir stage/Assets
+          $makeappx = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Recurse -Filter makeappx.exe |
+            Where-Object FullName -Match 'x64' | Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $makeappx) { throw "makeappx.exe not found in Windows SDK" }
+          New-Item -ItemType Directory -Force dist | Out-Null
+          # Single .msix, not a bundle: later submissions stay free to
+          # ship a single package. Unsigned is correct for Partner
+          # Center; the Store re-signs after certification.
+          & $makeappx.FullName pack /d stage /p dist/MewPaw-0.2.1-Windows-x64.msix /o
+          if ($LASTEXITCODE -ne 0) { throw "makeappx pack failed ($LASTEXITCODE)" }
+          $hash = (Get-FileHash dist/MewPaw-0.2.1-Windows-x64.msix -Algorithm SHA256).Hash.ToLower()
+          "$hash  MewPaw-0.2.1-Windows-x64.msix" | Set-Content dist/SHA256SUMS.txt
+          Get-ChildItem dist | ForEach-Object { Write-Host "$($_.Name) $($_.Length)" }
+
+      # Packaged smoke: sign a throwaway copy with a self-signed cert
+      # whose subject matches the manifest Publisher (the only way
+      # Windows installs an MSIX locally), install it, launch the
+      # packaged app and require the process to stay up. The uploaded
+      # artifact above stays unsigned for the Store.
+      - name: Packaged install + launch smoke
+        shell: powershell
+        timeout-minutes: 5
+        run: |
+          $publisher = "CN=6392B54C-D23B-441D-B853-F99264C9E49D"
+          $cert = New-SelfSignedCertificate -Type Custom -Subject $publisher `
+            -KeyUsage DigitalSignature -FriendlyName "MewPaw MSIX CI test" `
+            -CertStoreLocation "Cert:\CurrentUser\My" `
+            -TextExtension @("2.5.29.37={text}1.3.6.1.5.5.7.3.3", "2.5.29.19={text}")
+          $pw = ConvertTo-SecureString "ci-test-only" -AsPlainText -Force
+          Export-PfxCertificate -Cert $cert -FilePath test-cert.pfx -Password $pw | Out-Null
+          Import-PfxCertificate -FilePath test-cert.pfx `
+            -CertStoreLocation "Cert:\LocalMachine\TrustedPeople" -Password $pw | Out-Null
+          Copy-Item dist/MewPaw-0.2.1-Windows-x64.msix test.msix
+          $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Recurse -Filter signtool.exe |
+            Where-Object FullName -Match 'x64' | Sort-Object FullName -Descending | Select-Object -First 1
+          & $signtool.FullName sign /fd SHA256 /a /f test-cert.pfx /p ci-test-only test.msix
+          if ($LASTEXITCODE -ne 0) { throw "test signing failed ($LASTEXITCODE)" }
+          Add-AppxPackage -Path test.msix
+          $pkg = Get-AppxPackage -Name ymmiah.MewPaw
+          if (-not $pkg) { throw "package not installed" }
+          Write-Host "Installed $($pkg.PackageFullName)"
+          Start-Process "shell:AppsFolder\$($pkg.PackageFamilyName)!MewPaw"
+          Start-Sleep -Seconds 12
+          $proc = Get-Process mewpaw -ErrorAction SilentlyContinue
+          if (-not $proc) {
+            Get-AppxPackage -Name ymmiah.MewPaw | Format-List *
+            throw "packaged MewPaw did not stay running (blink-exit?)"
+          }
+          Write-Host "Packaged launch OK: $($proc.Count) mewpaw process(es)"
+          $proc | Stop-Process -Force
+          Remove-AppxPackage -Package $pkg.PackageFullName
+          Remove-Item test.msix, test-cert.pfx -ErrorAction SilentlyContinue
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mewpaw-msix-windows-x64
+          path: dist
+          if-no-files-found: error
