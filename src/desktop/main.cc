@@ -3238,9 +3238,10 @@ struct SegFetch : CefURLRequestClient {
         d->generation++;  // every other in-flight stream is now stale
         // Collect first: a completion erases its g_dl_requests entry.
         std::vector<CefRefPtr<CefURLRequest>> stale;
-        for (auto& [k, r] : g_dl_requests)
-          if (k.rfind(d->id + ":", 0) == 0 && r) stale.push_back(r);
-        for (auto& r : stale) r->Cancel();
+        for (auto& [k, req_ptr] : g_dl_requests)
+          if (k.rfind(d->id + ":", 0) == 0 && req_ptr)
+            stale.push_back(req_ptr);
+        for (auto& req_ptr : stale) req_ptr->Cancel();
       }
       if (d->active_requests == 0) CompleteSingleRestart(*d);
       // else: the last stale completion calls CompleteSingleRestart.

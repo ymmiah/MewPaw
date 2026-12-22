@@ -32,6 +32,22 @@ inline std::string JoinRedirectUrl(const std::string& current,
   if (location.empty()) return "";
   if (location.rfind("https://", 0) == 0 || location.rfind("http://", 0) == 0)
     return location;
+  // Absolute URI with any other scheme (file:, data:, blob:, ...):
+  // return it unchanged so DownloadUrlBlocked refuses the scheme.
+  // Joining it as a relative path would launder it onto the
+  // current origin and the hop check would wave it through.
+  {
+    size_t i = 0;
+    while (i < location.size() &&
+           ((location[i] >= 'a' && location[i] <= 'z') ||
+            (location[i] >= 'A' && location[i] <= 'Z') ||
+            (i > 0 && ((location[i] >= '0' && location[i] <= '9') ||
+                       location[i] == '+' || location[i] == '-' ||
+                       location[i] == '.'))))
+      i++;
+    if (i > 0 && i < location.size() && location[i] == ':')
+      return location;
+  }
   if (location.rfind("//", 0) == 0) {
     auto scheme_end = current.find("://");
     std::string scheme =
