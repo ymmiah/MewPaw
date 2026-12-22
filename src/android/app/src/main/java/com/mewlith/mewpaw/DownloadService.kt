@@ -203,9 +203,13 @@ class DownloadService : Service() {
         var hops = 0
         while (true) {
             val conn = URL(current).openConnection() as HttpURLConnection
+            // Stored cookie belongs to rec.url's origin only; never
+            // carry it across a redirect to another origin or scheme.
+            val sameOrigin = DownloadGuard.sameOrigin(rec.url, current)
             if (withRange) conn.setRequestProperty("Range", "bytes=$done-")
             if (rec.etag.isNotEmpty()) conn.setRequestProperty("If-Range", rec.etag)
-            if (rec.cookie.isNotEmpty()) conn.setRequestProperty("Cookie", rec.cookie)
+            if (sameOrigin && rec.cookie.isNotEmpty())
+                conn.setRequestProperty("Cookie", rec.cookie)
             conn.connectTimeout = 15000
             conn.readTimeout = 15000
             conn.instanceFollowRedirects = false
@@ -257,7 +261,7 @@ class DownloadService : Service() {
             .putExtra(EXTRA_NAME, destName)
             .putExtra(EXTRA_PATH, dest.absolutePath)
             .putExtra(EXTRA_SHA, sha)
-            .putExtra(EXTRA_FINDING, finding))
+            .putExtra(EXTRA_FINDING, finding), PERMISSION_QUARANTINE)
         updateNotification(
             rec.id,
             if (finding.isEmpty()) "$destName in quarantine — SHA-256 ${sha.take(12)}…"
@@ -304,6 +308,7 @@ class DownloadService : Service() {
         const val ACTION_PAUSE = "com.mewlith.mewpaw.DL_PAUSE"
         const val ACTION_RESUME = "com.mewlith.mewpaw.DL_RESUME"
         const val ACTION_QUARANTINE = "com.mewlith.mewpaw.DL_QUARANTINE"
+        const val PERMISSION_QUARANTINE = "com.mewlith.mewpaw.permission.QUARANTINE"
         const val EXTRA_URL = "url"
         const val EXTRA_NAME = "name"
         const val EXTRA_ID = "id"

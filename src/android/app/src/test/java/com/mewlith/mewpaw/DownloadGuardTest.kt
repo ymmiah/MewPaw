@@ -52,4 +52,41 @@ class DownloadGuardTest {
         assertTrue(DownloadGuard.downloadUrlBlocked(next, resolveDns = false))
         assertTrue(DownloadGuard.resolvedHostIsPrivate("localhost"))
     }
+
+    @Test fun cookiesOnlyForExactOrigin() {
+        assertTrue(DownloadGuard.sameOrigin(
+            "https://example.com/a.zip", "https://example.com:443/b.zip"))
+        assertFalse(DownloadGuard.sameOrigin(
+            "https://example.com/a.zip", "https://cdn.example.com/a.zip"))
+        assertFalse(DownloadGuard.sameOrigin(
+            "https://example.com/a.zip", "https://evil.example/a.zip"))
+        assertFalse(DownloadGuard.sameOrigin(
+            "https://example.com/a.zip", "http://example.com/a.zip"))
+        assertFalse(DownloadGuard.sameOrigin(
+            "https://example.com/a.zip", "https://example.com:8443/a.zip"))
+        // Userinfo must not spoof the host.
+        assertFalse(DownloadGuard.sameOrigin(
+            "https://example.com/a.zip", "https://example.com@evil.example/a.zip"))
+        assertTrue(DownloadGuard.sameOrigin(
+            "https://example.com/a.zip", "https://user:pass@example.com/a.zip"))
+        assertFalse(DownloadGuard.sameOrigin("not a url", "https://example.com/"))
+    }
+
+    @Test fun quarantineContainmentIsDirectChildOnly() {
+        val root = File(System.getProperty("java.io.tmpdir"),
+            "mewpaw-f-" + System.nanoTime())
+        val quarantine = File(root, "quarantine").apply { mkdirs() }
+        try {
+            assertTrue(DownloadGuard.isDirectChildOf(
+                quarantine, File(quarantine, "report.pdf")))
+            assertFalse(DownloadGuard.isDirectChildOf(
+                quarantine, File(quarantine, "sub/report.pdf")))
+            assertFalse(DownloadGuard.isDirectChildOf(
+                quarantine, File(quarantine, "../library.txt")))
+            assertFalse(DownloadGuard.isDirectChildOf(
+                quarantine, File(root, "quarantine-evil/report.pdf")))
+        } finally {
+            root.deleteRecursively()
+        }
+    }
 }

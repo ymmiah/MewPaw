@@ -141,4 +141,42 @@ object DownloadGuard {
             ""
         }
     }
+
+    // ---- Shannon cluster F (Android download hardening) ----
+
+    private fun originOf(url: String): Triple<String, String, Int>? {
+        return try {
+            val uri = URI(url)
+            val scheme = uri.scheme?.lowercase() ?: return null
+            if (scheme != "http" && scheme != "https") return null
+            var host = uri.host ?: return null
+            if (host.startsWith("[") && host.endsWith("]"))
+                host = host.substring(1, host.length - 1)
+            host = host.lowercase().trimEnd('.')
+            if (host.isEmpty()) return null
+            val port = if (uri.port >= 0) uri.port
+                       else if (scheme == "https") 443 else 80
+            Triple(scheme, host, port)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /** Exact scheme+host+port match. Fails closed on unparseable URLs.
+     *  Subdomains and http<->https changes are NOT same-origin: the stored
+     *  cookie string carries no per-cookie Domain/Secure attributes, so
+     *  exact origin is the only safe scope for it. */
+    fun sameOrigin(a: String, b: String): Boolean {
+        val x = originOf(a) ?: return false
+        val y = originOf(b) ?: return false
+        return x == y
+    }
+
+    /** True only for a direct child of dir (canonical; defeats ../ and
+     *  sibling-prefix tricks such as quarantine-evil/). */
+    fun isDirectChildOf(dir: File, file: File): Boolean = try {
+        file.canonicalFile.parentFile == dir.canonicalFile
+    } catch (_: Exception) {
+        false
+    }
 }
