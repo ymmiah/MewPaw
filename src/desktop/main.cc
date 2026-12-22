@@ -3056,9 +3056,9 @@ struct SegFetch : CefURLRequestClient {
     CefRefPtr<SegFetch> self = this;
     bool queued = Disk().PostBytes(
         (int64_t)chunk.size(),
-        [self, job, n = (int64_t)chunk.size()]() {
+        [self, job, chunk_bytes = (int64_t)chunk.size()]() {
           int64_t disk = job();
-          CefPostTask(TID_UI, new DoneWriteTask(self, disk, n));
+          CefPostTask(TID_UI, new DoneWriteTask(self, disk, chunk_bytes));
         });
     if (!queued) ApplyWrite(job(), (int64_t)n);  // backpressure
     int64_t now = NowMs();
@@ -3263,8 +3263,8 @@ struct SegFetch : CefURLRequestClient {
       // part on the disk queue (FIFO behind queued writes), clear
       // stale validators/total so the fresh stream adopts the new
       // entity, then relaunch from the removal completion.
-      for (auto& [k, r] : g_dl_requests)
-        if (k.rfind(d->id + ":", 0) == 0 && r) r->Cancel();
+      for (auto& [k, sibling] : g_dl_requests)
+        if (k.rfind(d->id + ":", 0) == 0 && sibling) sibling->Cancel();
       std::vector<std::string> part_paths;
       for (size_t i = 0; i < d->segments.size(); i++)
         part_paths.push_back(PartPath(*d, i));

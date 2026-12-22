@@ -59,8 +59,8 @@ struct DiskWorker {
       std::lock_guard<std::mutex> lk(mu);
       if (n < 0 || queued_bytes + n > kMaxQueuedBytes) return false;
       queued_bytes += n;
-      q.push_back([this, n, fn = std::move(fn)]() mutable {
-        fn();
+      q.push_back([this, n, job_fn = std::move(fn)]() mutable {
+        job_fn();
         std::lock_guard<std::mutex> lk2(mu);
         queued_bytes -= n;
       });
