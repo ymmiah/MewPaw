@@ -123,7 +123,7 @@ place.
 | ⬇️ **Download manager** | Segmented downloads, search/filter/sort, bulk pause/resume/cancel, mirrors with automatic fallback, import/export lists, category rules, open file/folder, copy link/hash, ETA, aggregate bandwidth graph, quarantine verdict before release |
 | 🎬 **Download video** | Floating popup on supported media with quality/audio/subtitle choices; protected streams refused plainly, no circumvention |
 | 🖐️ **Fingerprint reduction** | Per-site Strong/Maximum: canvas/WebGL/audio noise or block, generic GPU, bucketed hardware, letterbox/UTC/WebRTC-off Maximum, measured test page (66→72→77); injected protection is detectable, true farbling needs an engine fork |
-| 🤖 **AutoMoto built in** | Typed tools only, separate sandbox profile, approval before submit/pay/send/delete/upload, audit replay |
+| 🤖 **AutoMoto built in** | Typed tools only, separate sandbox profile, approval before click/type/submit/pay/send/delete/upload, audit replay |
 | 🗣️ **MAP agent language** | Agents talk in a typed, encrypted protocol the owner can always audit |
 | 🗂️ **Containers + Shred** | Named identities (Personal/Work/Banking/Shopping + your own) with separate cookies/storage/cache/sign-ins, site assignment, right-click open-in-container; one-tap shred per site/container and New Identity wipe, confirmation first |
 | 🔎 **Private search** | Engine picker with honest who-sees-the-query labels, separate private-tab engine, POST search where offered, on-device My web search, suggestions off by default and never in private tabs — see [docs/SEARCH.md](docs/SEARCH.md) |

@@ -276,6 +276,8 @@ static mewpaw::AgentCall g_pending_call;
 static bool g_pending_approval = false, g_agent_running = false;
 static mewpaw::AgentCall g_dom_probe_call;
 static bool g_dom_probe_pending = false;
+static int g_dom_probe_browser = -1;
+static std::string g_dom_probe_url;
 static bool g_agent_demo = false, g_agent_demo_started = false;
 static std::string g_agent_cli_task;
 static int g_agent_tab = -1;
@@ -898,6 +900,26 @@ static void LoadLibrary() {
 // ---- Extensions (own host; engine has no extension API) ----
 static mewpaw::ExtStore g_ext;
 static std::string g_ext_msg;
+// Live reporter grants, keyed by random token. One grant per
+// (browser, extension); re-injection replaces the previous one.
+static std::map<std::string, mewpaw::ExtReportGrant> g_ext_grants;
+static std::string ExtMintReportToken(const mewpaw::ExtRecord& e,
+                                      int browser_id,
+                                      const std::string& pattern,
+                                      const std::string& base_url) {
+  for (auto it = g_ext_grants.begin(); it != g_ext_grants.end();)
+    if (it->second.browser_id == browser_id && it->second.ext_id == e.id)
+      it = g_ext_grants.erase(it);
+    else ++it;
+  while (g_ext_grants.size() >= 256) g_ext_grants.erase(g_ext_grants.begin());
+  std::random_device rd;
+  char buf[33];
+  for (int i = 0; i < 4; i++)
+    snprintf(buf + i * 8, 9, "%08x", (unsigned)rd());
+  std::string token(buf, 32);
+  g_ext_grants[token] = {e.id, browser_id, pattern, base_url};
+  return token;
+}
 struct ExtPending {
   bool active = false;
   mewpaw::ExtManifest manifest;
@@ -933,6 +955,15 @@ static void LoadExtensions() {
     g_ext.exts.push_back(r);
   }
   g_ext.ParseState(ReadFile(ExtStatePath()));
+  // Legacy installs predate host grants: grandfather their current
+  // manifest hosts once (persisted on next save). Reinstall or
+  // upgrade re-prompts with full disclosure and re-records.
+  for (auto& e : g_ext.exts)
+    if (!e.host_grant_recorded) {
+      auto hosts = mewpaw::ExtHostPatterns(e.manifest);
+      e.approved_hosts = {hosts.begin(), hosts.end()};
+      e.host_grant_recorded = true;
+    }
   printf("EXTENSIONS installed=%d\n", (int)g_ext.exts.size());
   fflush(stdout);
 }
@@ -1003,6 +1034,10 @@ static void ExtConfirmInstall() {
     existing->manifest = m;
     existing->update_url = m.update_url;
     existing->latest_seen.clear();
+    // The prompt just disclosed these hosts; record the grant.
+    auto hosts = mewpaw::ExtHostPatterns(m);
+    existing->approved_hosts = {hosts.begin(), hosts.end()};
+    existing->host_grant_recorded = true;
     g_ext_msg = m.name + " updated to v" + m.version + ".";
   } else {
     mewpaw::ExtRecord r;
@@ -1010,6 +1045,9 @@ static void ExtConfirmInstall() {
     r.version = m.version; r.description = m.description;
     r.manifest_version = m.manifest_version;
     r.update_url = m.update_url; r.manifest = m;
+    auto hosts = mewpaw::ExtHostPatterns(m);
+    r.approved_hosts = {hosts.begin(), hosts.end()};
+    r.host_grant_recorded = true;
     g_ext.exts.push_back(r);
     g_ext_msg = m.name + " v" + m.version +
         " installed. Private tabs: off (opt in per extension).";
@@ -1426,7 +1464,9 @@ static void Broadcast() {
        << "\",background:\"" << JsonEscape(m.background)
        << "\",permissions:[";
     bool fp = true;
-    for (auto& perm : m.permissions) {
+    // Disclose API permissions AND every host the extension can
+    // run on (host_permissions + content-script matches).
+    for (auto& perm : mewpaw::ExtDisclosedPermissions(m)) {
       if (!fp) js << ",";
       fp = false;
       js << "{raw:\"" << JsonEscape(perm) << "\",plain:\""
@@ -4182,11 +4222,13 @@ static bool ExecuteAgentCall(const mewpaw::AgentCall& c, bool approved) {
     AgentSchedule(200);
     return true;
   }
-  // DOM-resolved approval: click/type are judged on the actual
-  // element (tag/type/label/form), not the model's description.
-  // Probe first; execution happens from the title-channel reply.
+  // Click/type always stop for human approval above (broker).
+  // This probe path is defence in depth only: its reply can add
+  // an approval prompt, never execute (see AGENTDOM handler).
   if (!approved && b && (c.tool == "click" || c.tool == "type")) {
     g_dom_probe_call = c; g_dom_probe_pending = true;
+    g_dom_probe_browser = b->GetIdentifier();
+    g_dom_probe_url = b->GetMainFrame()->GetURL().ToString();
     SendProbe(b, "AGENTDOM", JsString(c.target));
     CefPostDelayedTask(TID_UI, new DomProbeTimeoutTask(), 1500);
     Broadcast();
@@ -4434,12 +4476,13 @@ static void StartAgentTask(const std::string& task,
 static void StartAgentDemo() {
   g_agent_demo_started = true;
   g_agent_task = "demo: read the demo shop, click, type, screenshot, "
-                 "then try to pay (must stop for approval)";
+                 "then try to pay (click and type each stop for "
+                 "your approval)";
   g_broker.allow_hosts = {"example.com"};
   g_agent_running = true;
   g_agent_status = "Demo task running";
-  g_agent_msg = "Agent demo in sandbox profile. The pay step must "
-                "stop for your approval.";
+  g_agent_msg = "Agent demo in sandbox profile. Each click and "
+                "type step stops for your approval.";
   AgentAudit("task", g_agent_task, "allow", "Selftest demo task.");
   std::string demo = FileUrl(FindAsset("agent-demo.html"));
   g_agent_queue = {{"navigate", demo, ""},
@@ -5535,6 +5578,15 @@ static void HandleContentIpc(CefRefPtr<CefBrowser> b, const std::string& kind,
   if (kind == "AGENTDOM") {
     if (!g_dom_probe_pending) return;
     g_dom_probe_pending = false;
+    // Bound to the exact agent browser + URL probed; a reply after
+    // navigation (or from any other browser) authorises nothing.
+    if (!IsAgentBrowserId(b->GetIdentifier()) ||
+        b->GetIdentifier() != g_dom_probe_browser ||
+        b->GetMainFrame()->GetURL().ToString() != g_dom_probe_url) {
+      AgentAudit(g_dom_probe_call.tool, g_dom_probe_call.target, "deny",
+                 "DOM probe reply not bound to probed page - dropped.");
+      AgentSchedule(200); Broadcast(); return;
+    }
     std::string j = UrlDecode(payload);
     auto field = [&](const char* k) { return mewpaw::JsonField(j, k); };
     bool found = j.find("\"found\":true") != std::string::npos;
@@ -5545,22 +5597,24 @@ static void HandleContentIpc(CefRefPtr<CefBrowser> b, const std::string& kind,
       g_agent_msg = "AutoMoto target not found on page - nothing ran.";
       AgentSchedule(200); Broadcast(); return;
     }
-    if (mewpaw::DomLooksConsequential(field("tag"), field("type"),
-                                       field("label"), field("form"),
-                                       field("ac"))) {
-      g_pending_call = call; g_pending_approval = true;
-      AgentAudit(call.tool, call.target, "approval-pending",
-                 "DOM-resolved consequential element: " + field("tag") +
-                 "/" + field("type") + " '" + field("label") + "'");
-      g_agent_status = "Waiting for your approval";
-      g_agent_msg = "AutoMoto wants to " + call.tool + " '" +
-                    field("label") + "' (" + field("tag") + "/" +
-                    field("type") + ") - nothing has run.";
-      PlaySoundFile("mewpaw-security-alert.wav");
-      Broadcast(); return;
-    }
-    ExecuteAgentCall(call, true);
-    return;
+    // The probe is page-supplied data: it may describe the element
+    // for the human, it may never authorise execution. Always stop
+    // for approval; only agent-approve may run the call.
+    g_pending_call = call; g_pending_approval = true;
+    AgentAudit(call.tool, call.target, "approval-pending",
+               "Element as described by page (untrusted): " +
+               field("tag") + "/" + field("type") + " '" +
+               field("label") + "'" +
+               (mewpaw::DomLooksConsequential(field("tag"),
+                    field("type"), field("label"), field("form"),
+                    field("ac")) ? " [looks consequential]" : ""));
+    g_agent_status = "Waiting for your approval";
+    g_agent_msg = "AutoMoto wants to " + call.tool + " '" +
+                  field("label") + "' (" + field("tag") + "/" +
+                  field("type") + ", as described by the page) - "
+                  "nothing has run. Approve or deny below.";
+    PlaySoundFile("mewpaw-security-alert.wav");
+    Broadcast(); return;
   }
   if (kind == "AGENTCLICK") {
     printf("AGENT click %s\n", payload.c_str());
@@ -5691,10 +5745,27 @@ static void HandleContentIpc(CefRefPtr<CefBrowser> b, const std::string& kind,
     std::string j = UrlDecode(payload);
     mewpaw::ExtJson v;
     if (mewpaw::ExtParseJson(j, &v)) {
-      auto* e = g_ext.Find(v.Str("ext"));
+      // Identity comes from the native grant, never the payload:
+      // any "ext" field is ignored. The grant binds extension,
+      // browser and approved pattern/base; re-check current URL
+      // and private/agent/site policy at the sink.
+      auto git = g_ext_grants.find(v.Str("tok"));
+      mewpaw::ExtRecord* e = git == g_ext_grants.end()
+                                 ? nullptr
+                                 : g_ext.Find(git->second.ext_id);
+      std::string url = b->GetMainFrame()->GetURL().ToString();
+      bool is_private = false;
+      for (auto& tab : g_tabs)
+        if (tab.view && tab.view->GetBrowser() &&
+            tab.view->GetBrowser()->GetIdentifier() == b->GetIdentifier())
+          is_private = tab.is_private;
+      bool allowed = e && mewpaw::ExtGrantAllows(
+          git->second, *e, b->GetIdentifier(), url,
+          mewpaw::HostOf(url), is_private,
+          IsAgentBrowserId(b->GetIdentifier()));
       std::string op = v.Str("op"), key = v.Str("k");
       const mewpaw::ExtJson* val = v.Get("v");
-      if (e && e->enabled && !key.empty() && key.size() < 200) {
+      if (allowed && !key.empty() && key.size() < 200) {
         if (op == "remove") e->storage.erase(key);
         else if (op == "set" && val) {
           std::string raw;
@@ -6601,17 +6672,30 @@ class Client : public CefClient, public CefLifeSpanHandler,
         if (url.rfind(ExtBaseUrl(e), 0) == 0 && e.enabled &&
             !is_agent) {
           SendProbe(b, "EXTSHIM",
-                    mewpaw::ExtShimJs(e, "__mp_ext", ExtBaseUrl(e)));
+                    mewpaw::ExtShimJs(
+                        e, "__mp_ext", ExtBaseUrl(e),
+                        ExtMintReportToken(e, b->GetIdentifier(), "",
+                                           ExtBaseUrl(e))));
           continue;
         }
         if (!e.RunsOn(host, is_private, is_agent)) continue;
         for (auto& cs : e.manifest.content_scripts) {
-          bool match = false;
+          // Only user-approved patterns may inject; a manifest
+          // changed after install gains nothing until re-consent.
+          std::string matched_pat;
           for (auto& pat : cs.matches)
-            if (mewpaw::ExtMatchPattern(pat, url)) match = true;
-          if (!match) continue;
-          std::string js = mewpaw::ExtShimJs(
-              e, "__mp_ext", ExtBaseUrl(e));
+            if (e.approved_hosts.count(pat) &&
+                mewpaw::ExtMatchPattern(pat, url))
+              matched_pat = pat;
+          if (matched_pat.empty()) continue;
+          // Lexical chrome/browser bindings inside one wrapper:
+          // page scripts get no window.chrome and no snapshot.
+          std::string js =
+              "(()=>{const chrome=" +
+              mewpaw::ExtApiJs(e, "__mp_ext", ExtBaseUrl(e),
+                               ExtMintReportToken(e, b->GetIdentifier(),
+                                                  matched_pat, "")) +
+              ";const browser=chrome;";
           for (auto& cssf : cs.css) {
             if (!mewpaw::ExtSafeRelPath(cssf)) continue;
             std::string css = ReadFile(ExtDir() + "/" + e.source +
@@ -6631,6 +6715,7 @@ class Client : public CefClient, public CefLifeSpanHandler,
                   "\\n}catch(err){console.warn('MewPaw extension " +
                   JsonEscape(e.name) + "',err)}})();";
           }
+          js += "})();";
           SendProbe(b, "EXTSHIM", js);
           printf("EXTENSIONS content %s on %s\\n", e.name.c_str(),
                  host.c_str());
