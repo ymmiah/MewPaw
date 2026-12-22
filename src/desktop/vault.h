@@ -36,6 +36,35 @@ inline bool UnB64(const std::string& s, std::string* out) {
   out->assign(reinterpret_cast<char*>(buf.data()), len);
   return true;
 }
+// Hostile-header limits (Shannon D10/D11): imported blobs are
+// unauthenticated until the AEAD tag verifies, so every size and
+// KDF parameter from the file is capped BEFORE decoding or
+// deriving. Budget covers everything this app writes (vault
+// 2x128MiB, sync/backup MODERATE 3x256MiB) with headroom, and
+// refuses e.g. 10 ops x 1 GiB. SENSITIVE params are refused.
+inline constexpr size_t kMaxVaultBlob = 16ull * 1024 * 1024;
+inline constexpr size_t kMaxVaultCt = 12ull * 1024 * 1024;
+inline constexpr size_t kMaxSyncBlob = 64ull * 1024 * 1024;
+inline constexpr size_t kMaxSyncCt = 48ull * 1024 * 1024;
+inline bool KdfParamsOk(unsigned long long ops, size_t mem) {
+  return ops >= 1 && ops <= 4 &&
+         mem >= 8ull * 1024 * 1024 && mem <= 256ull * 1024 * 1024 &&
+         ops * (mem / (1024 * 1024)) <= 1024;
+}
+// Strict unsigned decimal: no sign, no trailing junk, no overflow
+// (strtoull alone accepts "3abc", "-1" and saturates silently).
+inline bool ParseU64Strict(const std::string& s,
+                           unsigned long long* out) {
+  if (s.empty() || s.size() > 20) return false;
+  unsigned long long v = 0;
+  for (char c : s) {
+    if (c < '0' || c > '9') return false;
+    if (v > (~0ull - (unsigned)(c - '0')) / 10) return false;
+    v = v * 10 + (unsigned)(c - '0');
+  }
+  *out = v;
+  return true;
+}
 inline std::string EscField(const std::string& s) {
   std::string o;
   for (char c : s) {
@@ -213,6 +242,8 @@ class Vault {
   static bool Parse(const std::string& blob, std::string* salt,
                     unsigned long long* ops, size_t* mem,
                     std::string* nonce, std::string* ct) {
+    // D10: cap everything unauthenticated before allocating.
+    if (blob.size() > kMaxVaultBlob) return false;
     if (blob.rfind("MEWPAWVAULT1\n", 0) != 0) return false;
     auto get = [&](const char* k, std::string* v) {
       std::string key = std::string("\n") + k + "=";
@@ -226,11 +257,18 @@ class Vault {
     std::string s, n, c, o, m;
     if (!get("salt", &s) || !get("nonce", &n) || !get("ct", &c) ||
         !get("ops", &o) || !get("mem", &m)) return false;
-    *ops = std::strtoull(o.c_str(), nullptr, 10);
-    *mem = (size_t)std::strtoull(m.c_str(), nullptr, 10);
-    if (*ops < 1 || *ops > 10 || *mem < 8ull * 1024 * 1024 ||
-        *mem > 1024ull * 1024 * 1024) return false;
-    return UnB64(s, salt) && UnB64(n, nonce) && UnB64(c, ct);
+    unsigned long long mem_ull = 0;
+    if (!ParseU64Strict(o, ops) || !ParseU64Strict(m, &mem_ull) ||
+        mem_ull > kMaxSyncBlob) return false;
+    *mem = (size_t)mem_ull;
+    if (!KdfParamsOk(*ops, *mem)) return false;
+    // salt=16B, nonce=24B: base64 fields are tiny; ct capped so
+    // decoded size stays under kMaxVaultCt (b64 inflates ~4/3).
+    if (s.size() > 64 || n.size() > 64 ||
+        c.size() > (kMaxVaultCt / 3) * 4 + 4) return false;
+    return UnB64(s, salt) && UnB64(n, nonce) && UnB64(c, ct) &&
+           ct->size() <= kMaxVaultCt &&
+           ct->size() >= crypto_aead_xchacha20poly1305_ietf_ABYTES;
   }
 };
 

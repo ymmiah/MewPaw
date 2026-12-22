@@ -984,9 +984,10 @@ body.a11y-motion *{animation:none!important;transition:none!important;scroll-beh
   <input id="pinNew" type="password" inputmode="numeric" placeholder="New PIN 4-16 digits" style="flex:1;min-width:0"></div>
   <div class="row"><button class="act" data-call="pinSet">Set / change PIN</button>
   <button class="act" data-call="pinRemove">Remove PIN</button></div>
-  <p>Backup imports into any Chromium browser: bookmarks.html + passwords.csv (standard format, plain text — import then delete; only exported while vault is unlocked) + history/bookmarks/settings JSON. Or one encrypted backup file.</p>
+  <p>Backup imports into any Chromium browser: bookmarks.html + history/bookmarks/settings JSON, plus an encrypted copy of your vault. Passwords are <b>not</b> included unless you tick the box below. Or one encrypted backup file.</p>
+  <label class="check"><input type="checkbox" id="backupPwCsv"> <span>Also include passwords.csv — <b>plain text passwords</b> written to exports/MewPaw-backup/ (or inside the encrypted backup file). Anyone who can read that folder can read every password. Import it, then delete it. Only works while the vault is unlocked.</span></label>
   <div class="row"><input id="backupPass" type="password" placeholder="Backup passphrase (encrypted only)" style="flex:1;min-width:0"></div>
-  <div class="row"><button class="act" data-send="backup-export|plain">Export backup</button>
+  <div class="row"><button class="act" data-call="backupPlain">Export backup</button>
   <button class="act" data-call="backupEnc">Export encrypted</button></div>
   <p>Third-party components uninstall will list and ask keep/remove for each: Chromium engine (bundled, default remove), libsodium crypto (linked in, no separate files), downloaded filter lists (default remove), system shared libraries/frameworks and Visual C++ runtime if present (shared/pre-existing, <b>default keep</b>, never removed without asking — OS shared parts are not removed at all, other apps need them). Kept bundled parts are copied to Desktop/MewPaw-kept-components.</p>
   <p>Uninstalling asks about backup first, then removes program, data, cache, containers, vault, shortcuts and handlers — nothing left behind.</p>

@@ -135,5 +135,16 @@ for wf in ["linux-build", "macos-build", "windows-build"]:
           f"{wf} stages settings page + locales")
 check(all(x in cmake for x in ["settings.html","settings.js","settings.css","i18n.js","locales"]),
       "CMake copies settings page, i18n.js and locales")
+# Shannon cluster C (D5/D9) string gates — weak by design; real
+# proof is the C++ hostile-header tests + headless doc/backup runs.
+_zip = ui_js[ui_js.find("async function zipText"):ui_js.find("function xmlText")]
+check("DOC_MAX_ENTRY" in ui_js and "DOC_MAX_FILE" in ui_js,
+      "D5 doc preview size caps present")
+check("getReader()" in _zip and "arrayBuffer()" not in _zip,
+      "D5 zipText streams with cap, no unbounded arrayBuffer")
+check("backupPwCsv" in ui_html and "backupPlain" in ui_js,
+      "D9 passwords.csv explicit opt-in checkbox wired")
+check("bool pw = g_vault.unlocked" not in main,
+      "D9 unlocked alone never implies passwords.csv")
 print(f"\nci_gate: {len(fails)} failures")
 sys.exit(1 if fails else 0)

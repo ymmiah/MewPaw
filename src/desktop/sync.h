@@ -58,6 +58,11 @@ inline bool SyncSeal(const Library& lib, const std::string& passphrase,
 inline bool SyncOpen(const std::string& blob,
                      const std::string& passphrase, Library* out,
                      std::string* why) {
+  // D11: cap unauthenticated size/KDF before decoding or deriving.
+  if (blob.size() > kMaxSyncBlob) {
+    *why = "Sync file is too large - refused.";
+    return false;
+  }
   std::vector<std::string> lines;
   size_t pos = 0;
   while (pos < blob.size()) {
@@ -66,24 +71,30 @@ inline bool SyncOpen(const std::string& blob,
         pos, nl == std::string::npos ? std::string::npos : nl - pos));
     pos = nl == std::string::npos ? blob.size() : nl + 1;
   }
-  if (lines.size() < 6 || lines[0] != kSyncHeader) {
+  if (lines.size() != 6 || lines[0] != kSyncHeader) {
     *why = "Not a MewPaw sync file.";
+    return false;
+  }
+  unsigned long long ops = 0, mem_ull = 0;
+  if (!ParseU64Strict(lines[2], &ops) ||
+      !ParseU64Strict(lines[3], &mem_ull) || mem_ull > kMaxSyncBlob ||
+      !KdfParamsOk(ops, (size_t)mem_ull)) {
+    *why = "Sync file has unsafe key parameters - refused.";
+    return false;
+  }
+  size_t mem = (size_t)mem_ull;
+  if (lines[1].size() > 64 || lines[4].size() > 64 ||
+      lines[5].size() > (kMaxSyncCt / 3) * 4 + 4) {
+    *why = "Sync file is too large - refused.";
     return false;
   }
   std::string salt, nonce, ct;
   if (!UnB64(lines[1], &salt) || !UnB64(lines[4], &nonce) ||
-      !UnB64(lines[5], &ct) ||
+      !UnB64(lines[5], &ct) || ct.size() > kMaxSyncCt ||
+      ct.size() < crypto_aead_xchacha20poly1305_ietf_ABYTES ||
       salt.size() != crypto_pwhash_SALTBYTES ||
       nonce.size() != crypto_aead_xchacha20poly1305_ietf_NPUBBYTES) {
     *why = "Sync file is damaged.";
-    return false;
-  }
-  unsigned long long ops = strtoull(lines[2].c_str(), nullptr, 10);
-  size_t mem = (size_t)strtoull(lines[3].c_str(), nullptr, 10);
-  // Refuse absurd KDF parameters from a hostile file (DoS guard).
-  if (ops < 1 || ops > 10 || mem < 1024 * 1024 ||
-      mem > 1024ull * 1024 * 1024) {
-    *why = "Sync file has unsafe key parameters - refused.";
     return false;
   }
   unsigned char key[crypto_aead_xchacha20poly1305_ietf_KEYBYTES];

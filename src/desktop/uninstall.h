@@ -87,7 +87,7 @@ inline std::string PasswordsCsv(const std::vector<VaultEntry>& entries,
 }
 
 struct BackupOptions {
-  bool include_passwords = false;  // only when vault unlocked
+  bool include_passwords = false;  // explicit opt-in only (D9), never inferred from unlocked
   std::string settings_json = "{}";
   std::string vault_blob;          // encrypted vault copy, optional
 };
@@ -143,9 +143,9 @@ inline std::map<std::string, std::string> BuildBackup(
            ? "Passwords exported: " + std::to_string(exported) +
                  ". Skipped (passkeys stay on your device): " +
                  std::to_string(skipped) + ".\n"
-           : std::string("Passwords were NOT exported as CSV (vault "
-                         "was locked). The encrypted vault copy is "
-                         "included if it existed.\n"));
+           : std::string("Passwords were NOT exported as CSV (not "
+                         "opted in, or vault locked). The encrypted "
+                         "vault copy is included if it existed.\n"));
   return files;
 }
 
@@ -218,6 +218,11 @@ inline bool BackupOpen(const std::string& blob,
                        const std::string& passphrase,
                        std::map<std::string, std::string>* out,
                        std::string* why) {
+  // Same hostile-header caps as SyncOpen (D11 shape): cap
+  // unauthenticated size/KDF before decoding or deriving.
+  if (blob.size() > kMaxSyncBlob) {
+    *why = "Backup file is too large - refused."; return false;
+  }
   std::vector<std::string> lines;
   size_t pos = 0;
   while (pos < blob.size()) {
@@ -226,19 +231,27 @@ inline bool BackupOpen(const std::string& blob,
         pos, nl == std::string::npos ? std::string::npos : nl - pos));
     pos = nl == std::string::npos ? blob.size() : nl + 1;
   }
-  if (lines.size() < 6 || lines[0] != kBackupHeader) {
+  if (lines.size() != 6 || lines[0] != kBackupHeader) {
     *why = "Not a MewPaw encrypted backup."; return false;
   }
+  unsigned long long ops = 0, mem_ull = 0;
+  if (!ParseU64Strict(lines[2], &ops) ||
+      !ParseU64Strict(lines[3], &mem_ull) || mem_ull > kMaxSyncBlob ||
+      !KdfParamsOk(ops, (size_t)mem_ull)) {
+    *why = "Backup file has unsafe key parameters - refused.";
+    return false;
+  }
+  size_t mem = (size_t)mem_ull;
+  if (lines[1].size() > 64 || lines[4].size() > 64 ||
+      lines[5].size() > (kMaxSyncCt / 3) * 4 + 4) {
+    *why = "Backup file is too large - refused."; return false;
+  }
   std::string salt, nonce, ct;
-  unsigned long long ops = strtoull(lines[2].c_str(), nullptr, 10);
-  size_t mem = (size_t)strtoull(lines[3].c_str(), nullptr, 10);
-  // Hostile KDF params must fail closed, not exhaust memory.
   if (!UnB64(lines[1], &salt) || !UnB64(lines[4], &nonce) ||
-      !UnB64(lines[5], &ct) ||
+      !UnB64(lines[5], &ct) || ct.size() > kMaxSyncCt ||
+      ct.size() < crypto_aead_xchacha20poly1305_ietf_ABYTES ||
       salt.size() != crypto_pwhash_SALTBYTES ||
-      nonce.size() != crypto_aead_xchacha20poly1305_ietf_NPUBBYTES ||
-      ops < 1 || ops > 10 || mem < (1u << 20) ||
-      mem > (512u << 20)) {
+      nonce.size() != crypto_aead_xchacha20poly1305_ietf_NPUBBYTES) {
     *why = "Backup file is damaged."; return false;
   }
   if (sodium_init() < 0) { *why = "Crypto init failed."; return false; }
