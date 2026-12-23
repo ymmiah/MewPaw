@@ -72,5 +72,33 @@ int main() {
   check(mewpaw::CompareVersions("0.2.0", "0.1.9") > 0);
   check(mewpaw::CompareVersions("1.0.0", "1.0.0") == 0);
   check(mewpaw::CompareVersions("0.9.9", "1.0.0") < 0);
+  // D10: hostile headers refused before KDF/allocation.
+  auto with_field = [](std::string b, const char* k,
+                       const std::string& val) {
+    std::string key = std::string("\n") + k + "=";
+    size_t p = b.find(key) + key.size();
+    size_t e = b.find('\n', p);
+    return b.replace(p, e - p, val);
+  };
+  mewpaw::Vault vh;
+  check(!vh.Unlock("correct horse battery",
+                   with_field(blob, "ops", "10"), &why));
+  check(!vh.Unlock("correct horse battery",
+                   with_field(blob, "mem", "1073741824"), &why));
+  check(!vh.Unlock("correct horse battery",
+                   with_field(blob, "ops", "4"), &why));
+  check(!vh.Unlock("correct horse battery",
+                   with_field(with_field(blob, "ops", "4"),
+                              "mem", "268435456"), &why));
+  check(!vh.Unlock("correct horse battery",
+                   with_field(blob, "ops", "2abc"), &why));
+  check(!vh.Unlock("correct horse battery",
+                   with_field(blob, "mem", "-1"), &why));
+  check(!vh.Unlock("correct horse battery",
+                   with_field(blob, "ct",
+                              std::string(20 * 1024 * 1024, 'A')), &why));
+  check(!vh.Unlock("correct horse battery",
+                   blob + std::string(17 * 1024 * 1024, 'x'), &why));
+  check(!vh.unlocked);
   printf("vault+updater: %d/%d passed\n", n, n);
 }
