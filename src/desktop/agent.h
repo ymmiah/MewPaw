@@ -34,12 +34,17 @@ inline bool AgentToolConsequential(const std::string& tool) {
   return tool == "submit" || tool == "pay" || tool == "send" ||
          tool == "delete" || tool == "upload";
 }
-// A click/type can still be consequential by its target or label
-// ("Pay now", "Delete account", a password field, a file picker).
+// Click/type always need the human (only the untrusted page can
+// describe the target element); other tools are judged by target
+// or label ("Pay now", "Delete account", a password field).
 inline bool AgentLooksConsequential(const std::string& tool,
                                     const std::string& target,
                                     const std::string& text) {
   if (AgentToolConsequential(tool)) return true;
+  // Click/type act on a page element whose real nature only the
+  // (untrusted) page can describe. Page-returned DOM data must
+  // never authorise them, so they always need the human.
+  if (tool == "click" || tool == "type") return true;
   std::string h = AgentLow(target + " " + text);
   static const char* kWords[] = {
       "pay", "checkout", "purchase", "buy now", "place order", "send",

@@ -15,9 +15,16 @@
 // webRequest/declarativeNetRequest blocking, native messaging,
 // most chrome.* APIs beyond storage/runtime basics. Content
 // scripts run in the page world (no isolated world in this
-// engine style), so a determined page can see them - stated
-// plainly, same honesty as fingerprint injection. Extensions get
-// no vault access and never run in the agent sandbox tab.
+// engine style), but get chrome/browser as lexical bindings
+// only: nothing is published on window, and storage writes are
+// accepted only under a native grant bound to the extension,
+// browser and approved host pattern. They still share the DOM
+// and page prototypes, so a page that altered built-ins before
+// injection could observe values a content script itself uses -
+// stated plainly, same honesty as fingerprint injection. The
+// install prompt lists every host pattern an extension can run
+// on, and only approved patterns inject. Extensions get no
+// vault access and never run in the agent sandbox tab.
 #pragma once
 #include <algorithm>
 #include <cctype>
@@ -327,7 +334,35 @@ inline bool ExtPermissionDangerous(const std::string& p) {
       "cookies", "history", "proxy", "nativeMessaging", "management",
       "webRequestBlocking", "privacy", "clipboardRead", "tabs",
       "<all_urls>", "browsingData", "bookmarks"};
-  return k.count(p) || p.find("*://*") == 0;
+  return k.count(p) || p.find("*://*") == 0 ||
+         p.find("://") != std::string::npos;
+}
+// Every host pattern the extension can run on: declared host
+// permissions plus every content-script match. This is the set
+// the install prompt must disclose and the grant must record.
+inline std::vector<std::string> ExtHostPatterns(const ExtManifest& m) {
+  std::vector<std::string> out;
+  auto add = [&](const std::string& p) {
+    if (std::find(out.begin(), out.end(), p) == out.end())
+      out.push_back(p);
+  };
+  for (auto& p : m.host_permissions) add(p);
+  for (auto& cs : m.content_scripts)
+    for (auto& p : cs.matches) add(p);
+  return out;
+}
+// Full prompt list: API permissions + all host patterns, deduped
+// (MV2 host patterns appear in both permissions/host_permissions).
+inline std::vector<std::string> ExtDisclosedPermissions(
+    const ExtManifest& m) {
+  std::vector<std::string> out;
+  auto add = [&](const std::string& p) {
+    if (std::find(out.begin(), out.end(), p) == out.end())
+      out.push_back(p);
+  };
+  for (auto& p : m.permissions) add(p);
+  for (auto& p : ExtHostPatterns(m)) add(p);
+  return out;
 }
 
 // ---- match patterns: scheme://host/path, <all_urls> ----
@@ -362,15 +397,25 @@ inline bool ExtMatchPattern(const std::string& pattern,
   std::string prest = pattern.substr(sp + 3);
   size_t pslash = prest.find('/');
   std::string phost = ExtLow(prest.substr(0, pslash));
+  while (phost.size() > 1 && phost.back() == '.') phost.pop_back();
   std::string ppath = pslash == std::string::npos ? "/*"
                                                   : prest.substr(pslash);
   std::string urest = url.substr(up + 3);
   size_t uslash = urest.find('/');
-  std::string uhost = ExtLow(urest.substr(0, uslash));
-  size_t colon = uhost.find(':');
-  if (colon != std::string::npos) uhost = uhost.substr(0, colon);
+  // Authority ends at first / ? #; userinfo (up to last '@') is
+  // stripped BEFORE port, or "trusted:pass@attacker" spoofs host.
+  size_t uauth_end = urest.find_first_of("/?#");
+  std::string uhost = ExtLow(urest.substr(0, uauth_end));
   size_t at = uhost.rfind('@');
   if (at != std::string::npos) uhost = uhost.substr(at + 1);
+  if (!uhost.empty() && uhost[0] == '[') {  // IPv6 literal
+    size_t rb = uhost.find(']');
+    uhost = rb == std::string::npos ? uhost : uhost.substr(1, rb - 1);
+  } else {
+    size_t colon = uhost.find(':');
+    if (colon != std::string::npos) uhost = uhost.substr(0, colon);
+  }
+  while (!uhost.empty() && uhost.back() == '.') uhost.pop_back();
   std::string upath = uslash == std::string::npos ? "/"
                                                   : urest.substr(uslash);
   size_t q = upath.find_first_of("?#");
@@ -409,6 +454,16 @@ struct ExtInflate {
         if (l < 0 || l > 15) return false;
         counts[l]++;
       }
+      // Reject oversubscribed tables (Kraft sum > 1): they cannot
+      // be a real prefix code. Incomplete tables stay allowed
+      // (single distance code is legal deflate); Decode fails
+      // safely on unused paths.
+      int left = 1;
+      for (int len = 1; len < 16; len++) {
+        left <<= 1;
+        left -= counts[len];
+        if (left < 0) return false;
+      }
       if (counts[0] == (int)lengths.size()) return true;
       int offs[16] = {0};
       for (int i = 2; i < 16; i++)
@@ -424,7 +479,9 @@ struct ExtInflate {
     for (int len = 1; len < 16; len++) {
       code |= Bits(1);
       int count = h.counts[len];
-      if (code - first < count) return h.symbols[index + code - first];
+      if (code >= first && code - first < count &&
+          index + code - first < (int)h.symbols.size())
+        return h.symbols[index + code - first];
       index += count; first = (first + count) << 1; code <<= 1;
     }
     ok = false;
@@ -621,6 +678,10 @@ struct ExtRecord {
   bool enabled = true;
   bool private_allowed = false;  // off by default, opt-in per ext
   std::set<std::string> site_off;  // per-site toggle (host)
+  // Host patterns the user approved at install/upgrade. Content
+  // scripts whose match pattern is not in here never inject.
+  std::set<std::string> approved_hosts;
+  bool host_grant_recorded = false;  // false = legacy state file
   std::string update_url, latest_seen;  // update check result
   ExtManifest manifest;
   // Isolated storage: native-side only, key -> JSON text.
@@ -718,8 +779,11 @@ class ExtStore {
       o += "E\t" + e.id + "\t" + ExtEsc(e.source) + "\t" +
            (e.enabled ? "1" : "0") + "\t" +
            (e.private_allowed ? "1" : "0") + "\t" +
-           ExtEsc(e.latest_seen) + "\n";
+           ExtEsc(e.latest_seen) + "\t" +
+           (e.host_grant_recorded ? "1" : "0") + "\n";
       for (auto& h : e.site_off) o += "S\t" + e.id + "\t" + h + "\n";
+      for (auto& h : e.approved_hosts)
+        o += "H\t" + e.id + "\t" + ExtEsc(h) + "\n";
       for (auto& kv : e.storage)
         o += "D\t" + e.id + "\t" + ExtEsc(kv.first) + "\t" +
              ExtEsc(kv.second) + "\n";
@@ -751,6 +815,9 @@ class ExtStore {
         e->enabled = f[3] == "1";
         e->private_allowed = f[4] == "1";
         e->latest_seen = f[5];
+        e->host_grant_recorded = f.size() >= 7 && f[6] == "1";
+      } else if (f[0] == "H" && f.size() >= 3) {
+        e->approved_hosts.insert(f[2]);
       } else if (f[0] == "S" && f.size() >= 3) {
         e->site_off.insert(ExtLow(f[2]));
       } else if (f[0] == "D" && f.size() >= 4 &&
@@ -762,13 +829,40 @@ class ExtStore {
   }
 };
 
-// chrome.* shim injected before content scripts / extension pages.
-// Storage snapshot comes from native; writes go back through the
-// isolated renderer IPC reporter (never document.title) so page
-// storage never holds extension data. Deliberately small API surface.
-inline std::string ExtShimJs(const ExtRecord& e,
-                             const std::string& report_fn,
-                             const std::string& base_url) {
+// chrome.* API for content scripts / extension pages. Storage
+// snapshot comes from native and stays in a closure; writes go
+// back through the isolated renderer IPC reporter (never
+// document.title) so page storage never holds extension data.
+// Deliberately small API surface.
+// Browser-process grant binding one injected reporter closure to
+// one extension in one browser on one approved pattern (content
+// script) or under its own base URL (popup/options page).
+struct ExtReportGrant {
+  std::string ext_id;
+  int browser_id = -1;
+  std::string pattern;   // content-script match pattern, or empty
+  std::string base_url;  // extension page base, or empty
+};
+inline bool ExtGrantAllows(const ExtReportGrant& g, const ExtRecord& e,
+                           int browser_id, const std::string& url,
+                           const std::string& host, bool is_private,
+                           bool is_agent) {
+  if (g.ext_id != e.id || g.browser_id != browser_id || !e.enabled ||
+      is_agent)
+    return false;
+  if (!g.base_url.empty()) return url.rfind(g.base_url, 0) == 0;
+  return e.RunsOn(host, is_private, is_agent) &&
+         e.approved_hosts.count(g.pattern) &&
+         ExtMatchPattern(g.pattern, url);
+}
+// API object as a JS expression. The storage snapshot and the
+// reporter token live only in this closure: nothing is published
+// on window, so page scripts cannot read storage or forge writes.
+// `token` must be hex (minted natively); it is embedded quoted.
+inline std::string ExtApiJs(const ExtRecord& e,
+                            const std::string& report_fn,
+                            const std::string& base_url,
+                            const std::string& token) {
   std::string store = "{";
   bool first = true;
   for (auto& kv : e.storage) {
@@ -778,12 +872,10 @@ inline std::string ExtShimJs(const ExtRecord& e,
   }
   store += "}";
   std::string js =
-      "(()=>{if(window.__mewpawExt&&window.__mewpawExt['" + e.id +
-      "'])return;window.__mewpawExt=window.__mewpawExt||{};"
-      "window.__mewpawExt['" + e.id + "']=1;"
+      "(()=>{const reportFn=" + report_fn + ";"
       "const store=" + store + ";"
-      "const report=(op,k,v)=>{try{" + report_fn +
-      "(encodeURIComponent(JSON.stringify({ext:'" + e.id +
+      "const report=(op,k,v)=>{try{reportFn("
+      "encodeURIComponent(JSON.stringify({tok:'" + token +
       "',op:op,k:k,v:v})))}catch(e){}};"
       "const area={get:(keys,cb)=>{let out={};"
       "if(keys==null)out=Object.assign({},store);"
@@ -811,11 +903,17 @@ inline std::string ExtShimJs(const ExtRecord& e,
       "i18n:{getMessage:(k)=>k},"
       "action:{setBadgeText:()=>{},onClicked:{addListener:()=>{}}},"
       "browserAction:{setBadgeText:()=>{},onClicked:{addListener:()=>{}}}};"
-      "if(!window.chrome||!window.chrome.runtime)window.chrome=api;"
-      "else{window.chrome.storage=window.chrome.storage||api.storage;"
-      "window.chrome.runtime=window.chrome.runtime||api.runtime}"
-      "window.browser=window.browser||window.chrome;})();";
+      "return api;})()";
   return js;
+}
+// Extension popup/options pages only: the extension's own page
+// gets window.chrome/browser. Never use on web pages.
+inline std::string ExtShimJs(const ExtRecord& e,
+                             const std::string& report_fn,
+                             const std::string& base_url,
+                             const std::string& token) {
+  return "(()=>{const api=" + ExtApiJs(e, report_fn, base_url, token) +
+         ";window.chrome=api;window.browser=api;})();";
 }
 
 }  // namespace mewpaw
