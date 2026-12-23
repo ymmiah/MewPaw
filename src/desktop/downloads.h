@@ -8,7 +8,9 @@
 #pragma once
 #include <algorithm>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
+#include <fstream>
 #include <initializer_list>
 #include <string>
 #include <vector>
@@ -471,6 +473,72 @@ inline bool BulkApplies(const std::string& op, const std::string& status) {
   if (op == "cancel") return status != "done" && status != "quarantine";
   if (op == "clear-done") return status == "done";
   return false;
+}
+
+// A restored quarantine row is only releasable if it names a file
+// directly inside the quarantine directory and carries the SHA-256
+// recorded when it was checked. Anything else is refused, never guessed.
+inline bool QuarantineIdentityValid(const std::string& final_path,
+                                    const std::string& quarantine_dir,
+                                    const std::string& sha256) {
+  if (final_path.empty() || quarantine_dir.empty()) return false;
+  std::string prefix = quarantine_dir + "/";
+  if (final_path.rfind(prefix, 0) != 0) return false;
+  std::string leaf = final_path.substr(prefix.size());
+  if (leaf.empty() || leaf.find('/') != std::string::npos ||
+      leaf.find('\\') != std::string::npos || leaf == "." || leaf == "..")
+    return false;
+  if (sha256.size() != 64) return false;
+  for (char c : sha256)
+    if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return false;
+  return true;
+}
+
+// Move a quarantined file to its release destination, verifying the
+// result. Returns true only if dest exists with the expected SHA-256;
+// on false the source is retained and no partial dest is left behind.
+// force_copy exists so tests can exercise the copy path on one volume.
+inline bool ReleaseQuarantineFile(const std::string& src,
+                                  const std::string& dest,
+                                  const std::string& expected_sha256,
+                                  bool force_copy = false) {
+  if (src.empty() || dest.empty() || expected_sha256.size() != 64)
+    return false;
+  if (dl::StreamSha256File(src) != expected_sha256) return false;
+  if (!force_copy && std::rename(src.c_str(), dest.c_str()) == 0) {
+    if (dl::StreamSha256File(dest) == expected_sha256) return true;
+    std::rename(dest.c_str(), src.c_str());  // put it back; report failure
+    return false;
+  }
+  std::string partial = dest + ".releasing";
+  int64_t copied = 0;
+  {
+    std::ifstream in(src, std::ios::binary);
+    if (!in) return false;
+    std::ofstream out(partial, std::ios::binary | std::ios::trunc);
+    if (!out) return false;
+    std::vector<char> chunk(256 * 1024);
+    while (in) {
+      in.read(chunk.data(), (std::streamsize)chunk.size());
+      std::streamsize got = in.gcount();
+      if (got > 0) {
+        out.write(chunk.data(), got);
+        if (!out) { std::remove(partial.c_str()); return false; }
+        copied += got;
+      }
+    }
+    if (in.bad()) { std::remove(partial.c_str()); return false; }
+    out.flush();
+    if (!out) { std::remove(partial.c_str()); return false; }
+  }  // close before hashing/renaming (Windows)
+  if (copied != dl::DiskFileSize(src) ||
+      dl::StreamSha256File(partial) != expected_sha256 ||
+      std::rename(partial.c_str(), dest.c_str()) != 0) {
+    std::remove(partial.c_str());
+    return false;
+  }
+  std::remove(src.c_str());  // only after dest is verified in place
+  return true;
 }
 
 }  // namespace mewpaw

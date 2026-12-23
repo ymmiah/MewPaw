@@ -32,6 +32,22 @@ inline std::string JoinRedirectUrl(const std::string& current,
   if (location.empty()) return "";
   if (location.rfind("https://", 0) == 0 || location.rfind("http://", 0) == 0)
     return location;
+  // Absolute URI with any other scheme (file:, data:, blob:, ...):
+  // return it unchanged so DownloadUrlBlocked refuses the scheme.
+  // Joining it as a relative path would launder it onto the
+  // current origin and the hop check would wave it through.
+  {
+    size_t i = 0;
+    while (i < location.size() &&
+           ((location[i] >= 'a' && location[i] <= 'z') ||
+            (location[i] >= 'A' && location[i] <= 'Z') ||
+            (i > 0 && ((location[i] >= '0' && location[i] <= '9') ||
+                       location[i] == '+' || location[i] == '-' ||
+                       location[i] == '.'))))
+      i++;
+    if (i > 0 && i < location.size() && location[i] == ':')
+      return location;
+  }
   if (location.rfind("//", 0) == 0) {
     auto scheme_end = current.find("://");
     std::string scheme =
@@ -71,6 +87,21 @@ inline std::string IpToHost(const sockaddr* sa) {
   return "";
 }
 
+// Fail closed: no answers, an unparseable answer, or ANY private answer
+// blocks. A name that resolves to both public and private addresses is
+// a rebinding attempt, not a load-balancing choice.
+// NOTE (D8 residual): this vets the guard's own lookup only; CEF
+// re-resolves independently, so this does not pin the connection.
+// Checked before each hop; DNS rebinding between check and connect
+// remains possible until a pinning transport/proxy lands.
+inline bool AnyResolvedPrivate(const std::vector<std::string>& ips) {
+  if (ips.empty()) return true;
+  for (const auto& ip : ips)
+    if (ip.empty() || IsPrivateHost(ip) || sec::IsLocalHostExact(ip))
+      return true;
+  return false;
+}
+
 // Fail closed: DNS errors and any private resolved address are blocked.
 inline bool ResolvedHostIsPrivate(const std::string& host) {
   if (host.empty()) return true;
@@ -81,16 +112,10 @@ inline bool ResolvedHostIsPrivate(const std::string& host) {
   addrinfo* res = nullptr;
   int rc = getaddrinfo(host.c_str(), nullptr, &hints, &res);
   if (rc != 0 || !res) return true;
-  bool blocked = false;
-  for (auto* p = res; p; p = p->ai_next) {
-    std::string ip = IpToHost(p->ai_addr);
-    if (ip.empty() || IsPrivateHost(ip) || sec::IsLocalHostExact(ip)) {
-      blocked = true;
-      break;
-    }
-  }
+  std::vector<std::string> ips;
+  for (auto* p = res; p; p = p->ai_next) ips.push_back(IpToHost(p->ai_addr));
   freeaddrinfo(res);
-  return blocked;
+  return AnyResolvedPrivate(ips);
 }
 
 inline bool DownloadUrlBlocked(const std::string& url, bool resolve_dns) {
