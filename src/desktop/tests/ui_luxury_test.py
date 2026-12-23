@@ -1,3 +1,5 @@
+# Desktop shell UI regression tests, including slide-over panel nesting:
+# every CSS-whitelisted panel must stay a direct slide-over child.
 import pathlib
 import re
 import sys
@@ -463,6 +465,97 @@ for code in ["en","ur","bn"]:
     if not (R/f"locales/{code}.json").exists(): fails.append(f"locale {code} missing")
 if fails:
     print("FAIL:", fails); sys.exit(1)
+# Slide-over panel nesting: every CSS-whitelisted panel must be a direct
+# #slideover child. A missing closing tag once nested document/developer/
+# settings/downloads/library panels inside #studyPanel, so the mode
+# whitelists (#slideover > :not(...)) hid them all. Parse the real DOM tree
+# instead of checking substrings.
+from html.parser import HTMLParser as _HTMLParser
+
+_VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input",
+         "link", "meta", "param", "source", "track", "wbr"}
+
+
+class _Node:
+    def __init__(self, tag, attrs, parent):
+        self.tag = tag
+        self.attrs = dict(attrs)
+        self.parent = parent
+        self.children = []
+
+
+class _Tree(_HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.root = _Node("#root", [], None)
+        self.stack = [self.root]
+        self.errors = []
+
+    def handle_starttag(self, tag, attrs):
+        node = _Node(tag, attrs, self.stack[-1])
+        self.stack[-1].children.append(node)
+        if tag not in _VOID:
+            self.stack.append(node)
+
+    def handle_startendtag(self, tag, attrs):
+        self.stack[-1].children.append(_Node(tag, attrs, self.stack[-1]))
+
+    def handle_endtag(self, tag):
+        if tag in _VOID:
+            return
+        if len(self.stack) > 1 and self.stack[-1].tag == tag:
+            self.stack.pop()
+            return
+        self.errors.append(f"mismatched </{tag}> at line {self.getpos()[0]}")
+        tags = [n.tag for n in self.stack]
+        if tag in tags:
+            while self.stack[-1].tag != tag:
+                self.stack.pop()
+            self.stack.pop()
+
+
+_tree = _Tree()
+_tree.feed(ui_html)
+_tree.close()
+for _err in _tree.errors:
+    fails.append(f"ui.html tag balance: {_err}")
+for _node in _tree.stack[1:]:
+    fails.append(f"ui.html unclosed <{_node.tag}> id={_node.attrs.get('id')}")
+
+
+def _walk(node):
+    yield node
+    for child in node.children:
+        yield from _walk(child)
+
+
+_by_id = {n.attrs["id"]: n for n in _walk(_tree.root) if n.attrs.get("id")}
+_slideover = _by_id.get("slideover")
+if _slideover is None:
+    fails.append("ui.html #slideover missing")
+else:
+    # IDs named by the CSS mode whitelists must be direct children, so the
+    # test stays in sync with the stylesheet contract.
+    _whitelisted = set()
+    for _rule in re.finditer(r"body\[data-mode=[\w-]+\]\s+#slideover>[^{]*\{", ui_html):
+        _whitelisted.update(re.findall(r":not\(#([\w-]+)\)", _rule.group(0)))
+    for _panel_id in sorted(_whitelisted):
+        _panel = _by_id.get(_panel_id)
+        if _panel is None:
+            fails.append(f"slide-over panel #{_panel_id} in CSS whitelist but missing")
+        elif _panel.parent is not _slideover:
+            fails.append(
+                f"slide-over panel #{_panel_id} parent is "
+                f"#{_panel.parent.attrs.get('id')}, not #slideover")
+    _study = _by_id.get("studyPanel")
+    if _study is not None:
+        _inside = {n.attrs.get("id") for n in _walk(_study)}
+        for _panel_id in ("docPanel", "devPanel", "settingsSurface",
+                          "downloadsBox", "libraryBox"):
+            if _panel_id in _inside:
+                fails.append(f"#{_panel_id} nested inside #studyPanel")
+if fails:
+    print("FAIL:", fails); sys.exit(1)
 
 # Shell overlay regression: focusing a popover button must not scroll the
 # 92px top shell (tabs/address bar scrolled out, popover slice visible),
@@ -475,5 +568,6 @@ if "InvalidateLayout(); g_window->Layout()" not in main_cc:
     fails.append("shell-height does not invalidate layout")
 if fails:
     print("FAIL:", fails); sys.exit(1)
+
 print(f"ui_luxury {len(icons)} icons ({len(mp_refs)} wired), 4 themes, CSS/rail/statusBar/masking/theme-sync + PAW-02 panels/menu/shortcuts + PAW-03 download core + PAW-04 download drawer + PAW-05 privacy/security + PAW-07 speed/RAM + PAW-08 pro security + PAW-09 accessibility/Smart Listen + PAW-10 document/print + PAW-11 student/daily-driver + PAW-12 developer/doctor OK")
 sys.exit(0)
