@@ -279,6 +279,142 @@ static int RunUnitChecks(const std::string& dir) {
     Check(TruncatedSegmentDone(90, 80) == 80,
           "post-truncate done is capped to the new range");
   }
+  // --- Cluster D: cap, checked parse, validators, exact assembly ---
+  {
+    int64_t n = 0;
+    Check(!ParseContentRange("bytes 0-0/9223372036854775808").valid,
+          "D20 content-range total overflow invalid");
+    Check(!ParseContentRange(
+              "bytes 18446744073709551617-18446744073709551618/300").valid,
+          "D20 content-range wrap-to-small invalid");
+    Check(!ParseContentRange("bytes 0-9/100 junk").valid,
+          "D20 trailing junk invalid");
+    Check(!ParseContentRange("0-9/100").valid, "D20 missing unit invalid");
+    Check(!ParseContentRange("xbytes 0-9/100").valid,
+          "D20 unit must be at start");
+    auto unsat = ParseContentRange("bytes */100");
+    Check(unsat.valid && unsat.unsatisfied && unsat.total == 100,
+          "D20 unsatisfied range parses");
+    Check(ParseContentRange("Bytes 0-9/*").valid,
+          "D20 unit case-insensitive, star total");
+    Check(!ParseInt64Strict("9223372036854775808", n),
+          "D20 strict parse overflow");
+    Check(!ParseInt64Strict("-1", n) && !ParseInt64Strict("12x", n) &&
+              !ParseInt64Strict("", n) && !ParseInt64Strict(" 12", n),
+          "D20 strict parse sign/junk/space");
+    Check(ParseInt64Strict("17179869184", n) && n == kMaxDownloadBytes,
+          "D15 cap is 16 GiB");
+  }
+  {
+    Check(PlanSegments(INT64_MAX, 16).empty(),
+          "D15 oversize plan is empty, caller errors");
+    Check(PlanSegments(kMaxDownloadBytes + 1, 16).empty(),
+          "D15 cap+1 plan empty");
+    auto segs = PlanSegments(kMaxDownloadBytes, 16);
+    int64_t expect = 0; bool tiles = !segs.empty();
+    for (auto& s : segs) {
+      if (s.start != expect) tiles = false;
+      expect = s.end + 1;
+    }
+    Check(tiles && expect == kMaxDownloadBytes,
+          "D15 cap plan tiles exactly to cap");
+    Segment a; a.done = kMaxDownloadBytes;
+    Segment b; b.done = kMaxDownloadBytes;
+    Check(SegmentsDone({a, b}) == kMaxDownloadBytes,
+          "D15 SegmentsDone saturates at cap");
+    Segment big; big.start = 0; big.end = INT64_MAX; big.done = 0;
+    Check(big.Length() == INT64_MAX && !big.Complete(),
+          "D15 segment length saturates");
+    Segment off; off.start = INT64_MAX - 5; off.done = 100;
+    Check(off.ResumeOffset() == INT64_MAX, "D15 resume offset saturates");
+  }
+  {
+    std::string part = dir + "/short.part";
+    WritePart(part, "0123456789", false);
+    Check(TruncateFile(part, 100) && DiskFileSize(part) == 10,
+          "D13 TruncateFile never zero-extends a short part");
+    std::vector<int64_t> lens = {100};
+    std::string sha = StreamAssemble({part}, dir + "/short.bin",
+                                     nullptr, &lens);
+    Check(sha.empty() && DiskFileSize(part) == 10,
+          "D13 short part assembly refused, part kept");
+    WritePart(part, std::string(150, 'x'), false);
+    int64_t bytes = 0;
+    sha = StreamAssemble({part}, dir + "/excess.bin", &bytes, &lens);
+    Check(!sha.empty() && bytes == 100,
+          "D13 excess part shrunk and assembled exactly");
+  }
+  {
+    auto ctx = []() {
+      AppendContext c;
+      c.status = 206;
+      c.content_range = "bytes 100-199/300";
+      c.expected_from = 100;
+      c.segment_end = 199;
+      c.saved_total = 300;
+      c.content_length = 100;
+      return c;
+    };
+    AppendContext c = ctx();
+    c.saved_etag = "\"v1\""; c.resp_etag = "\"v1\"";
+    auto r = ValidateAppendEx(c);
+    Check(r.verdict == AppendVerdict::Append && r.promised == 100 &&
+              r.resp_total == 300,
+          "D16 strong etag match appends with promised bytes");
+    c.resp_etag = "\"v2\"";
+    Check(ValidateAppendEx(c).verdict == AppendVerdict::RestartSingle,
+          "D16 etag mismatch restarts");
+    c.resp_etag = "";
+    Check(ValidateAppendEx(c).verdict == AppendVerdict::RestartSingle,
+          "D16 missing resp etag restarts");
+    c = ctx();
+    c.saved_etag = "W/\"v1\""; c.resp_etag = "W/\"v1\"";
+    Check(ValidateAppendEx(c).verdict == AppendVerdict::RestartSingle,
+          "D16 weak etag is not a validator");
+    c = ctx();
+    c.saved_last_modified = "Wed, 01 Jan 2025 00:00:00 GMT";
+    c.resp_last_modified = c.saved_last_modified;
+    Check(ValidateAppendEx(c).verdict == AppendVerdict::Append,
+          "D16 last-modified + total match appends");
+    c.content_range = "bytes 100-199/301";
+    Check(ValidateAppendEx(c).verdict == AppendVerdict::RestartSingle,
+          "D16 last-modified match but total changed restarts");
+    c = ctx();
+    Check(ValidateAppendEx(c).verdict == AppendVerdict::RestartSingle,
+          "D16 no validator past byte 0 restarts");
+    c = ctx();
+    c.saved_etag = "\"v1\""; c.resp_etag = "\"v1\"";
+    c.content_length = 99;
+    Check(ValidateAppendEx(c).verdict == AppendVerdict::Reject,
+          "D13 content-length disagreeing with range rejected");
+    c = ctx();
+    c.status = 416; c.content_range = "bytes */100";
+    c.expected_from = 100; c.saved_total = 100; c.content_length = -1;
+    r = ValidateAppendEx(c);
+    Check(r.verdict == AppendVerdict::CompleteAlready && r.promised == 0,
+          "D13 416 at total is complete-already");
+    c.expected_from = 50;
+    r = ValidateAppendEx(c);
+    Check(r.verdict == AppendVerdict::Reject && r.permanent,
+          "D13 416 before total is permanent reject");
+    c = ctx();
+    c.saved_etag = "\"v1\""; c.resp_etag = "\"v1\"";
+    c.content_range = "bytes 100-199/17179869185";
+    c.saved_total = -1;
+    r = ValidateAppendEx(c);
+    Check(r.verdict == AppendVerdict::Reject && r.permanent,
+          "D17 oversize range total permanent reject");
+    c = ctx();
+    c.status = 200; c.expected_from = 0; c.segment_end = -1;
+    c.content_length = kMaxDownloadBytes + 1;
+    r = ValidateAppendEx(c);
+    Check(r.verdict == AppendVerdict::Reject && r.permanent,
+          "D17 oversize fresh content-length permanent reject");
+    c.content_length = 300;
+    r = ValidateAppendEx(c);
+    Check(r.verdict == AppendVerdict::Append && r.promised == 300,
+          "D13 fresh 200 promised from content-length");
+  }
   return 0;
 }
 

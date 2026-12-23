@@ -89,6 +89,35 @@ int main() {
   std::string init;
   auto urls = mewpaw::DashSegmentUrls(dash, "https://cdn.example.com/v/manifest.mpd", &init);
   check(urls.size() == 3 && init == "https://cdn.example.com/v/init.mp4");
+  // D21: unterminated tags terminate, repeats cannot overflow.
+  auto dash_unterm = mewpaw::ParseDash(
+      "<MPD><Representation bandwidth=\"1\"",
+      "https://cdn.example.com/manifest.mpd");
+  check(!dash_unterm.ok);
+  std::string dash_s_unterm =
+      "<MPD><SegmentTemplate media=\"seg-$Number$.m4s\" "
+      "initialization=\"init.mp4\" startNumber=\"1\">"
+      "<SegmentTimeline><S t=\"0\" d=\"6000\"";
+  check(mewpaw::DashSegmentUrls(
+            dash_s_unterm, "https://cdn.example.com/v/manifest.mpd",
+            &init).empty());
+  std::string dash_s_huge =
+      "<MPD><SegmentTemplate media=\"seg-$Number$.m4s\" "
+      "initialization=\"init.mp4\" startNumber=\"1\">"
+      "<SegmentTimeline><S t=\"0\" d=\"6000\" r=\"2000000000\"/>"
+      "</SegmentTimeline></SegmentTemplate></MPD>";
+  check(mewpaw::DashSegmentUrls(
+            dash_s_huge, "https://cdn.example.com/v/manifest.mpd",
+            &init).empty());
+  {
+    std::string many = "<MPD>";
+    for (int i = 0; i < 10001; i++)
+      many += "<Representation bandwidth=\"1\"/>";
+    many += "</MPD>";
+    auto bounded = mewpaw::ParseDash(
+        many, "https://cdn.example.com/manifest.mpd");
+    check(bounded.variants.size() <= 10000);
+  }
   check(mewpaw::LooksLikeStream("https://x/a.m3u8?token=1"));
   check(mewpaw::LooksLikeMediaFile("https://x/a.mp4"));
 

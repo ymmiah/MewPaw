@@ -9,6 +9,19 @@ NS_ASSUME_NONNULL_BEGIN
                      contentRange:(NSString *)contentRange
                      expectedFrom:(long long)expectedFrom
                        segmentEnd:(long long)segmentEnd;
+/// @{verdict, promised, respTotal, permanent}; verdict 4=complete-already.
++ (NSDictionary<NSString *, NSNumber *> *)
+    validateAppendExStatus:(NSInteger)status
+              contentRange:(NSString *)contentRange
+              expectedFrom:(long long)expectedFrom
+                segmentEnd:(long long)segmentEnd
+                savedTotal:(long long)savedTotal
+                 savedEtag:(NSString *)savedEtag
+           savedLastModified:(NSString *)savedLastModified
+                  respEtag:(NSString *)respEtag
+            respLastModified:(NSString *)respLastModified
+             contentLength:(long long)contentLength
+            contentEncoded:(BOOL)contentEncoded;
 + (long long)reconcileManifestDone:(long long)manifestDone
                           diskSize:(long long)diskSize
                      segmentLength:(long long)segmentLength;
