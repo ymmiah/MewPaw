@@ -557,5 +557,17 @@ else:
 if fails:
     print("FAIL:", fails); sys.exit(1)
 
+# Shell overlay regression: focusing a popover button must not scroll the
+# 92px top shell (tabs/address bar scrolled out, popover slice visible),
+# and a shell-height change must invalidate layout before relayout.
+if "f.focus({preventScroll:true})" not in ui_js:
+    fails.append("openOverlay focus can scroll the top shell")
+if "window.scrollTo(0,0)" not in ui_js:
+    fails.append("overlay open/close does not reset shell scroll")
+if "InvalidateLayout(); g_window->Layout()" not in main_cc:
+    fails.append("shell-height does not invalidate layout")
+if fails:
+    print("FAIL:", fails); sys.exit(1)
+
 print(f"ui_luxury {len(icons)} icons ({len(mp_refs)} wired), 4 themes, CSS/rail/statusBar/masking/theme-sync + PAW-02 panels/menu/shortcuts + PAW-03 download core + PAW-04 download drawer + PAW-05 privacy/security + PAW-07 speed/RAM + PAW-08 pro security + PAW-09 accessibility/Smart Listen + PAW-10 document/print + PAW-11 student/daily-driver + PAW-12 developer/doctor OK")
 sys.exit(0)
