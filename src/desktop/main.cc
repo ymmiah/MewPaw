@@ -2803,7 +2803,16 @@ static void LoadDownloads() {
     DlItem d;
     d.id = UrlDecode(p[0]); d.url = UrlDecode(p[1]);
     d.name = UrlDecode(p[2]); d.kind = p[3];
-    d.total = atoll(p[4].c_str());
+    {
+      int64_t parsed_total = -1;
+      // Manifest total may be -1 (unknown); strict-parse the rest.
+      if (p[4] == "-1") d.total = -1;
+      else if (mewpaw::dl::ParseInt64Strict(p[4], parsed_total))
+        d.total = parsed_total;
+      else d.total = -1;
+    }
+    bool oversize_record = d.total > mewpaw::dl::kMaxDownloadBytes;
+    bool invalid_segment = false;
     d.status = p[5] == "quarantine" ? "quarantine" : "paused";
     d.seg_index = (size_t)atoll(p[6].c_str());
     for (auto& c : d.name) if (c=='/'||c=='\\'||c==':'||c=='*'||c=='?'||c=='"'||c=='<'||c=='>'||c=='|') c='_';
@@ -2817,14 +2826,35 @@ static void LoadDownloads() {
         auto c = p[7].find(',', sp);
         std::string one = p[7].substr(sp, c == std::string::npos
                                               ? std::string::npos : c - sp);
-        long long a = 0, b = -1, dn = 0;
-        sscanf(one.c_str(), "%lld:%lld:%lld", &a, &b, &dn);
-        mewpaw::Segment sg; sg.start = a; sg.end = b; sg.done = dn;
-        d.segments.push_back(sg);
+        // Strict triple parse; any invalid segment forces re-probe.
+        std::vector<std::string> fields; size_t fp = 0;
+        while (true) {
+          auto colon = one.find(':', fp);
+          fields.push_back(one.substr(fp, colon == std::string::npos
+                                         ? std::string::npos : colon - fp));
+          if (colon == std::string::npos) break;
+          fp = colon + 1;
+        }
+        int64_t a = 0, b = -1, dn = 0;
+        bool ok = fields.size() == 3 &&
+                  mewpaw::dl::ParseInt64Strict(fields[0], a) &&
+                  (fields[1] == "-1" ||
+                   mewpaw::dl::ParseInt64Strict(fields[1], b)) &&
+                  mewpaw::dl::ParseInt64Strict(fields[2], dn) &&
+                  a >= 0 && dn >= 0 &&
+                  (b == -1 || (a <= b && b < mewpaw::dl::kMaxDownloadBytes));
+        if (ok) {
+          mewpaw::Segment sg; sg.start = a; sg.end = b; sg.done = dn;
+          d.segments.push_back(sg);
+        } else {
+          d.probed = false;
+          invalid_segment = true;
+        }
         if (c == std::string::npos) break;
         sp = c + 1;
       }
     }
+    if (invalid_segment) d.segments.clear();  // re-probe + replan
     if (p.size() > 8 && !p[8].empty()) {
       size_t sp = 0;
       while (true) {
@@ -2843,7 +2873,7 @@ static void LoadDownloads() {
     if (p.size() > 15) d.speed_cap_kbps = atoll(p[15].c_str());
     if (p.size() > 16) d.page_url = UrlDecode(p[16]);
     if (p.size() > 17) d.ctx_kind = UrlDecode(p[17]);
-    // D12: legacy rows recorded container="private"/"sandbox" (or an
+    // Legacy rows recorded container="private"/"sandbox" (or an
     // unknown id), which used to fall back to the persistent Personal
     // jar. They load as background, never Personal. A persisted
     // private download resumes in a fresh private jar (cookies gone).
@@ -2858,7 +2888,9 @@ static void LoadDownloads() {
       d.ctx_kind = "background";
       d.container.clear();
     }
-    if (!d.etag.empty() || d.range_ok) d.probed = d.total > 0;
+    if (!invalid_segment && !oversize_record &&
+        (!d.etag.empty() || d.range_ok)) d.probed = d.total > 0;
+    if (invalid_segment) d.probed = false;
     // Crash recovery: disk is truth. Reconcile every segment against
     // its actual .part size so resume starts at the flushed offset.
     for (size_t i = 0; i < d.segments.size(); i++) {
@@ -2870,6 +2902,13 @@ static void LoadDownloads() {
           s.done, mewpaw::dl::DiskFileSize(part), s.Length());
       s.state = s.Complete() ? mewpaw::dl::SegState::Done
                              : mewpaw::dl::SegState::Idle;
+    }
+    if (oversize_record) {
+      d.status = "error";
+      d.error = "Download refused: larger than the 16 GiB limit.";
+    } else if (d.status == "quarantine" && d.kind != "stream" &&
+               !mewpaw::dl::AllComplete(d.segments)) {
+      d.status = "paused";  // short parts must not sit as complete
     }
     if (p.size() > 10 && !p[10].empty()) {
       size_t sp = 0;
@@ -3030,6 +3069,13 @@ struct SegFetch : CefURLRequestClient {
   CefRefPtr<CefURLRequest> req;
   int64_t probe_bytes = 0;
   int64_t expect_from = 0, expect_to = -1;
+  int64_t received = 0;
+  int64_t promised = -1;
+  int64_t resp_total = -1;
+  int64_t base_done = 0;
+  int64_t saved_total = -1;
+  std::string saved_etag, saved_lm;
+  bool permanent = false, oversize = false, complete_already = false;
   bool validated = false, rejected = false, restart_single = false;
   bool throttled = false;
   int64_t pace_wait_ms = 0;
@@ -3046,6 +3092,83 @@ struct SegFetch : CefURLRequestClient {
       if (mewpaw::FLow(k.ToString()) == name) return v.ToString();
     return "";
   }
+  // Returns false when the body must not be written.
+  bool ValidateResponse(CefRefPtr<CefURLRequest> r) {
+    validated = true;
+    int status = r->GetResponse() ? r->GetResponse()->GetStatus() : 0;
+    mewpaw::dl::AppendContext c;
+    c.status = status;
+    c.content_range = Header(r, "content-range");
+    c.expected_from = expect_from;
+    c.segment_end = expect_to;
+    c.saved_total = saved_total;
+    c.saved_etag = saved_etag;
+    c.saved_last_modified = saved_lm;
+    c.resp_etag = Header(r, "etag");
+    c.resp_last_modified = Header(r, "last-modified");
+    std::string cl = Header(r, "content-length");
+    int64_t cln = -1;
+    if (!cl.empty() && mewpaw::dl::ParseInt64Strict(cl, cln))
+      c.content_length = cln;
+    std::string enc = mewpaw::FLow(Header(r, "content-encoding"));
+    c.content_encoded = !enc.empty() && enc != "identity";
+    auto res = mewpaw::dl::ValidateAppendEx(c);
+    promised = res.promised;
+    resp_total = res.resp_total;
+    permanent = res.permanent;
+    DlItem* d = FindDl(id);
+    switch (res.verdict) {
+      case mewpaw::dl::AppendVerdict::Reject:
+      case mewpaw::dl::AppendVerdict::ExpiredLink:
+        rejected = true; return false;
+      case mewpaw::dl::AppendVerdict::RestartSingle:
+        restart_single = true; return false;
+      case mewpaw::dl::AppendVerdict::CompleteAlready:
+        complete_already = true; return false;
+      case mewpaw::dl::AppendVerdict::Append:
+        break;
+    }
+    if (d && d->kind != "stream") {
+      // Adopt only after proof; never overwrite on mismatch.
+      if (!c.resp_etag.empty()) d->etag = c.resp_etag;
+      if (!c.resp_last_modified.empty())
+        d->last_modified = c.resp_last_modified;
+      if (resp_total > 0 && d->total <= 0) d->total = resp_total;
+      if (status == 206) d->range_ok = true;
+    }
+    return true;
+  }
+  void ApplyWrite(int64_t disk, int64_t n) {
+    DlItem* dd = FindDl(id);
+    if (!dd) return;
+    int64_t now = NowMs();
+    if (dd->kind == "stream") {
+      if (dd->segments.empty()) dd->segments.push_back(mewpaw::Segment());
+      dd->segments[0].done = mewpaw::dl::MonotonicWriteDone(
+          dd->segments[0].done, disk, dd->segments[0].Length());
+      dd->segments[0].last_data_ms = now;
+    } else if (seg < dd->segments.size()) {
+      auto& s = dd->segments[seg];
+      s.done = mewpaw::dl::MonotonicWriteDone(s.done, disk, s.Length());
+      s.last_data_ms = now;
+      s.state = mewpaw::dl::SegState::Active;
+    }
+    dd->bytes_since_flush += n;
+    if (mewpaw::dl::ShouldFlushManifest(now, dd->last_flush_ms,
+                                         dd->bytes_since_flush)) {
+      dd->last_flush_ms = now;
+      dd->bytes_since_flush = 0;
+      SaveDownloads();
+    }
+  }
+  struct DoneWriteTask : CefTask {
+    CefRefPtr<SegFetch> self;
+    int64_t disk, n;
+    DoneWriteTask(CefRefPtr<SegFetch> s, int64_t dsk, int64_t bytes)
+        : self(s), disk(dsk), n(bytes) {}
+    void Execute() override { self->ApplyWrite(disk, n); }
+    IMPLEMENT_REFCOUNTING(DoneWriteTask);
+  };
   void OnDownloadData(CefRefPtr<CefURLRequest> r, const void* data,
                       size_t n) override {
     DlItem* d = FindDl(id);
@@ -3055,79 +3178,37 @@ struct SegFetch : CefURLRequestClient {
       if (probe_bytes > 65536) r->Cancel();  // headers are enough
       return;
     }
-    if (!validated) {
-      validated = true;
-      int status = r->GetResponse() ? r->GetResponse()->GetStatus() : 0;
-      auto verdict = mewpaw::dl::ValidateAppend(
-          status, Header(r, "content-range"), expect_from, expect_to);
-      if (verdict == mewpaw::dl::AppendVerdict::Reject ||
-          verdict == mewpaw::dl::AppendVerdict::ExpiredLink) {
-        rejected = true;  // error/expired body is NEVER written to .part
-        r->Cancel();
-        return;
-      }
-      if (verdict == mewpaw::dl::AppendVerdict::RestartSingle) {
-        // Server ignored Range (or If-Range validator changed):
-        // truncate every part and restart cleanly single-stream.
-        restart_single = true;
-        r->Cancel();
-        return;
-      }
-      std::string etag = Header(r, "etag");
-      if (!etag.empty()) d->etag = etag;
-      std::string lm = Header(r, "last-modified");
-      if (!lm.empty()) d->last_modified = lm;
-      if (status == 206) d->range_ok = true;
-    }
-    if (rejected || restart_single) return;
-    // Bound writes to the segment end. After a work-steal split the
-    // donor range shrinks; leftover bytes must never land in the .part.
-    if (d->kind != "stream" && seg < d->segments.size()) {
-      int64_t room = mewpaw::dl::WritableRoom(d->segments[seg]);
-      if (room == 0) return;
-      if (room > 0 && (int64_t)n > room) n = (size_t)room;
+    if (!validated && !ValidateResponse(r)) { r->Cancel(); return; }
+    if (rejected || restart_single || complete_already) return;
+    // Bound by what THIS response promised and the global cap.
+    // s.done lags queued disk writes and must not size writes.
+    {
+      int64_t room = mewpaw::dl::kMaxDownloadBytes - base_done - received;
+      if (promised >= 0) room = std::min(room, promised - received);
+      if (d->kind != "stream" && expect_to >= 0)
+        room = std::min(room, expect_to - expect_from + 1 - received);
+      if (room <= 0) { oversize = true; r->Cancel(); return; }
+      if ((int64_t)n > room) { n = (size_t)room; oversize = true; }
+      received += (int64_t)n;
+      if (oversize) r->Cancel();  // valid prefix kept; completion errors
     }
     std::string path = PartPath(*d, d->kind == "stream" ? 0 : seg);
     std::string chunk((const char*)data, n);
-    std::string dl_id = id;
-    size_t dl_seg = seg;
-    Disk().Post([path, chunk, dl_id, dl_seg]() {
+    auto job = [path, chunk]() -> int64_t {
       std::ofstream out(path, std::ios::binary | std::ios::app);
-      if (!out) return;
+      if (!out) return -1;
       out.write(chunk.data(), (std::streamsize)chunk.size());
       out.flush();
-      int64_t disk = mewpaw::dl::DiskFileSize(path);
-      struct DoneWrite : CefTask {
-        std::string id; size_t seg; int64_t disk; int64_t n;
-        DoneWrite(std::string i, size_t s, int64_t dsk, int64_t bytes)
-            : id(std::move(i)), seg(s), disk(dsk), n(bytes) {}
-        void Execute() override {
-          DlItem* dd = FindDl(id);
-          if (!dd) return;
-          int64_t now = NowMs();
-          if (dd->kind == "stream") {
-            if (dd->segments.empty()) dd->segments.push_back(mewpaw::Segment());
-            dd->segments[0].done = mewpaw::dl::MonotonicWriteDone(
-                dd->segments[0].done, disk, dd->segments[0].Length());
-            dd->segments[0].last_data_ms = now;
-          } else if (seg < dd->segments.size()) {
-            auto& s = dd->segments[seg];
-            s.done = mewpaw::dl::MonotonicWriteDone(s.done, disk, s.Length());
-            s.last_data_ms = now;
-            s.state = mewpaw::dl::SegState::Active;
-          }
-          dd->bytes_since_flush += n;
-          if (mewpaw::dl::ShouldFlushManifest(now, dd->last_flush_ms,
-                                              dd->bytes_since_flush)) {
-            dd->last_flush_ms = now;
-            dd->bytes_since_flush = 0;
-            SaveDownloads();
-          }
-        }
-        IMPLEMENT_REFCOUNTING(DoneWrite);
-      };
-      CefPostTask(TID_UI, new DoneWrite(dl_id, dl_seg, disk, (int64_t)chunk.size()));
-    });
+      return out ? mewpaw::dl::DiskFileSize(path) : -1;
+    };
+    CefRefPtr<SegFetch> self = this;
+    bool queued = Disk().PostBytes(
+        (int64_t)chunk.size(),
+        [self, job, chunk_bytes = (int64_t)chunk.size()]() {
+          int64_t disk = job();
+          CefPostTask(TID_UI, new DoneWriteTask(self, disk, chunk_bytes));
+        });
+    if (!queued) ApplyWrite(job(), (int64_t)n);  // backpressure
     int64_t now = NowMs();
     if (d->kind == "stream") {
       if (d->segments.empty()) d->segments.push_back(mewpaw::Segment());
@@ -3208,28 +3289,63 @@ struct SegFetch : CefURLRequestClient {
         return;
       }
     }
+    if (!probe && !validated) ValidateResponse(r);  // empty body
     if (probe) {
       if (d->status != "downloading") return;
       CefResponse::HeaderMap h;
       if (r->GetResponse()) r->GetResponse()->GetHeaderMap(h);
+      bool oversize_probe = false;
+      std::string probe_etag, probe_lm;
       for (auto& [k, v] : h) {
         std::string key = mewpaw::FLow(k.ToString());
         std::string val = v.ToString();
         if (key == "content-range") {
           auto cr = mewpaw::dl::ParseContentRange(val);
-          if (cr.valid && cr.total > 0) d->total = cr.total;
-          d->range_ok = status == 206 && cr.valid;
-        } else if (key == "content-length" && d->total <= 0) {
-          d->total = atoll(val.c_str());
+          if (cr.valid && !cr.unsatisfied && cr.total > 0) {
+            if (!mewpaw::dl::AdvertisedSizeAllowed(cr.total))
+              oversize_probe = true;
+            else d->total = cr.total;
+          }
+          d->range_ok = status == 206 && cr.valid && !cr.unsatisfied;
+        } else if (key == "content-length" && status == 200 &&
+                   d->total <= 0) {
+          int64_t cln = -1;
+          if (mewpaw::dl::ParseInt64Strict(val, cln)) {
+            if (!mewpaw::dl::AdvertisedSizeAllowed(cln))
+              oversize_probe = true;
+            else d->total = cln;
+          }
         } else if (key == "etag") {
-          d->etag = val;
+          probe_etag = val;
         } else if (key == "last-modified") {
-          d->last_modified = val;
+          probe_lm = val;
         } else if (key == "accept-ranges" &&
                    mewpaw::FLow(val).find("bytes") != std::string::npos) {
           d->range_ok = true;
         }
       }
+      if (oversize_probe) {
+        d->status = "error";
+        d->error = "Download refused: larger than the 16 GiB limit.";
+        SaveDownloads(); Broadcast(); MaybeStartQueue(); return;
+      }
+      {
+        bool have_bytes = mewpaw::dl::SegmentsDone(d->segments) > 0;
+        if (have_bytes && !d->etag.empty() && probe_etag != d->etag) {
+          for (size_t i = 0; i < d->segments.size(); i++)
+            remove(PartPath(*d, i).c_str());
+          d->segments.clear(); d->total = -1;
+          // Re-adopt total from this probe if it proved one via CR:
+          // (total was set above only when allowed; clearing here
+          // forces a fresh probe cycle to re-prove it.)
+          d->probed = false;
+          if (!probe_etag.empty()) d->etag = probe_etag;
+          if (!probe_lm.empty()) d->last_modified = probe_lm;
+          SaveDownloads(); StartDownload(*d); return;
+        }
+      }
+      if (!probe_etag.empty()) d->etag = probe_etag;
+      if (!probe_lm.empty()) d->last_modified = probe_lm;
       if (mewpaw::dl::IsExpiredLinkStatus(status)) {
         d->expired_link = true;
         d->status = "paused";
@@ -3243,6 +3359,11 @@ struct SegFetch : CefURLRequestClient {
             d->total, d->range_ok, 0, 0);
         d->segments = mewpaw::PlanSegments(
             d->range_ok ? d->total : -1, streams);
+      }
+      if (d->range_ok && d->total > 0 && d->segments.empty()) {
+        d->status = "error";
+        d->error = "Download refused: larger than the 16 GiB limit.";
+        SaveDownloads(); Broadcast(); MaybeStartQueue(); return;
       }
       printf("DOWNLOAD probe %s total=%lld range=%d segments=%d\n",
              d->name.c_str(), (long long)d->total, d->range_ok ? 1 : 0,
@@ -3268,7 +3389,8 @@ struct SegFetch : CefURLRequestClient {
       return;
     }
     if (d->status != "downloading") { SaveDownloads(); Broadcast(); return; }
-    if (throttled) {
+    if (throttled && !permanent && !oversize && !rejected &&
+        !restart_single && !complete_already) {
       // Cap paced this chunk; request stayed alive until it finished.
       // Continue from the disk offset without treating this as failure.
       struct PaceResume : CefTask {
@@ -3285,17 +3407,40 @@ struct SegFetch : CefURLRequestClient {
       return;
     }
     if (restart_single) {
-      // Clean single-stream restart: drop every part, one segment.
+      // Clean single-stream restart: cancel siblings, drop every
+      // part on the disk queue (FIFO behind queued writes), clear
+      // stale validators/total so the fresh stream adopts the new
+      // entity, then relaunch from the removal completion.
+      for (auto& [k, sibling] : g_dl_requests)
+        if (k.rfind(d->id + ":", 0) == 0 && sibling) sibling->Cancel();
+      std::vector<std::string> part_paths;
       for (size_t i = 0; i < d->segments.size(); i++)
-        remove(PartPath(*d, i).c_str());
+        part_paths.push_back(PartPath(*d, i));
+      if (part_paths.empty()) part_paths.push_back(PartPath(*d, 0));
       d->segments.clear();
       mewpaw::Segment one; one.start = 0; one.end = -1; one.done = 0;
       d->segments.push_back(one);
       d->range_ok = false;
+      d->etag.clear(); d->last_modified.clear();
+      d->total = -1; d->probed = true;
       d->error = "Server does not support resume ranges - "
                  "restarted as a single stream.";
       SaveDownloads();
-      StartDownload(*d);
+      std::string restart_id = d->id;
+      Disk().Post([part_paths, restart_id]() {
+        for (auto& p : part_paths) remove(p.c_str());
+        struct RestartTask : CefTask {
+          std::string id;
+          explicit RestartTask(std::string i) : id(std::move(i)) {}
+          void Execute() override {
+            DlItem* dd = FindDl(id);
+            if (dd && dd->status == "downloading") StartDownload(*dd);
+            Broadcast();
+          }
+          IMPLEMENT_REFCOUNTING(RestartTask);
+        };
+        CefPostTask(TID_UI, new RestartTask(restart_id));
+      });
       return;
     }
     if (rejected || mewpaw::dl::IsExpiredLinkStatus(status)) {
@@ -3311,10 +3456,24 @@ struct SegFetch : CefURLRequestClient {
       }
       // 4xx/5xx: fall through to bounded retry of this segment only.
     }
+    bool transport_ok = r->GetRequestStatus() == UR_SUCCESS;
+    bool short_body = promised >= 0 && received < promised;
     bool seg_complete = false;
-    if (d->kind == "stream") {
-      seg_complete = r->GetRequestStatus() == UR_SUCCESS && status < 400 &&
-                     !rejected;
+    if (complete_already && !rejected) {
+      seg_complete = true;
+      if (seg < d->segments.size()) {
+        auto& s = d->segments[seg];
+        if (s.Length() >= 0) s.done = s.Length();
+        else if (resp_total > 0) s.done = resp_total;
+        s.state = mewpaw::dl::SegState::Done;
+        s.attempts = 0;
+      }
+      if (d->kind == "stream") { FinishDownload(*d); return; }
+    } else if (d->kind == "stream") {
+      seg_complete = transport_ok && status < 400 && !rejected &&
+                     !oversize && !short_body &&
+                     (status != 206 || resp_total < 0 ||
+                      received >= resp_total);
       if (seg_complete) {
         d->seg_index++;
         if (d->seg_index < d->seg_urls.size()) { StartDownload(*d); return; }
@@ -3322,11 +3481,13 @@ struct SegFetch : CefURLRequestClient {
       }
     } else if (seg < d->segments.size()) {
       auto& s = d->segments[seg];
-      seg_complete = s.Complete();
-      if (!seg_complete && s.end < 0 &&
-          r->GetRequestStatus() == UR_SUCCESS && status < 400 && !rejected)
-        seg_complete = true;  // single-stream unknown length
-      if (seg_complete) s.state = mewpaw::dl::SegState::Done;
+      seg_complete = transport_ok && !rejected && !oversize &&
+                     !short_body &&
+                     (s.Complete() ||
+                      (s.end < 0 && d->total > 0 && s.done >= d->total) ||
+                      (s.end < 0 && promised == 0) ||
+                      (s.end < 0 && d->total <= 0 && promised < 0));
+      if (seg_complete) { s.state = mewpaw::dl::SegState::Done; s.attempts = 0; }
     }
     if (seg_complete) {
       // Work-stealing: a finished stream splits the slowest segment.
@@ -3396,20 +3557,44 @@ struct SegFetch : CefURLRequestClient {
       else { Broadcast(); StartDownload(*d); }
       return;
     }
-    // Successful chunk with bytes still remaining (capped range window).
-    if (r->GetRequestStatus() == UR_SUCCESS && status < 400 && !rejected) {
+    // Exact promised chunk, segment still has a next window/range.
+    if (d->kind != "stream" && transport_ok && status < 400 &&
+        !rejected && !oversize && !short_body && received > 0) {
       SaveDownloads(); Broadcast(); StartDownload(*d); return;
     }
-    // Failure: retry ONLY this segment with backoff, then error.
+    if (permanent || oversize) {
+      d->status = "error";
+      d->error = oversize ? "Download refused: larger than the "
+                            "16 GiB limit or longer than promised."
+                          : "Download failed (HTTP " +
+                            std::to_string(status) + ").";
+      SaveDownloads(); Broadcast(); MaybeStartQueue(); return;
+    }
+    // Failure (incl. short body / zero-progress): bounded retry.
     int seg_attempts = 0;
-    if (seg < d->segments.size()) {
+    if (d->kind == "stream") {
+      // Roll the part back to this segment's base so a retry does
+      // not append a duplicate copy of the partial segment.
+      std::string stream_part = PartPath(*d, 0);
+      int64_t rollback = base_done;
+      Disk().Post([stream_part, rollback]() {
+        mewpaw::dl::TruncateFile(stream_part, rollback);
+      });
+      if (!d->segments.empty()) {
+        d->segments[0].done = base_done;
+        d->segments[0].state = mewpaw::dl::SegState::Error;
+        d->segments[0].attempts++;
+        seg_attempts = d->segments[0].attempts;
+      }
+    } else if (seg < d->segments.size()) {
       d->segments[seg].state = mewpaw::dl::SegState::Error;
       d->segments[seg].attempts++;
       seg_attempts = d->segments[seg].attempts;
     }
     if (seg_attempts <= 5) {
       int delay = mewpaw::dl::RetryDelaySeconds(seg_attempts);
-      d->error = "Connection problem - retry " +
+      d->error = std::string(short_body ? "Short response from server - retry "
+                                        : "Connection problem - retry ") +
                  std::to_string(seg_attempts) + " in " +
                  std::to_string(delay) + "s";
       printf("DOWNLOAD retry %s seg=%d attempt=%d delay=%ds status=%d\n",
@@ -3474,7 +3659,20 @@ static void FetchRange(DlItem& d, size_t seg, const std::string& url,
   auto client = new SegFetch(d.id, seg, probe);
   client->expect_from = from;
   client->expect_to = to;
-  // D12: authenticated downloads keep the originating tab's jar
+  client->saved_total = d.kind == "stream" ? -1 : d.total;
+  client->saved_etag = d.kind == "stream" ? "" : d.etag;
+  client->saved_lm = d.kind == "stream" ? "" : d.last_modified;
+  client->base_done =
+      (d.kind == "stream" || seg >= d.segments.size())
+          ? (d.segments.empty() ? 0 : d.segments[0].done)
+          : d.segments[seg].done;
+  if (d.kind != "stream") {
+    // Cap accounting is per-download: other segments' bytes count too.
+    int64_t others = mewpaw::dl::SegmentsDone(d.segments) -
+                     client->base_done;
+    if (others > 0) client->base_done += others;
+  }
+  // Authenticated downloads keep the originating tab's jar
   // (private session or container); everything else is cookieless
   // background. Unknown kinds never fall back to Personal.
   CefRefPtr<CefRequestContext> ctx =
@@ -3514,6 +3712,28 @@ static void StartDownload(DlItem& d) {
               std::to_string(g_dl_sched_start) + ":00-" +
               std::to_string(g_dl_sched_end) + ":00)";
     SaveDownloads(); Broadcast(); return;
+  }
+  if (d.kind != "stream" && d.total > 0 && d.status != "downloading") {
+    int64_t remaining = std::max<int64_t>(
+        0, d.total - mewpaw::dl::SegmentsDone(d.segments));
+    int64_t reserved = 0;
+    for (auto& o : g_downloads) {
+      if (o.id == d.id || o.status != "downloading" || o.total <= 0)
+        continue;
+      int64_t r = std::max<int64_t>(
+          0, o.total - mewpaw::dl::SegmentsDone(o.segments));
+      reserved = std::min<int64_t>(reserved + r,
+                                   mewpaw::dl::kMaxDownloadBytes);
+    }
+    std::error_code ec;
+    auto space = std::filesystem::space(DownloadsDir(), ec);
+    const int64_t kReserve = 256LL * 1024 * 1024;
+    if (!ec && space.available <
+                   (uintmax_t)(remaining + reserved + kReserve)) {
+      d.status = "error";
+      d.error = "Not enough free disk space for this download.";
+      SaveDownloads(); Broadcast(); return;
+    }
   }
   d.status = "downloading"; d.error.clear(); d.expired_link = false;
   if (d.kind == "stream") {
@@ -3628,9 +3848,17 @@ static void FinishDownload(DlItem& d) {
       lengths.push_back(d.segments[idx].Length());
     }
   }
+  int64_t expected_bytes = -1;
+  if (d.kind != "stream") {
+    expected_bytes = 0;
+    for (int64_t len : lengths) {
+      if (len < 0) { expected_bytes = -1; break; }
+      expected_bytes += len;
+    }
+  }
   std::string id = d.id;
   std::string name = d.name;
-  Disk().Post([id, name, assembled, parts, lengths]() {
+  Disk().Post([id, name, assembled, parts, lengths, expected_bytes]() {
     int64_t bytes = 0;
     std::string sha = mewpaw::dl::StreamAssemble(parts, assembled, &bytes,
                                                  &lengths);
@@ -3641,16 +3869,23 @@ static void FinishDownload(DlItem& d) {
       verify = mewpaw::dl::StreamSha256File(assembled, &head, &check_bytes);
     struct FinishUi : CefTask {
       std::string id, name, assembled, sha, verify, head;
-      int64_t bytes = 0;
+      int64_t bytes = 0, expected = -1;
       FinishUi(std::string i, std::string n, std::string a, std::string s,
-               std::string v, std::string h, int64_t b)
+               std::string v, std::string h, int64_t b, int64_t exp = -1)
           : id(std::move(i)), name(std::move(n)), assembled(std::move(a)),
             sha(std::move(s)), verify(std::move(v)), head(std::move(h)),
-            bytes(b) {}
+            bytes(b), expected(exp) {}
       void Execute() override {
         DlItem* d = FindDl(id);
         if (!d) return;
         d->finishing = false;
+        if (!sha.empty() && expected >= 0 && bytes != expected) {
+          d->status = "error";
+          d->error = "Assembled size does not match the promised "
+                     "size. Download not quarantined as complete.";
+          SaveDownloads(); Broadcast(); MaybeStartQueue();
+          return;
+        }
         if (sha.empty()) {
           d->status = "error";
           d->error = "Could not assemble the downloaded parts (disk full?). "
@@ -3696,7 +3931,7 @@ static void FinishDownload(DlItem& d) {
       IMPLEMENT_REFCOUNTING(FinishUi);
     };
     CefPostTask(TID_UI, new FinishUi(id, name, assembled, sha, verify, head,
-                                     bytes));
+                                     bytes, expected_bytes));
   });
 }
 static std::string AddDownload(const std::string& url,
@@ -3774,7 +4009,9 @@ static void DownloadAction(const std::string& action,
     }
   } else if (action == "dl-resume" && !f.empty()) {
     if (DlItem* d = FindDl(f[0])) {
-      d->attempts = 0; d->status = "queued"; MaybeStartQueue();
+      d->attempts = 0;
+      for (auto& s : d->segments) s.attempts = 0;
+      d->status = "queued"; MaybeStartQueue();
     }
   } else if (action == "dl-cancel" && !f.empty()) {
     if (DlItem* d = FindDl(f[0])) {
@@ -3864,7 +4101,11 @@ static void DownloadAction(const std::string& action,
         d.status = "paused";
         for (auto& [k, r] : g_dl_requests)
           if (k.rfind(d.id + ":", 0) == 0 && r) r->Cancel();
-      } else if (f[0] == "resume") { d.attempts = 0; d.status = "queued"; }
+      } else if (f[0] == "resume") {
+        d.attempts = 0;
+        for (auto& s : d.segments) s.attempts = 0;
+        d.status = "queued";
+      }
       else remove_ids.push_back(d.id);
     }
     for (auto& id : remove_ids) {
@@ -3907,6 +4148,9 @@ static void DownloadAction(const std::string& action,
         d->url = fresh;
         d->expired_link = false;
         d->attempts = 0;
+        for (auto& s : d->segments) s.attempts = 0;
+        // Validators/total kept; ValidateResponse proves the fresh
+        // link serves the same entity before any byte is appended.
         d->status = "queued";
         g_dl_msg = "Fresh link saved - resuming " + d->name +
                    " from downloaded bytes.";
@@ -4077,12 +4321,19 @@ struct DlTickTask : CefTask {
 // ---- Video popup ----
 struct PlaylistFetch : CefURLRequestClient {
   std::string data, url; int variant_index = -2;  // -2 = list choices
+  bool too_large = false;
   PlaylistFetch(std::string u, int vi) : url(std::move(u)), variant_index(vi) {}
-  void OnDownloadData(CefRefPtr<CefURLRequest>, const void* d, size_t n) override {
+  void OnDownloadData(CefRefPtr<CefURLRequest> r, const void* d, size_t n) override {
+    if (data.size() + n > 8 * 1024 * 1024) {
+      too_large = true; data.clear(); r->Cancel(); return;
+    }
     data.append((const char*)d, n);
-    if (data.size() > 8 * 1024 * 1024) data.resize(8 * 1024 * 1024);
   }
   void OnRequestComplete(CefRefPtr<CefURLRequest> req) override {
+    if (too_large) {
+      g_video.msg = "That stream playlist is too large to read safely.";
+      Broadcast(); return;
+    }
     if (req->GetRequestStatus() != UR_SUCCESS || data.empty()) {
       g_video.msg = "Could not read that stream playlist.";
       Broadcast(); return;

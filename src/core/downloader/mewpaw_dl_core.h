@@ -37,6 +37,33 @@
 namespace mewpaw {
 namespace dl {
 
+// Hard bound on one download, advertised or received. Servers
+// advertising more are refused before any segment is planned;
+// bodies delivering more are cut off. One constant, all platforms.
+inline constexpr int64_t kMaxDownloadBytes = 16LL * 1024 * 1024 * 1024;
+inline bool AdvertisedSizeAllowed(int64_t total) {
+  return total >= 0 && total <= kMaxDownloadBytes;
+}
+// Strict unsigned decimal -> int64, checked. No sign, no spaces
+// inside, no trailing junk (caller trims). Replaces atoll/sscanf
+// on every server- or manifest-supplied number.
+inline bool ParseInt64Strict(const std::string& v, int64_t& out) {
+  if (v.empty()) return false;
+  int64_t n = 0;
+  for (char c : v) {
+    if (c < '0' || c > '9') return false;
+    int digit = c - '0';
+    if (n > (INT64_MAX - digit) / 10) return false;  // D20
+    n = n * 10 + digit;
+  }
+  out = n;
+  return true;
+}
+inline std::string LowerAscii(std::string s) {
+  for (auto& c : s) c = (char)tolower((unsigned char)c);
+  return s;
+}
+
 // ------------------------------------------------------------------
 // Segments
 // ------------------------------------------------------------------
@@ -49,12 +76,22 @@ struct Segment {
   SegState state = SegState::Idle;
   int64_t last_data_ms = 0;
   int attempts = 0;
-  int64_t Length() const { return end < 0 ? -1 : end - start + 1; }
-  int64_t Remaining() const {
-    return end < 0 ? -1 : std::max<int64_t>(0, end - start + 1 - done);
+  int64_t Length() const {
+    if (end < 0) return -1;
+    if (end < start) return 0;
+    int64_t diff = end - start;
+    return diff == INT64_MAX ? INT64_MAX : diff + 1;
   }
-  bool Complete() const { return end >= 0 && done >= end - start + 1; }
-  int64_t ResumeOffset() const { return start + done; }
+  int64_t Remaining() const {
+    int64_t len = Length();
+    if (len < 0) return -1;
+    return done >= len ? 0 : len - done;
+  }
+  bool Complete() const { int64_t len = Length(); return len >= 0 && done >= len; }
+  int64_t ResumeOffset() const {
+    if (done > 0 && start > INT64_MAX - done) return INT64_MAX;
+    return start + done;
+  }
 };
 
 inline const char* SegStateName(SegState s) {
@@ -101,12 +138,13 @@ inline int AdaptiveStreamCount(int64_t total, bool range_ok,
 inline std::vector<Segment> PlanSegments(int64_t total, int want) {
   std::vector<Segment> out;
   if (total <= 0) { out.push_back(Segment()); return out; }
+  if (!AdvertisedSizeAllowed(total)) return out;  // caller must error
   int n = std::max(1, std::min(16, want));
   while (n > 1 && total / n < 256 * 1024) n--;
-  int64_t chunk = (total + n - 1) / n;
+  int64_t chunk = total / n + (total % n != 0 ? 1 : 0);
   for (int i = 0; i < n; i++) {
     Segment s;
-    s.start = i * chunk;
+    s.start = (int64_t)i * chunk;
     s.end = std::min(total - 1, s.start + chunk - 1);
     if (s.start > s.end) break;
     out.push_back(s);
@@ -116,7 +154,11 @@ inline std::vector<Segment> PlanSegments(int64_t total, int want) {
 
 inline int64_t SegmentsDone(const std::vector<Segment>& segs) {
   int64_t d = 0;
-  for (auto& s : segs) d += s.done;
+  for (auto& s : segs) {
+    if (s.done <= 0) continue;
+    d += std::min(s.done, kMaxDownloadBytes - d);
+    if (d >= kMaxDownloadBytes) break;
+  }
   return d;
 }
 inline bool AllComplete(const std::vector<Segment>& segs) {
@@ -179,10 +221,7 @@ inline std::vector<size_t> SegmentOrderByStart(
 }
 
 // Bytes this segment is still allowed to accept. -1 = unbounded.
-inline int64_t WritableRoom(const Segment& s) {
-  if (s.end < 0) return -1;
-  return std::max<int64_t>(0, s.end - s.start + 1 - s.done);
-}
+inline int64_t WritableRoom(const Segment& s) { return s.Remaining(); }
 
 // Steady millisecond clock for stall watchdog, token-bucket refill
 // and manifest flush. time(nullptr)*1000 only has 1-second resolution.
@@ -193,10 +232,16 @@ inline int64_t NowMs() {
       .count();
 }
 
+// Shrink-only. resize_file() EXTENDS a short file with zeroes;
+// reconciling/completing a short .part must never fabricate the
+// missing bytes (D13). A short file stays short and incomplete.
 inline bool TruncateFile(const std::string& path, int64_t length) {
   if (length < 0) return true;
   std::error_code ec;
   if (!std::filesystem::exists(path, ec)) return length == 0;
+  uintmax_t size = std::filesystem::file_size(path, ec);
+  if (ec) return false;
+  if (size <= (uintmax_t)length) return true;  // never extend
   std::filesystem::resize_file(path, (uintmax_t)length, ec);
   return !ec;
 }
@@ -234,62 +279,165 @@ inline std::string UniqueFileName(const std::string& dir,
 // ------------------------------------------------------------------
 struct ContentRange {
   bool valid = false;
+  bool unsatisfied = false;  // "bytes */<total>" (416)
   int64_t first = -1, last = -1, total = -1;  // total -1 = "*"
+  int64_t Length() const {
+    if (!valid || unsatisfied) return -1;
+    int64_t diff = last - first;
+    return diff == INT64_MAX ? INT64_MAX : diff + 1;
+  }
 };
+// Strict: optional surrounding spaces, "bytes" unit (any case),
+// exactly first-last/total or */total, checked digits, no junk.
 inline ContentRange ParseContentRange(const std::string& v) {
   ContentRange cr;
-  // "bytes <first>-<last>/<total|*>"
-  size_t p = v.find("bytes");
-  if (p == std::string::npos) return cr;
+  size_t p = 0;
+  while (p < v.size() && v[p] == ' ') p++;
+  if (v.size() - p < 5 || LowerAscii(v.substr(p, 5)) != "bytes") return cr;
   p += 5;
+  if (p >= v.size() || v[p] != ' ') return cr;
   while (p < v.size() && v[p] == ' ') p++;
   auto num = [&](int64_t& out) {
-    if (p >= v.size() || !isdigit((unsigned char)v[p])) return false;
-    out = 0;
-    while (p < v.size() && isdigit((unsigned char)v[p]))
-      out = out * 10 + (v[p++] - '0');
+    size_t begin = p;
+    int64_t n = 0;
+    while (p < v.size() && v[p] >= '0' && v[p] <= '9') {
+      int digit = v[p] - '0';
+      if (n > (INT64_MAX - digit) / 10) return false;  // D20
+      n = n * 10 + digit;
+      p++;
+    }
+    if (p == begin) return false;
+    out = n;
     return true;
   };
-  if (!num(cr.first)) return cr;
-  if (p >= v.size() || v[p++] != '-') return cr;
-  if (!num(cr.last)) return cr;
-  if (p >= v.size() || v[p++] != '/') return cr;
-  if (p < v.size() && v[p] == '*') { cr.total = -1; p++; }
-  else if (!num(cr.total)) return cr;
-  if (cr.last < cr.first) return cr;
-  if (cr.total >= 0 && cr.last >= cr.total) return cr;
+  if (p < v.size() && v[p] == '*') {
+    p++;
+    if (p >= v.size() || v[p++] != '/') return cr;
+    if (!num(cr.total)) return cr;
+    cr.unsatisfied = true;
+  } else {
+    if (!num(cr.first)) return cr;
+    if (p >= v.size() || v[p++] != '-') return cr;
+    if (!num(cr.last)) return cr;
+    if (p >= v.size() || v[p++] != '/') return cr;
+    if (p < v.size() && v[p] == '*') { cr.total = -1; p++; }
+    else if (!num(cr.total)) return cr;
+    if (cr.last < cr.first) return cr;
+    if (cr.total >= 0 && cr.last >= cr.total) return cr;
+  }
+  while (p < v.size() && v[p] == ' ') p++;
+  if (p != v.size()) return ContentRange();  // trailing junk
   cr.valid = true;
   return cr;
 }
 
 enum class AppendVerdict {
-  Append,          // 206 with matching Content-Range: safe to append
-  RestartSingle,   // 200 to a Range request: truncate, single stream
-  Reject,          // 4xx/5xx or mismatched range: never write the body
-  ExpiredLink,     // 401/403/410: keep .part, ask for a fresh link
+  Append,
+  RestartSingle,
+  Reject,
+  ExpiredLink,
+  CompleteAlready,  // 416 and offset == total
 };
 inline bool IsExpiredLinkStatus(int status) {
   return status == 401 || status == 403 || status == 410;
 }
-// expected_from: byte offset the Range request asked for.
-// segment_end: inclusive end asked for (-1 = open-ended).
+inline bool IsStrongETag(const std::string& e) {
+  return e.size() >= 2 && e.front() == '"' && e.back() == '"';
+}
+struct AppendContext {
+  int status = 0;
+  std::string content_range;
+  int64_t expected_from = 0;
+  int64_t segment_end = -1;
+  int64_t saved_total = -1;
+  std::string saved_etag, saved_last_modified;
+  std::string resp_etag, resp_last_modified;
+  int64_t content_length = -1;
+  bool content_encoded = false;
+  bool require_validators = true;
+};
+struct AppendResult {
+  AppendVerdict verdict = AppendVerdict::Reject;
+  ContentRange range;
+  int64_t promised = -1;
+  int64_t resp_total = -1;
+  bool permanent = false;
+};
+inline AppendResult ValidateAppendEx(const AppendContext& c) {
+  AppendResult r;
+  if (IsExpiredLinkStatus(c.status)) {
+    r.verdict = AppendVerdict::ExpiredLink; return r;
+  }
+  if (c.status == 416) {
+    r.range = ParseContentRange(c.content_range);
+    if (r.range.valid && r.range.unsatisfied &&
+        AdvertisedSizeAllowed(r.range.total) &&
+        c.expected_from == r.range.total &&
+        (c.saved_total < 0 || c.saved_total == r.range.total)) {
+      r.verdict = AppendVerdict::CompleteAlready;
+      r.resp_total = r.range.total; r.promised = 0;
+    } else r.permanent = true;
+    return r;
+  }
+  if (c.status >= 400 || c.status < 200) {
+    r.permanent = c.status >= 400 && c.status != 408 && c.status != 429;
+    return r;
+  }
+  if (c.status == 200) {
+    if (c.expected_from != 0 || c.segment_end >= 0) {
+      r.verdict = AppendVerdict::RestartSingle; return r;
+    }
+    if (!c.content_encoded && c.content_length >= 0) {
+      if (!AdvertisedSizeAllowed(c.content_length)) {
+        r.permanent = true; return r;
+      }
+      r.promised = c.content_length;
+      r.resp_total = c.content_length;
+    }
+    r.verdict = AppendVerdict::Append;
+    return r;
+  }
+  if (c.status != 206) { r.permanent = true; return r; }
+  r.range = ParseContentRange(c.content_range);
+  if (!r.range.valid || r.range.unsatisfied) return r;
+  if (r.range.first != c.expected_from) return r;
+  if (c.segment_end >= 0 && r.range.last > c.segment_end) return r;
+  if (r.range.last >= kMaxDownloadBytes ||
+      (r.range.total >= 0 && !AdvertisedSizeAllowed(r.range.total))) {
+    r.permanent = true; return r;
+  }
+  if (c.saved_total > 0 && r.range.total >= 0 &&
+      r.range.total != c.saved_total) {
+    r.verdict = AppendVerdict::RestartSingle; return r;
+  }
+  if (c.require_validators && c.expected_from > 0) {
+    bool ok = false;
+    if (IsStrongETag(c.saved_etag))
+      ok = (c.resp_etag == c.saved_etag);
+    else if (!c.saved_last_modified.empty())
+      ok = (c.resp_last_modified == c.saved_last_modified &&
+            c.saved_total > 0 && r.range.total == c.saved_total);
+    if (!ok) { r.verdict = AppendVerdict::RestartSingle; return r; }
+  }
+  r.promised = r.range.Length();
+  r.resp_total = r.range.total;
+  if (!c.content_encoded && c.content_length >= 0 &&
+      c.content_length != r.promised)
+    return AppendResult();
+  r.verdict = AppendVerdict::Append;
+  return r;
+}
+// Legacy wrapper. No validator/total check: do not use in new code.
 inline AppendVerdict ValidateAppend(int status,
                                     const std::string& content_range,
                                     int64_t expected_from,
                                     int64_t segment_end) {
-  if (IsExpiredLinkStatus(status)) return AppendVerdict::ExpiredLink;
-  if (status >= 400) return AppendVerdict::Reject;
-  if (status == 200) {
-    // A fresh download from byte 0 may accept a plain 200.
-    if (expected_from == 0 && segment_end < 0) return AppendVerdict::Append;
-    return AppendVerdict::RestartSingle;
-  }
-  if (status != 206) return AppendVerdict::Reject;
-  ContentRange cr = ParseContentRange(content_range);
-  if (!cr.valid) return AppendVerdict::Reject;
-  if (cr.first != expected_from) return AppendVerdict::Reject;
-  if (segment_end >= 0 && cr.last > segment_end) return AppendVerdict::Reject;
-  return AppendVerdict::Append;
+  AppendContext c;
+  c.status = status; c.content_range = content_range;
+  c.expected_from = expected_from; c.segment_end = segment_end;
+  c.require_validators = false;
+  AppendVerdict v = ValidateAppendEx(c).verdict;
+  return v == AppendVerdict::CompleteAlready ? AppendVerdict::Reject : v;
 }
 
 // Validators persisted in the manifest and sent as If-Range on resume.
@@ -597,11 +745,17 @@ inline std::string StreamAssemble(const std::vector<std::string>& parts,
         std::streamsize got = in.gcount();
         if (got > 0) {
           out.write(chunk.data(), got);
+          if (!out) { std::remove(tmp.c_str()); return ""; }
           sha.Update(chunk.data(), (size_t)got);
           total += got;
           taken += got;
         }
       }
+      if (limit >= 0 && taken != limit) {
+        std::remove(tmp.c_str());
+        return "";
+      }
+      if (total > kMaxDownloadBytes) { std::remove(tmp.c_str()); return ""; }
     }
     out.flush();
     if (!out) { std::remove(tmp.c_str()); return ""; }
@@ -646,10 +800,6 @@ inline std::string StreamSha256File(const std::string& path,
 // ------------------------------------------------------------------
 // Magic-byte safety: real signature vs claimed extension/MIME.
 // ------------------------------------------------------------------
-inline std::string LowerAscii(std::string s) {
-  for (auto& c : s) c = (char)tolower((unsigned char)c);
-  return s;
-}
 inline std::string ExtOfName(const std::string& name) {
   std::string n = LowerAscii(name);
   auto q = n.find_first_of("?#");
