@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 #include "filterlist.h"
+#include "../core/security/security_core.h"
 
 namespace mewpaw {
 
@@ -127,6 +128,29 @@ inline bool IsPrivateHost(const std::string& raw_host) {
 }
 inline bool UrlHostIsPrivate(const std::string& url) {
   return IsPrivateHost(UrlRealHost(url));
+}
+
+// D6 phase 1: union of both local-spelling judges. IsLocalHostExact
+// knows intranet suffixes/single-label names; IsPrivateHost parses
+// numeric IPv4 forms (2130706433, 0x7f000001, 0177.0.0.1) the exact
+// judge refuses. Neither sees DNS answers: a public-looking name
+// resolving privately (rebinding) is the documented residual,
+// mitigated by Chromium Private Network Access, not closed here.
+inline bool HostIsLocalSpelling(const std::string& h) {
+  return sec::IsLocalHostExact(h) || IsPrivateHost(h);
+}
+// A public initiator may not reach a local-spelling target. No
+// same-site exemption (app.example.com probing nas.example.com is
+// still judged by spelling; that name is public-spelling, so the
+// resolved-private case remains the phase-2 residual). Empty
+// initiator (typed/bookmark/file:// start page) and local
+// initiators (LAN/dev pages) are allowed: user intent wins.
+inline bool PrivateNetworkBlocked(const std::string& initiator_host,
+                                  const std::string& target_url) {
+  std::string target = UrlRealHost(target_url);
+  if (target.empty() || initiator_host.empty()) return false;
+  if (HostIsLocalSpelling(initiator_host)) return false;
+  return HostIsLocalSpelling(target);
 }
 
 // DOM-resolved consequential check: judged on what the element

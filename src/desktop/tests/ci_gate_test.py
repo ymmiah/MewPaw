@@ -135,5 +135,19 @@ for wf in ["linux-build", "macos-build", "windows-build"]:
           f"{wf} stages settings page + locales")
 check(all(x in cmake for x in ["settings.html","settings.js","settings.css","i18n.js","locales"]),
       "CMake copies settings page, i18n.js and locales")
+# Cluster B gates (D4/D7/D6/D12): no shared private/background jar,
+# no page-supplied proceed target, frame + redirect checks wired.
+check("IsolatedContext" not in main and "g_isolated_ctx" not in main,
+      "D12 no generic shared isolated context remains")
+check(main.count("PrivateContext()") >= 3 and
+      "BackgroundContext()" in main and "MaybeResetPrivateContext" in main,
+      "D12 private/background contexts split + private reset wired")
+check("g_phish_allowed" not in main and "PhishPendingStore" in main
+      and "token=" in _inter and "proceed?url=" not in _inter
+      and "proceed?url=" not in main,
+      "D4 proceed uses native single-use token, never page url=")
+check("phishing-frame-block" in main and "OnResourceRedirect" in main
+      and "PrivateNetworkBlocked" in main,
+      "D7/D6 frame verdict + redirect/private-network backstop wired")
 print(f"\nci_gate: {len(fails)} failures")
 sys.exit(1 if fails else 0)
