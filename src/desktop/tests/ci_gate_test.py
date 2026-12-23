@@ -135,19 +135,30 @@ for wf in ["linux-build", "macos-build", "windows-build"]:
           f"{wf} stages settings page + locales")
 check(all(x in cmake for x in ["settings.html","settings.js","settings.css","i18n.js","locales"]),
       "CMake copies settings page, i18n.js and locales")
-# Cluster B gates (D4/D7/D6/D12): no shared private/background jar,
+# Phishing/private-context gates: no shared private/background jar,
 # no page-supplied proceed target, frame + redirect checks wired.
 check("IsolatedContext" not in main and "g_isolated_ctx" not in main,
-      "D12 no generic shared isolated context remains")
+      "no generic shared isolated context remains")
 check(main.count("PrivateContext()") >= 3 and
       "BackgroundContext()" in main and "MaybeResetPrivateContext" in main,
-      "D12 private/background contexts split + private reset wired")
+      "private/background contexts split + private reset wired")
 check("g_phish_allowed" not in main and "PhishPendingStore" in main
       and "token=" in _inter and "proceed?url=" not in _inter
       and "proceed?url=" not in main,
-      "D4 proceed uses native single-use token, never page url=")
+      "proceed uses native single-use token, never page url=")
 check("phishing-frame-block" in main and "OnResourceRedirect" in main
       and "PrivateNetworkBlocked" in main,
-      "D7/D6 frame verdict + redirect/private-network backstop wired")
+      "Frame verdict + redirect/private-network backstop wired")
+# Document/backup gates — string checks only; real proof is the
+# C++ hostile-header tests + headless doc/backup runs.
+_zip = ui_js[ui_js.find("async function zipText"):ui_js.find("function xmlText")]
+check("DOC_MAX_ENTRY" in ui_js and "DOC_MAX_FILE" in ui_js,
+      "doc preview size caps present")
+check("getReader()" in _zip and "arrayBuffer()" not in _zip,
+      "zipText streams with cap, no unbounded arrayBuffer")
+check("backupPwCsv" in ui_html and "backupPlain" in ui_js,
+      "passwords.csv explicit opt-in checkbox wired")
+check("bool pw = g_vault.unlocked" not in main,
+      "unlocked alone never implies passwords.csv")
 print(f"\nci_gate: {len(fails)} failures")
 sys.exit(1 if fails else 0)

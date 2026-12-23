@@ -112,6 +112,36 @@ int main() {
   Library h;
   CHECK(!SyncOpen(hostile, "correct horse battery", &h, &why),
         "hostile kdf refused");
+  // D11: hostile sync headers refused before decode/KDF.
+  auto with_line = [](std::string b, int idx,
+                      const std::string& val) {
+    size_t p = 0;
+    for (int i = 0; i < idx; i++) p = b.find('\n', p) + 1;
+    size_t e = b.find('\n', p);
+    return b.replace(p, e - p, val);
+  };
+  Library x;
+  CHECK(!SyncOpen(with_line(blob, 2, "10"),
+                  "correct horse battery", &x, &why),
+        "sync ops=10 refused");
+  CHECK(!SyncOpen(with_line(blob, 3, "1073741824"),
+                  "correct horse battery", &x, &why),
+        "sync mem=1GiB refused");
+  CHECK(!SyncOpen(with_line(blob, 2, "3abc"),
+                  "correct horse battery", &x, &why),
+        "sync ops junk refused");
+  CHECK(!SyncOpen(with_line(blob, 3, "-1"),
+                  "correct horse battery", &x, &why),
+        "sync mem sign refused");
+  CHECK(!SyncOpen(with_line(blob, 5,
+                            std::string(70 * 1024 * 1024, 'A')),
+                  "correct horse battery", &x, &why),
+        "sync oversize ct refused");
+  CHECK(!SyncOpen(blob + "extra\n", "correct horse battery", &x, &why),
+        "sync extra line refused");
+  CHECK(!SyncOpen(blob + std::string(65 * 1024 * 1024, 'x'),
+                  "correct horse battery", &x, &why),
+        "sync oversize blob refused");
 
   printf("library tests: %d passed, %d failed\n", passed, failed);
   return failed ? 1 : 0;

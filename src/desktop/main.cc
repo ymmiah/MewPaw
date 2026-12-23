@@ -636,6 +636,22 @@ static std::string ReadFile(const std::string& path) {
   return std::string((std::istreambuf_iterator<char>(f)),
                      std::istreambuf_iterator<char>());
 }
+// Bounded read for unauthenticated import files (vault/sync):
+// refuse oversize before allocating. Header caps in vault.h /
+// sync.h are the primary guard; this stops the read itself.
+static std::string ReadFileCapped(const std::string& path,
+                                  size_t max_bytes, bool* too_big) {
+  *too_big = false;
+  std::error_code ec;
+  auto sz = std::filesystem::file_size(path, ec);
+  if (!ec && sz > max_bytes) { *too_big = true; return ""; }
+  std::ifstream f(path, std::ios::binary);
+  std::string data(max_bytes + 1, '\0');
+  f.read(data.data(), (std::streamsize)data.size());
+  data.resize((size_t)f.gcount());
+  if (data.size() > max_bytes) { *too_big = true; return ""; }
+  return data;
+}
 // Write a private file: 0600 on POSIX. Windows relies on the user
 // profile ACL (labelled residual in docs/SIGNING.md).
 static bool WritePrivateFile(const std::string& path, const std::string& data,
@@ -2517,8 +2533,12 @@ static void VaultAction(const std::string& action, const std::string& arg) {
       printf("VAULT created\n"); fflush(stdout);
     } else g_vault_msg = why;
   } else if (action == "vault-unlock" && !f.empty()) {
+    bool too_big = false;
+    std::string vault_blob =
+        ReadFileCapped(VaultPath(), mewpaw::kMaxVaultBlob, &too_big);
     if (VaultUnlockBlocked(&why)) { g_vault_msg = why; }
-    else if (g_vault.Unlock(f[0], ReadFile(VaultPath()), &why)) {
+    else if (too_big) { g_vault_msg = "Vault file is too large - refused."; }
+    else if (g_vault.Unlock(f[0], vault_blob, &why)) {
       VaultUnlockedNow();
       g_vault_msg = "Vault unlocked: " +
           std::to_string(g_vault.entries.size()) + " entr(ies).";
@@ -2554,8 +2574,12 @@ static void VaultAction(const std::string& action, const std::string& arg) {
         " (still needs your vault password to open).";
     printf("VAULT exported %s\n", path.c_str()); fflush(stdout);
   } else if (action == "vault-import" && !f.empty()) {
-    std::string blob = ReadFile(UserDataDir() + "/vault-backup.mewpawvault");
+    bool too_big = false;
+    std::string blob = ReadFileCapped(
+        UserDataDir() + "/vault-backup.mewpawvault",
+        mewpaw::kMaxVaultBlob, &too_big);
     mewpaw::Vault probe;
+    if (too_big) { g_vault_msg = "Import refused: vault backup is too large."; return; }
     if (blob.empty()) { g_vault_msg = "No vault-backup.mewpawvault found to import."; return; }
     if (VaultUnlockBlocked(&why)) { g_vault_msg = why; return; }
     if (!probe.Unlock(f[0], blob, &why)) {
@@ -4660,7 +4684,9 @@ static bool ExportBackupTo(const std::string& dest, bool encrypted,
   mewpaw::BackupOptions opt;
   opt.include_passwords = include_passwords;
   opt.settings_json = SettingsJson();
-  opt.vault_blob = ReadFile(UserDataDir() + "/vault.mewpawvault");
+  bool vault_too_big = false;
+  opt.vault_blob = ReadFileCapped(UserDataDir() + "/vault.mewpawvault",
+                                  mewpaw::kMaxVaultBlob, &vault_too_big);
   auto files = mewpaw::BuildBackup(g_library, entries, opt);
   if (encrypted) {
     std::string blob;
@@ -4675,6 +4701,7 @@ static bool ExportBackupTo(const std::string& dest, bool encrypted,
     return true;
   }
   EnsureDir(dest);
+  if (!include_passwords) remove((dest + "/passwords.csv").c_str());
   for (auto& kv : files)
     if (!WritePrivateFile(dest + "/" + kv.first, kv.second)) {
       *why = "Could not write " + kv.first; return false;
@@ -4706,20 +4733,28 @@ static void UninstallAction(const std::string& action,
       g_pin_msg = "Uninstall PIN off (the default).";
     }
   } else if (action == "backup-export") {
-    // f[0]=plain|encrypted f[1]=passphrase (encrypted only)
+    // f[0]=plain|encrypted f[1]=passphrase f[2]="pwcsv" only on
+    // explicit per-export opt-in (D9). Unlocked alone never
+    // implies plaintext CSV consent.
     bool enc = !f.empty() && f[0] == "encrypted";
     std::string dest = UserDataDir() + "/exports/MewPaw-backup";
-    bool pw = g_vault.unlocked;
+    bool want_pw = f.size() > 2 && f[2] == "pwcsv";
+    bool pw = want_pw && g_vault.unlocked;
     if (ExportBackupTo(dest, enc, f.size() > 1 ? f[1] : "",
                        g_vault.entries, pw, &why)) {
       g_pin_msg = enc
-          ? "Encrypted backup written to exports/MewPaw-backup.mewpawbackup."
+          ? "Encrypted backup written to exports/MewPaw-backup.mewpawbackup." +
+            std::string(pw ? " It contains passwords.csv inside the encryption."
+                    : want_pw ? " No passwords.csv: vault is locked."
+                              : " No passwords.csv (box not ticked).")
           : "Backup written to exports/MewPaw-backup/ - bookmarks.html "
             "imports into any Chromium browser" +
             std::string(pw ? "; passwords.csv is PLAIN TEXT, import "
                              "then delete it." :
-                             "; vault locked, so no passwords.csv "
-                             "(encrypted vault copy included).");
+                        want_pw ? "; no passwords.csv: vault is locked "
+                                  "(encrypted vault copy included)."
+                                : "; no passwords.csv (box not ticked; "
+                                  "encrypted vault copy included).");
       PlaySoundFile("mewpaw-update-ready.wav");
     } else g_pin_msg = why;
   }
@@ -4750,8 +4785,12 @@ static int UninstallPrepare(const std::string& cfg_path) {
   if (!lib.empty()) g_library.Parse(lib);
   std::vector<mewpaw::VaultEntry> entries;
   bool include_pw = false;
-  std::string vault_blob = ReadFile(UserDataDir() + "/vault.mewpawvault");
-  if (!cfg["vault_password"].empty() && !vault_blob.empty()) {
+  bool vault_too_big = false;
+  std::string vault_blob = ReadFileCapped(
+      UserDataDir() + "/vault.mewpawvault", mewpaw::kMaxVaultBlob,
+      &vault_too_big);
+  if (cfg["include_passwords"] == "1" &&
+      !cfg["vault_password"].empty() && !vault_blob.empty()) {
     mewpaw::Vault v; std::string why;
     if (v.Unlock(cfg["vault_password"], vault_blob, &why)) {
       entries = v.entries; include_pw = true; v.Lock();
@@ -5065,9 +5104,13 @@ static void LibraryAction(const std::string& action,
       PlaySoundFile("mewpaw-update-ready.wav");
     } else g_sync_msg = why;
   } else if (action == "sync-import" && !f.empty()) {
-    std::string blob = ReadFile(UserDataDir() + "/exports/mewpaw-sync.txt");
+    bool too_big = false;
+    std::string blob = ReadFileCapped(
+        UserDataDir() + "/exports/mewpaw-sync.txt",
+        mewpaw::kMaxSyncBlob, &too_big);
     mewpaw::Library other; std::string why;
-    if (blob.empty()) g_sync_msg = "No exports/mewpaw-sync.txt found.";
+    if (too_big) g_sync_msg = "Sync file is too large - refused.";
+    else if (blob.empty()) g_sync_msg = "No exports/mewpaw-sync.txt found.";
     else if (!mewpaw::SyncOpen(blob, f[0], &other, &why)) g_sync_msg = why;
     else {
       int changed = g_library.MergeFrom(other);

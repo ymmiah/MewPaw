@@ -29,6 +29,7 @@ DEST="$HOME/Desktop/MewPaw-backup"
 {
   echo "backup=$BACKUP"; echo "encrypted=$ENC"; echo "dest=$DEST"
   echo "pin=$PIN"; echo "passphrase=$PASS"; echo "vault_password=$VAULTPW"
+  [ -n "$VAULTPW" ] && echo "include_passwords=1"
 } > "$CFG"
 if [ -x "$BIN" ]; then
   "$BIN" --uninstall-prepare="$CFG"; RC=$?

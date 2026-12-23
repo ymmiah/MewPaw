@@ -135,6 +135,9 @@ Function un.BackupPageLeave
   FileWrite $1 "dest=$DESKTOP\MewPaw-backup$\n"
   FileWrite $1 "pin=$UnPin$\npassphrase=$UnPass$\n"
   FileWrite $1 "vault_password=$UnVaultPw$\n"
+  ${If} $UnVaultPw != ""
+    FileWrite $1 "include_passwords=1$\n"
+  ${EndIf}
   FileClose $1
   ExecWait '"$INSTDIR\mewpaw.exe" --uninstall-prepare="$0"' $2
   Delete $0

@@ -199,7 +199,9 @@ function renderContainers(s){
 function libBookmark(){send('lib-bookmark-toggle|'+enc(document.getElementById('libFolder').value||'Bookmarks'))}
 function pinSet(){send('pin-set|'+enc(document.getElementById('pinCurrent').value)+'|'+enc(document.getElementById('pinNew').value));document.getElementById('pinCurrent').value='';document.getElementById('pinNew').value=''}
 function pinRemove(){send('pin-remove|'+enc(document.getElementById('pinCurrent').value));document.getElementById('pinCurrent').value=''}
-function backupEnc(){send('backup-export|encrypted|'+enc(document.getElementById('backupPass').value));document.getElementById('backupPass').value=''}
+function backupPw(){return document.getElementById('backupPwCsv').checked?'|pwcsv':''}
+function backupPlain(){send('backup-export|plain|'+enc('')+backupPw());document.getElementById('backupPwCsv').checked=false}
+function backupEnc(){send('backup-export|encrypted|'+enc(document.getElementById('backupPass').value)+backupPw());document.getElementById('backupPass').value='';document.getElementById('backupPwCsv').checked=false}
 function syncSend(a){send(a+'|'+enc(document.getElementById('syncPass').value));document.getElementById('syncPass').value=''}
 
 function extInstall(){const v=document.getElementById('extPath').value.trim();if(v)send('ext-install|'+enc(v))}
@@ -413,7 +415,7 @@ document.addEventListener('click',e=>{
  const el=e.target.closest('[data-call],[data-send],[data-copy],[data-mirror],[data-fresh],[data-cap],[data-sug],[data-bm-move],[data-perm-min],[data-proxy-save],[data-lock-set],[data-lock-unlock]');
  if(!el)return;
  if(el.dataset.stop)e.stopPropagation();
- if(el.dataset.call!==undefined){const f={vaultSend,syncSend,reportSend,vaultMain,vaultAdd,libBookmark,contAdd,extInstall,searchToggleSuggest,searchToggleMyweb,searchCustomSave,pinSet,pinRemove,backupEnc,reportCopy,videoToggle:()=>send(window._videoPopup?'video-off-global':'video-on')}[el.dataset.call];if(f)f(el.dataset.arg);return;}
+ if(el.dataset.call!==undefined){const f={vaultSend,syncSend,reportSend,vaultMain,vaultAdd,libBookmark,contAdd,extInstall,searchToggleSuggest,searchToggleMyweb,searchCustomSave,pinSet,pinRemove,backupPlain,backupEnc,reportCopy,videoToggle:()=>send(window._videoPopup?'video-off-global':'video-on')}[el.dataset.call];if(f)f(el.dataset.arg);return;}
  if(el.dataset.send!==undefined){send(el.dataset.send);return;}
  if(el.dataset.copy!==undefined){copyText(el.dataset.copy,el.dataset.copyLabel||'Text',el);return;}
  if(el.dataset.mirror!==undefined){dlMirror(el.dataset.mirror);return;}
@@ -525,20 +527,37 @@ function renderDoc(d){window._doc=d;const m=document.getElementById('docMsg');if
  const ps=document.getElementById('printSummary');if(ps)ps.textContent=d.printSummary||'';
  const th=document.getElementById('pageThumbs');if(th&&th.childElementCount!==(d.pages||1)){
   th.innerHTML='';for(let i=1;i<=(d.pages||1);i++){const b=document.createElement('button');b.textContent='Page '+i;b.dataset.pageThumb=i;b.setAttribute('aria-pressed','true');th.appendChild(b)}}}
-async function zipText(buf,part){const v=new DataView(buf);let e=-1;
- for(let i=buf.byteLength-22;i>=0;i--){if(v.getUint32(i,true)===0x06054b50){e=i;break}}
+const DOC_MAX_FILE=32*1024*1024,DOC_MAX_ENTRY=16*1024*1024;
+async function zipText(buf,part){
+ if(buf.byteLength>DOC_MAX_FILE)throw new Error('document too large to preview (32 MB limit)');
+ const v=new DataView(buf);let e=-1;
+ for(let i=buf.byteLength-22,lo=Math.max(0,buf.byteLength-22-65536);i>=lo;i--){if(v.getUint32(i,true)===0x06054b50){e=i;break}}
  if(e<0)throw new Error('bad zip');let off=v.getUint32(e+16,true);const dec=new TextDecoder();
- while(off+46<=buf.byteLength&&v.getUint32(off,true)===0x02014b50){
-  const method=v.getUint16(off+10,true),size=v.getUint32(off+20,true),nl=v.getUint16(off+28,true),el=v.getUint16(off+30,true),cl=v.getUint16(off+32,true),lo=v.getUint32(off+42,true);
+ for(let n=0;n<4096&&off+46<=buf.byteLength&&v.getUint32(off,true)===0x02014b50;n++){
+  const method=v.getUint16(off+10,true),size=v.getUint32(off+20,true),usize=v.getUint32(off+24,true),nl=v.getUint16(off+28,true),el=v.getUint16(off+30,true),cl=v.getUint16(off+32,true),lo=v.getUint32(off+42,true);
+  if(off+46+nl>buf.byteLength)throw new Error('bad zip');
   const name=dec.decode(new Uint8Array(buf,off+46,nl));
   if(name===part||(part.includes('slide')&&/^ppt\/slides\/slide\d+\.xml$/.test(name))){
-   const lnl=v.getUint16(lo+26,true),lel=v.getUint16(lo+28,true);const data=new Uint8Array(buf,lo+30+lnl+lel,size);
+   if(method!==0&&method!==8)throw new Error('unsupported zip compression');
+   if(size>DOC_MAX_ENTRY||usize>DOC_MAX_ENTRY)throw new Error('document part too large to preview (16 MB limit)');
+   if(lo+30>buf.byteLength)throw new Error('bad zip');
+   const lnl=v.getUint16(lo+26,true),lel=v.getUint16(lo+28,true),start=lo+30+lnl+lel;
+   if(start>buf.byteLength||size>buf.byteLength-start)throw new Error('bad zip');
+   const data=new Uint8Array(buf,start,size);
    if(method===0)return dec.decode(data);
-   const ds=new DecompressionStream('deflate-raw');const out=await new Response(new Blob([data]).stream().pipeThrough(ds)).arrayBuffer();return dec.decode(out)}
+   const reader=new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw')).getReader();
+   const chunks=[];let total=0;
+   for(;;){const{done,value}=await reader.read();if(done)break;
+    total+=value.byteLength;
+    if(total>DOC_MAX_ENTRY){await reader.cancel();throw new Error('document part too large to preview (16 MB limit)')}
+    chunks.push(value)}
+   const out=new Uint8Array(total);let p=0;for(const c of chunks){out.set(c,p);p+=c.byteLength}
+   return dec.decode(out)}
   off+=46+nl+el+cl}
  throw new Error('part missing')}
 function xmlText(x){const d=new DOMParser().parseFromString(x,'text/xml');return [...d.querySelectorAll('t')].map(e=>e.textContent).join(' ')}
 document.getElementById('docFile')?.addEventListener('change',async e=>{const f=e.target.files[0];if(!f)return;
+ if(f.size>DOC_MAX_FILE){document.getElementById('docText').value='This document is too large to preview locally (32 MB limit).';return}
  const ext=f.name.split('.').pop().toLowerCase();let text='';
  try{ if(ext==='txt'||ext==='md')text=await f.text();
   else if(ext==='pdf'){text='PDF opened in tab for native viewing, highlight, notes, form fill and page tools.';send('doc-file|'+f.name)}
