@@ -1,3 +1,5 @@
+# Desktop shell UI regression tests, including slide-over panel nesting:
+# every CSS-whitelisted panel must stay a direct slide-over child.
 import pathlib
 import re
 import sys
