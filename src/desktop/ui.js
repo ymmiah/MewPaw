@@ -604,8 +604,8 @@ const _shortcuts=[['New tab','Ctrl+T'],['Close tab','Ctrl+W'],['Reopen closed ta
 const _sg=document.getElementById('shortcutGrid');if(_sg)_sg.innerHTML=_shortcuts.map(x=>`<span>${x[0]}</span><kbd>${x[1]}</kbd>`).join('');
 function shellHeight(h){send('shell-height|'+h)}
 function topShellHeight(){const findOn=document.getElementById('findBar')?.classList.contains('on');const toastOn=document.getElementById('shellToast')?.classList.contains('on');return 92+(findOn?52:0)+(toastOn?24:0)}
-function closeOverlays(){document.getElementById('appMenu')?.classList.remove('open');document.getElementById('shieldPopover')?.classList.remove('open');document.getElementById('appMenuBtn')?.setAttribute('aria-expanded','false');if(panel==='top')shellHeight(topShellHeight())}
-function openOverlay(id,h){const el=document.getElementById(id);const was=el.classList.contains('open');closeOverlays();if(!was){el.classList.add('open');if(panel==='top')shellHeight(h);const f=el.querySelector('.menuItem:not([disabled]),button');if(f)f.focus()}}
+function closeOverlays(){document.getElementById('appMenu')?.classList.remove('open');document.getElementById('shieldPopover')?.classList.remove('open');document.getElementById('appMenuBtn')?.setAttribute('aria-expanded','false');window.scrollTo(0,0);if(panel==='top')shellHeight(topShellHeight())}
+function openOverlay(id,h){const el=document.getElementById(id);const was=el.classList.contains('open');closeOverlays();if(!was){el.classList.add('open');if(panel==='top')shellHeight(h);const f=el.querySelector('.menuItem:not([disabled]),button');window.scrollTo(0,0);if(f)f.focus({preventScroll:true})}}
 document.getElementById('appMenuBtn')?.addEventListener('click',()=>{openOverlay('appMenu',640);document.getElementById('appMenuBtn').setAttribute('aria-expanded',document.getElementById('appMenu').classList.contains('open'))});
 document.getElementById('shieldPill')?.addEventListener('click',()=>openOverlay('shieldPopover',560));
 document.addEventListener('keydown',e=>{
@@ -613,7 +613,7 @@ document.addEventListener('keydown',e=>{
  if(e.key==='Escape'){if(document.getElementById('findBar')?.classList.contains('on')){closeFindBar();return}closeOverlays();return}
  if(menu&&menu.classList.contains('open')&&(e.key==='ArrowDown'||e.key==='ArrowUp')){
   e.preventDefault();const items=[...menu.querySelectorAll('.menuItem:not([disabled])')];
-  let i=items.indexOf(document.activeElement);i=e.key==='ArrowDown'?(i+1)%items.length:(i-1+items.length)%items.length;items[i].focus();}
+  let i=items.indexOf(document.activeElement);i=e.key==='ArrowDown'?(i+1)%items.length:(i-1+items.length)%items.length;items[i].focus({preventScroll:true});}
 });
 document.addEventListener('click',e=>{
  const ma=e.target.closest('[data-menu-action]');
