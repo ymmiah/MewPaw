@@ -165,15 +165,26 @@ class MainActivity : Activity() {
         if (Build.VERSION.SDK_INT >= 33) {
             registerReceiver(quarantineReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
         } else {
-            registerReceiver(quarantineReceiver, filter)
+            registerReceiver(quarantineReceiver, filter,
+                DownloadService.PERMISSION_QUARANTINE, null)
         }
     }
 
     private val quarantineReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            val path = intent?.getStringExtra(DownloadService.EXTRA_PATH) ?: return
+            val ctx = context ?: return
+            val id = intent?.getStringExtra(DownloadService.EXTRA_ID) ?: return
+            val path = intent.getStringExtra(DownloadService.EXTRA_PATH) ?: return
+            // Only the file the service itself recorded for this id, and
+            // only directly inside quarantine — never an arbitrary path.
+            val stored = ctx.getSharedPreferences("downloads", Context.MODE_PRIVATE)
+                .getString("quarantine:$id", null) ?: return
             val file = File(path)
-            if (file.exists()) showQuarantineVerdict(file)
+            if (file.isFile &&
+                DownloadGuard.isDirectChildOf(File(ctx.filesDir, "quarantine"), file) &&
+                file.canonicalPath == File(stored).canonicalPath) {
+                showQuarantineVerdict(file)
+            }
         }
     }
 
@@ -2257,6 +2268,11 @@ class MainActivity : Activity() {
     }
 
     private fun showQuarantineVerdict(file: File) {
+        if (!file.isFile ||
+            !DownloadGuard.isDirectChildOf(File(filesDir, "quarantine"), file)) {
+            toast("Refused: not a quarantined download")
+            return
+        }
         thread {
             try {
                 val digest = MessageDigest.getInstance("SHA-256")
