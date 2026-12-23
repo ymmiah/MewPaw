@@ -121,6 +121,34 @@ int main(int argc, char** argv) {
                             {80, 99, 0, dl::SegState::Idle, 0}}) == 80);
   }
 
+  // --- D17: bounded byte queue, FIFO control jobs still run ---
+  {
+    DiskWorker disk;
+    // Block the worker so queued bytes accumulate deterministically.
+    std::mutex gate_mu;
+    std::condition_variable gate_cv;
+    bool open_gate = false;
+    disk.Post([&] {
+      std::unique_lock<std::mutex> lk(gate_mu);
+      gate_cv.wait(lk, [&] { return open_gate; });
+    });
+    int64_t chunk = DiskWorker::kMaxQueuedBytes / 2;
+    CHECK(disk.PostBytes(chunk, [] {}));
+    CHECK(disk.PostBytes(chunk, [] {}));
+    CHECK(!disk.PostBytes(1, [] {}));  // full: caller writes inline
+    CHECK(disk.QueuedBytes() == DiskWorker::kMaxQueuedBytes);
+    bool control_ran = false;
+    disk.Post([&] { control_ran = true; });
+    {
+      std::lock_guard<std::mutex> lk(gate_mu);
+      open_gate = true;
+    }
+    gate_cv.notify_one();
+    disk.Drain();
+    CHECK(control_ran);
+    CHECK(disk.QueuedBytes() == 0);
+  }
+
   printf("paw14_test: %d checks, %d failures\n", checks, fails);
   return fails ? 1 : 0;
 }

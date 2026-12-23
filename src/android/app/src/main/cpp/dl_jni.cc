@@ -6,17 +6,44 @@
 
 using namespace mewpaw::dl;
 
+namespace {
+std::string JStr(JNIEnv* env, jstring s) {
+  if (!s) return "";
+  const char* c = env->GetStringUTFChars(s, nullptr);
+  std::string out = c ? c : "";
+  if (c) env->ReleaseStringUTFChars(s, c);
+  return out;
+}
+}  // namespace
+
 extern "C" {
-// 0=append 1=restart-single 2=reject 3=expired-link
-JNIEXPORT jint JNICALL
-Java_com_mewlith_mewpaw_DlCore_nativeValidateAppend(
+// {verdict, promised, resp_total, permanent}
+// verdict: 0=append 1=restart-single 2=reject 3=expired 4=complete
+JNIEXPORT jlongArray JNICALL
+Java_com_mewlith_mewpaw_DlCore_nativeValidateAppendEx(
     JNIEnv* env, jobject, jint status, jstring content_range,
-    jlong expected_from, jlong segment_end) {
-  const char* cr = content_range
-      ? env->GetStringUTFChars(content_range, nullptr) : "";
-  auto v = ValidateAppend(status, cr ? cr : "", expected_from, segment_end);
-  if (content_range && cr) env->ReleaseStringUTFChars(content_range, cr);
-  return (jint)v;
+    jlong expected_from, jlong segment_end, jlong saved_total,
+    jstring saved_etag, jstring saved_lm, jstring resp_etag,
+    jstring resp_lm, jlong content_length, jboolean content_encoded) {
+  AppendContext c;
+  c.status = status;
+  c.content_range = JStr(env, content_range);
+  c.expected_from = expected_from;
+  c.segment_end = segment_end;
+  c.saved_total = saved_total;
+  c.saved_etag = JStr(env, saved_etag);
+  c.saved_last_modified = JStr(env, saved_lm);
+  c.resp_etag = JStr(env, resp_etag);
+  c.resp_last_modified = JStr(env, resp_lm);
+  c.content_length = content_length;
+  c.content_encoded = content_encoded == JNI_TRUE;
+  AppendResult r = ValidateAppendEx(c);
+  jlongArray out = env->NewLongArray(4);
+  if (!out) return nullptr;
+  jlong vals[4] = {(jlong)r.verdict, (jlong)r.promised,
+                   (jlong)r.resp_total, r.permanent ? 1 : 0};
+  env->SetLongArrayRegion(out, 0, 4, vals);
+  return out;
 }
 JNIEXPORT jlong JNICALL
 Java_com_mewlith_mewpaw_DlCore_nativeReconcileDone(

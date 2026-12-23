@@ -16,7 +16,11 @@ object DownloadStore {
         val cookie: String = "",
         val done: Long = 0,
         val etag: String = "",
-        val status: String = "queued"
+        val status: String = "queued",
+        val total: Long = -1,
+        val lastModified: String = "",
+        val attempts: Int = 0,
+        val permanent: Boolean = false
     )
 
     fun newId(): String = "dl-" + UUID.randomUUID().toString().replace("-", "").take(12)
@@ -30,6 +34,10 @@ object DownloadStore {
             .put("done", rec.done)
             .put("etag", rec.etag)
             .put("status", rec.status)
+            .put("total", rec.total)
+            .put("lastModified", rec.lastModified)
+            .put("attempts", rec.attempts)
+            .put("permanent", rec.permanent)
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit().putString("item:${rec.id}", json.toString()).apply()
         val ids = ids(context).toMutableSet()
@@ -50,7 +58,11 @@ object DownloadStore {
                 cookie = o.optString("cookie"),
                 done = o.optLong("done", 0),
                 etag = o.optString("etag"),
-                status = o.optString("status", "queued")
+                status = o.optString("status", "queued"),
+                total = o.optLong("total", -1),
+                lastModified = o.optString("lastModified"),
+                attempts = o.optInt("attempts", 0),
+                permanent = o.optBoolean("permanent", false)
             )
         } catch (_: Exception) {
             null
@@ -64,9 +76,22 @@ object DownloadStore {
     fun all(context: Context): List<Record> =
         ids(context).mapNotNull { load(context, it) }
 
-    fun updateProgress(context: Context, id: String, done: Long, etag: String, status: String) {
+    fun updateProgress(context: Context, id: String, done: Long, etag: String,
+                       status: String, total: Long? = null,
+                       lastModified: String? = null,
+                       permanent: Boolean? = null,
+                       attempts: Int? = null) {
         val cur = load(context, id) ?: return
-        save(context, cur.copy(done = done, etag = if (etag.isNotEmpty()) etag else cur.etag, status = status))
+        save(context, cur.copy(
+            done = done,
+            // Callers pass the working record's validators exactly;
+            // empty means cleared (fresh entity), not "keep old".
+            etag = etag,
+            status = status,
+            total = total ?: cur.total,
+            lastModified = lastModified ?: cur.lastModified,
+            permanent = permanent ?: cur.permanent,
+            attempts = attempts ?: cur.attempts))
     }
 
     fun remove(context: Context, id: String) {
