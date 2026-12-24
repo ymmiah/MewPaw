@@ -6,6 +6,7 @@ on:
   pull_request:
     paths: ["src/ios/**", "src/core/**", "src/desktop/locales/**", "src/design/**", ".github/workflows/ios-build.yml"]
   push:
+    branches: [main]
     paths: ["src/ios/**", "src/core/**", "src/desktop/locales/**", "src/design/**", ".github/workflows/ios-build.yml"]
   workflow_dispatch:
 jobs:

@@ -6,6 +6,7 @@ on:
   workflow_call:
   workflow_dispatch:
   push:
+    branches: [main]
     paths:
       - "src/desktop/**"
       - "src/core/downloader/**"

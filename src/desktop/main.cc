@@ -5681,7 +5681,9 @@ class ShellHandler : public CefMessageRouterBrowserSide::Handler {
     } else if (action == "shell-height") {
       int h = atoi(arg.c_str());
       g_top_height = h < 92 ? 92 : h > 720 ? 720 : h;
-      if (g_window) g_window->Layout();
+      // Preferred size changed: invalidate first or Layout() can keep
+      // the old 92px shell height and clip the overlay popover.
+      if (g_window) { g_window->InvalidateLayout(); g_window->Layout(); }
     } else if (action == "quit") {
       if (g_window) g_window->Close(); else CefQuitMessageLoop();
     } else if (action == "clear-site-data") {

@@ -5,6 +5,7 @@ permissions:
 on:
   workflow_dispatch:
   push:
+    branches: [main]
     paths:
       - "packaging/windows-msix/**"
       - ".github/workflows/windows-msix.yml"
