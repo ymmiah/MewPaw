@@ -69,10 +69,10 @@ jobs:
           # Single .msix, not a bundle: later submissions stay free to
           # ship a single package. Unsigned is correct for Partner
           # Center; the Store re-signs after certification.
-          & $makeappx.FullName pack /d stage /p dist/MewPaw-0.2.1-Windows-x64.msix /o
+          & $makeappx.FullName pack /d stage /p dist/MewPaw-0.2.2-Windows-x64.msix /o
           if ($LASTEXITCODE -ne 0) { throw "makeappx pack failed ($LASTEXITCODE)" }
-          $hash = (Get-FileHash dist/MewPaw-0.2.1-Windows-x64.msix -Algorithm SHA256).Hash.ToLower()
-          "$hash  MewPaw-0.2.1-Windows-x64.msix" | Set-Content dist/SHA256SUMS.txt
+          $hash = (Get-FileHash dist/MewPaw-0.2.2-Windows-x64.msix -Algorithm SHA256).Hash.ToLower()
+          "$hash  MewPaw-0.2.2-Windows-x64.msix" | Set-Content dist/SHA256SUMS.txt
           Get-ChildItem dist | ForEach-Object { Write-Host "$($_.Name) $($_.Length)" }
 
       # Packaged smoke: sign a throwaway copy with a self-signed cert
@@ -93,7 +93,7 @@ jobs:
           Export-PfxCertificate -Cert $cert -FilePath test-cert.pfx -Password $pw | Out-Null
           Import-PfxCertificate -FilePath test-cert.pfx `
             -CertStoreLocation "Cert:\LocalMachine\TrustedPeople" -Password $pw | Out-Null
-          Copy-Item dist/MewPaw-0.2.1-Windows-x64.msix test.msix
+          Copy-Item dist/MewPaw-0.2.2-Windows-x64.msix test.msix
           $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Recurse -Filter signtool.exe |
             Where-Object FullName -Match 'x64' | Sort-Object FullName -Descending | Select-Object -First 1
           & $signtool.FullName sign /fd SHA256 /a /f test-cert.pfx /p ci-test-only test.msix

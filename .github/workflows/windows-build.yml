@@ -209,7 +209,7 @@ jobs:
           Write-Host "Staged $stageBytes bytes in stage/"
 
       # Startup smoke: bootstrap must load mewpaw.dll and reach
-      # client code (regression gate for the v0.2.1 blink-exit).
+      # client code (regression gate for the v0.2.0 blink-exit).
       - name: Startup smoke (bootstrap loads client DLL)
         shell: pwsh
         timeout-minutes: 2
@@ -262,8 +262,8 @@ jobs:
           & $makensis packaging/windows/mewpaw.nsi
           if ($LASTEXITCODE -ne 0) { throw "makensis failed" }
           New-Item -ItemType Directory -Force dist | Out-Null
-          Move-Item packaging/windows/MewPaw-Setup-0.2.1-Windows-x64.exe dist/
-          & "$env:ProgramFiles\7-Zip\7z.exe" a -tzip dist/MewPaw-0.2.1-Windows-x64-portable.zip ./stage/* -bso0
+          Move-Item packaging/windows/MewPaw-Setup-0.2.2-Windows-x64.exe dist/
+          & "$env:ProgramFiles\7-Zip\7z.exe" a -tzip dist/MewPaw-0.2.2-Windows-x64-portable.zip ./stage/* -bso0
           if ($LASTEXITCODE -ne 0) { throw "portable zip failed" }
           Get-ChildItem dist | ForEach-Object { Write-Host "$($_.Name) $($_.Length)" }
 

@@ -3,7 +3,7 @@
 # mewpaw, engine libs/resources, shell pages, logo, sounds, lists.
 # Usage: build-packages.sh <stage-dir> <out-dir> [arch]
 set -eu
-STAGE="$1"; OUT="$2"; ARCH="${3:-amd64}"; VERSION="0.2.1"
+STAGE="$1"; OUT="$2"; ARCH="${3:-amd64}"; VERSION="0.2.2"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 test -x "$STAGE/mewpaw"
 mkdir -p "$OUT"
@@ -11,7 +11,7 @@ mkdir -p "$OUT"
 # stripped ~272 MB. Never ship the unstripped payload.
 strip "$STAGE/mewpaw" "$STAGE/libcef.so" 2>/dev/null || true
 
-# tar.gz (universal): mewpaw-0.2.1/ tree, run ./mewpaw inside it.
+# tar.gz (universal): mewpaw-0.2.2/ tree, run ./mewpaw inside it.
 rm -rf tar-root; mkdir -p "tar-root/mewpaw-$VERSION"
 cp -R "$STAGE"/. "tar-root/mewpaw-$VERSION/"
 cp "$HERE/mewpaw.desktop" "tar-root/mewpaw-$VERSION/"

@@ -4,10 +4,10 @@
   Identity values are the Partner Center reserved values for Store
   product 9PB5PTFZ470Q and must match exactly (case-sensitive).
   Package version mapping: Store requires major >= 1 and revision 0,
-  so app 0.2.1 ships as package 1.2.1.0 (package major = app major + 1,
+  so app 0.2.2 ships as package 1.2.2.0 (package major = app major + 1,
   minor/patch unchanged). Keep that mapping monotonic for updates.
-  PublisherDisplayName must be verified against Partner Center Product
-  identity before submission.
+  PublisherDisplayName is ymmiah (kept; account-level in Partner
+  Center and must match this manifest exactly).
 -->
 <Package
   xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
@@ -16,7 +16,7 @@
   IgnorableNamespaces="uap rescap">
   <Identity Name="ymmiah.MewPaw"
     Publisher="CN=6392B54C-D23B-441D-B853-F99264C9E49D"
-    Version="1.2.1.0"
+    Version="1.2.2.0"
     ProcessorArchitecture="x64" />
   <Properties>
     <DisplayName>MewPaw</DisplayName>
