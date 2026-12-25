@@ -44,7 +44,7 @@ check(
     and parts[3] == "0",
     f"Store version rules (major>=1, revision 0): {version}",
 )
-check(version == "1.2.1.0", "app 0.2.1 maps to package 1.2.1.0")
+check(version == "1.2.2.0", "app 0.2.2 maps to package 1.2.2.0")
 
 props = root.find("m:Properties", NS)
 check(props.findtext("m:DisplayName", namespaces=NS) == "MewPaw", "display name")

@@ -21,7 +21,12 @@
 
 </div>
 
+Made by **Yasin Mohammed Miah** (GitHub: [@ymmiah](https://github.com/ymmiah)).
+Open source AGPL-3.0-only: https://github.com/ymmiah/MewPaw
+
 > [!IMPORTANT]
+> **Windows: install from the [Microsoft Store](https://apps.microsoft.com/detail/9PB5PTFZ470Q)
+> for a Microsoft-signed install with no SmartScreen warning.**
 > **MewPaw 0.2.1 is released for Windows, macOS, Linux, Android (debug
 > APK) and iOS (unsigned simulator only).** Windows is unsigned and macOS
 > is ad-hoc signed, not notarised — your operating system will warn you,

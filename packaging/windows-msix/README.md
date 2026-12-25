@@ -9,8 +9,8 @@ the GitHub `.exe` stays unsigned and labelled as such.
 
 ## Package version mapping
 
-Store rules: four parts, major >= 1, revision 0. App 0.2.1 therefore
-ships as package **1.2.1.0** (package major = app major + 1, minor and
+Store rules: four parts, major >= 1, revision 0. App 0.2.2 therefore
+ships as package **1.2.2.0** (package major = app major + 1, minor and
 patch unchanged). Keep the mapping monotonic: every Store update must
 have a higher package version than the live one.
 
@@ -25,6 +25,11 @@ certificate whose subject matches the publisher, installs it on the
 runner, launches the packaged app and checks the process stays up.
 The unsigned package is uploaded as the `mewpaw-msix-windows-x64`
 artifact with its SHA-256.
+
+The 0.2.1 Store listing is live (publisher `ymmiah`, kept as the
+account PublisherDisplayName). Made by Yasin Mohammed Miah
+(GitHub: @ymmiah). Age ratings are live; reuse the existing rating
+for updates that do not change the questionnaire answers.
 
 ## Before submission (not done by this PR)
 

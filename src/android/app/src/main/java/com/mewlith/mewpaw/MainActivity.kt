@@ -426,7 +426,7 @@ class MainActivity : Activity() {
                 val connection = URL(url).openConnection() as HttpURLConnection
                 connection.connectTimeout = 3000
                 connection.readTimeout = 3000
-                connection.setRequestProperty("User-Agent", "MewPaw/0.2.1")
+                connection.setRequestProperty("User-Agent", "MewPaw/0.2.2")
                 connection.inputStream.use { input ->
                     Search.parseSuggestions(
                         String(input.readBytes().copyOf(64 * 1024)
@@ -2073,9 +2073,9 @@ class MainActivity : Activity() {
     // ---------------- Report a problem ----------------
     private fun appVersion(): String = try {
         @Suppress("DEPRECATION")
-        packageManager.getPackageInfo(packageName, 0).versionName ?: "0.2.1"
+        packageManager.getPackageInfo(packageName, 0).versionName ?: "0.2.2"
     } catch (e: Exception) {
-        "0.2.1"
+        "0.2.2"
     }
 
     private fun buildReport(includeSite: Boolean): String {
