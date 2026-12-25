@@ -209,7 +209,7 @@ jobs:
           Write-Host "Staged $stageBytes bytes in stage/"
 
       # Startup smoke: bootstrap must load mewpaw.dll and reach
-      # client code (regression gate for the v0.2.2 blink-exit).
+      # client code (regression gate for the v0.2.0 blink-exit).
       - name: Startup smoke (bootstrap loads client DLL)
         shell: pwsh
         timeout-minutes: 2
