@@ -12,6 +12,7 @@ on:
   workflow_call:
   workflow_dispatch:
   push:
+    branches: [main]
     paths:
       - "src/desktop/**"
       - "src/core/downloader/**"
@@ -31,7 +32,7 @@ jobs:
   build:
     name: macOS ${{ matrix.arch }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 40
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -103,7 +104,7 @@ jobs:
           du -sh cef-spike/cef
 
       - name: Configure
-        timeout-minutes: 10
+        timeout-minutes: 25
         run: |
           cmake -S src/desktop -B build/desktop \
             "-DCEF_ROOT=$PWD/cef-spike/cef" \
@@ -136,8 +137,8 @@ jobs:
             <key>CFBundleName</key><string>MewPaw Helper${suffix}</string>
             <key>CFBundleExecutable</key><string>MewPaw Helper${suffix}</string>
             <key>CFBundleIdentifier</key><string>com.mewlith.mewpaw.helper</string>
-            <key>CFBundleVersion</key><string>0.1.0</string>
-            <key>CFBundleShortVersionString</key><string>0.1.0</string>
+            <key>CFBundleVersion</key><string>0.2.2</string>
+            <key>CFBundleShortVersionString</key><string>0.2.2</string>
             <key>LSUIElement</key><true/>
           </dict></plist>
           PLIST
@@ -145,17 +146,14 @@ jobs:
           test -x "$APP/Contents/Frameworks/MewPaw Helper.app/Contents/MacOS/MewPaw Helper"
           cp -R "cef-spike/cef/Release/Chromium Embedded Framework.framework" \
             "$APP/Contents/Frameworks/"
-          cp src/desktop/ui.html src/desktop/ui.js src/desktop/i18n.js \
-             src/desktop/settings.html src/desktop/settings.js src/desktop/start.html \
+          cp src/desktop/ui.html src/desktop/ui.js src/desktop/i18n.js src/desktop/settings.html src/desktop/settings.js src/desktop/settings.css src/desktop/start.html \
              src/desktop/interstitial.html src/desktop/agent-demo.html src/desktop/fingerprint-test.html src/desktop/leak-test.html src/desktop/demo.html \
              "$APP/Contents/Resources/"
-          mkdir -p "$APP/Contents/Resources/locales"
-          cp src/desktop/locales/en.json src/desktop/locales/ur.json src/desktop/locales/bn.json \
-             "$APP/Contents/Resources/locales/"
           cp src/desktop/lists/pawshield-list.txt src/desktop/lists/pawshield-starter.txt \
              "$APP/Contents/Resources/lists/"
           cp -R src/desktop/icons "$APP/Contents/Resources/icons"
           cp -R src/desktop/themes "$APP/Contents/Resources/themes"
+          cp -R src/desktop/locales "$APP/Contents/Resources/locales"
           # Logo + sounds: optional, never fail the stage.
           for f in src/desktop/logo.png \
                    app/assets/mewpaw-launch.wav \
@@ -176,8 +174,8 @@ jobs:
             <key>CFBundleDisplayName</key><string>MewPaw</string>
             <key>CFBundleExecutable</key><string>mewpaw</string>
             <key>CFBundleIdentifier</key><string>com.mewlith.mewpaw</string>
-            <key>CFBundleVersion</key><string>0.1.0</string>
-            <key>CFBundleShortVersionString</key><string>0.1.0</string>
+            <key>CFBundleVersion</key><string>0.2.2</string>
+            <key>CFBundleShortVersionString</key><string>0.2.2</string>
             <key>NSHighResolutionCapable</key><true/>
           </dict></plist>
           PLIST
@@ -245,6 +243,13 @@ jobs:
           else
             echo "::warning::Signed but NOT notarised: notary secrets not set"
           fi
+
+      - name: Startup smoke (packaged app sandbox gate)
+        run: |
+          stage/MewPaw.app/Contents/MacOS/mewpaw --startup-check
+          test -x "stage/MewPaw.app/Contents/Frameworks/MewPaw Helper.app/Contents/MacOS/MewPaw Helper"
+          test -f stage/MewPaw.app/Contents/Resources/locales/en.json
+          test -f stage/MewPaw.app/Contents/Resources/settings.html
 
       - name: Package DMG
         run: |

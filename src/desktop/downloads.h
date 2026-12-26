@@ -8,7 +8,9 @@
 #pragma once
 #include <algorithm>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
+#include <fstream>
 #include <initializer_list>
 #include <string>
 #include <vector>
@@ -26,7 +28,7 @@ inline std::vector<Segment> PlanSegments(int64_t total, int want) {
   return dl::PlanSegments(total, want);
 }
 inline int64_t SegmentsDone(const std::vector<Segment>& segs) {
-  int64_t d = 0; for (auto& s : segs) d += s.done; return d;
+  return dl::SegmentsDone(segs);
 }
 inline std::string ExtOf(const std::string& name) {
   std::string n = FLow(name);
@@ -228,6 +230,13 @@ inline std::string Attr(const std::string& line, const std::string& key) {
   auto e = line.find_first_of(", \r\n", p);
   return line.substr(p, e == std::string::npos ? std::string::npos : e - p);
 }
+inline int64_t ClampAttrInt(const std::string& v, int64_t lo, int64_t hi) {
+  if (v.empty()) return lo;
+  char* end = nullptr;
+  long long n = std::strtoll(v.c_str(), &end, 10);
+  if (end == v.c_str()) return lo;
+  return std::max(lo, std::min(hi, (int64_t)n));
+}
 inline Playlist ParseHls(const std::string& text, const std::string& base) {
   Playlist pl;
   if (text.find("#EXTM3U") == std::string::npos) return pl;
@@ -266,16 +275,16 @@ inline Playlist ParseHls(const std::string& text, const std::string& base) {
         std::string lang = Attr(line, "LANGUAGE");
         if (!lang.empty()) v.label += " (" + lang + ")";
         if (v.label.empty()) v.label = type;
-        pl.variants.push_back(v);
+        if (pl.variants.size() < 10000) pl.variants.push_back(v);
       }
     } else if (line.rfind("#EXT-X-STREAM-INF", 0) == 0) {
       VideoVariant v; v.kind = "video";
-      v.bandwidth = atoi(Attr(line, "BANDWIDTH").c_str());
+      v.bandwidth = (int)ClampAttrInt(Attr(line, "BANDWIDTH"), 0, 2000000000);
       std::string res = Attr(line, "RESOLUTION");
       auto x = res.find('x');
       if (x != std::string::npos) {
-        v.width = atoi(res.substr(0, x).c_str());
-        v.height = atoi(res.substr(x + 1).c_str());
+        v.width = (int)ClampAttrInt(res.substr(0, x), 0, 100000);
+        v.height = (int)ClampAttrInt(res.substr(x + 1), 0, 100000);
       }
       v.label = v.height ? std::to_string(v.height) + "p" : "video";
       if (v.bandwidth)
@@ -284,11 +293,12 @@ inline Playlist ParseHls(const std::string& text, const std::string& base) {
         if (!lines[j].empty() && lines[j][0] != '#') {
           v.url = ResolveUrl(base, lines[j]); break;
         }
-      if (!v.url.empty()) pl.variants.push_back(v);
+      if (!v.url.empty() && pl.variants.size() < 10000) pl.variants.push_back(v);
     } else if (line.rfind("#EXT-X-MAP", 0) == 0) {
       std::string uri = Attr(line, "URI");
       if (!uri.empty()) pl.init_segment = ResolveUrl(base, uri);
     } else if (!line.empty() && line[0] != '#') {
+      if (pl.segments.size() >= 10000) break;
       pl.segments.push_back(ResolveUrl(base, line));
     }
   }
@@ -313,19 +323,25 @@ inline Playlist ParseDash(const std::string& text, const std::string& base) {
   // Basic: representation list with bandwidth/resolution; segment
   // templates resolved for the chosen representation at download time.
   size_t pos = 0;
-  while (true) {
+  for (int tags = 0; tags < 10000; tags++) {
     auto p = text.find("<Representation", pos);
     if (p == std::string::npos) break;
+    size_t after = p + 15;
+    if (after < text.size() && text[after] != ' ' && text[after] != '>' &&
+        text[after] != '/' && text[after] != '\t' && text[after] != '\n') {
+      pos = after; continue;
+    }
     auto e = text.find('>', p);
+    if (e == std::string::npos) { pl.ok = false; return pl; }  // D21
     std::string tag = text.substr(p, e - p);
     VideoVariant v; v.kind = "video";
-    v.bandwidth = atoi(Attr(tag, "bandwidth").c_str());
-    v.width = atoi(Attr(tag, "width").c_str());
-    v.height = atoi(Attr(tag, "height").c_str());
+    v.bandwidth = (int)ClampAttrInt(Attr(tag, "bandwidth"), 0, 2000000000);
+    v.width = (int)ClampAttrInt(Attr(tag, "width"), 0, 100000);
+    v.height = (int)ClampAttrInt(Attr(tag, "height"), 0, 100000);
     v.label = v.height ? std::to_string(v.height) + "p" : "video";
     if (v.bandwidth)
       v.label += " · " + std::to_string(v.bandwidth / 1000) + " kbps";
-    v.url = base;  // manifest itself; template parsed on download
+    v.url = base;
     pl.variants.push_back(v);
     pos = e + 1;
   }
@@ -346,22 +362,22 @@ inline std::vector<std::string> DashSegmentUrls(const std::string& text,
   if (init_out && !init.empty()) *init_out = ResolveUrl(base, init);
   if (media.empty() || media.find("$Number$") == std::string::npos)
     return out;  // unsupported template form - caller labels partial
-  int start = atoi(Attr(text, "startNumber").c_str());
-  if (start < 1) start = 1;
-  // Count from SegmentTimeline <S> repeats if present, else cap probe.
-  int count = 0;
+  int64_t start = ClampAttrInt(Attr(text, "startNumber"), 1, 1000000000);
+  int64_t count = 0;
   size_t pos = 0;
-  while (true) {
+  for (int tags = 0; tags < 10000; tags++) {
     auto p = text.find("<S ", pos);
     if (p == std::string::npos) break;
     auto e = text.find('>', p);
+    if (e == std::string::npos) return {};  // D21
     std::string tag = text.substr(p, e - p);
-    int r = atoi(Attr(tag, "r").c_str());
+    int64_t r = ClampAttrInt(Attr(tag, "r"), 0, 10000);
     count += 1 + (r > 0 ? r : 0);
+    if (count > 10000) return {};
     pos = e + 1;
   }
-  if (count <= 0 || count > 10000) count = 0;
-  for (int i = 0; i < count; i++) {
+  if (count <= 0) count = 0;
+  for (int64_t i = 0; i < count; i++) {
     std::string u = media;
     auto p = u.find("$Number$");
     u.replace(p, 8, std::to_string(start + i));
@@ -457,6 +473,72 @@ inline bool BulkApplies(const std::string& op, const std::string& status) {
   if (op == "cancel") return status != "done" && status != "quarantine";
   if (op == "clear-done") return status == "done";
   return false;
+}
+
+// A restored quarantine row is only releasable if it names a file
+// directly inside the quarantine directory and carries the SHA-256
+// recorded when it was checked. Anything else is refused, never guessed.
+inline bool QuarantineIdentityValid(const std::string& final_path,
+                                    const std::string& quarantine_dir,
+                                    const std::string& sha256) {
+  if (final_path.empty() || quarantine_dir.empty()) return false;
+  std::string prefix = quarantine_dir + "/";
+  if (final_path.rfind(prefix, 0) != 0) return false;
+  std::string leaf = final_path.substr(prefix.size());
+  if (leaf.empty() || leaf.find('/') != std::string::npos ||
+      leaf.find('\\') != std::string::npos || leaf == "." || leaf == "..")
+    return false;
+  if (sha256.size() != 64) return false;
+  for (char c : sha256)
+    if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return false;
+  return true;
+}
+
+// Move a quarantined file to its release destination, verifying the
+// result. Returns true only if dest exists with the expected SHA-256;
+// on false the source is retained and no partial dest is left behind.
+// force_copy exists so tests can exercise the copy path on one volume.
+inline bool ReleaseQuarantineFile(const std::string& src,
+                                  const std::string& dest,
+                                  const std::string& expected_sha256,
+                                  bool force_copy = false) {
+  if (src.empty() || dest.empty() || expected_sha256.size() != 64)
+    return false;
+  if (dl::StreamSha256File(src) != expected_sha256) return false;
+  if (!force_copy && std::rename(src.c_str(), dest.c_str()) == 0) {
+    if (dl::StreamSha256File(dest) == expected_sha256) return true;
+    std::rename(dest.c_str(), src.c_str());  // put it back; report failure
+    return false;
+  }
+  std::string partial = dest + ".releasing";
+  int64_t copied = 0;
+  {
+    std::ifstream in(src, std::ios::binary);
+    if (!in) return false;
+    std::ofstream out(partial, std::ios::binary | std::ios::trunc);
+    if (!out) return false;
+    std::vector<char> chunk(256 * 1024);
+    while (in) {
+      in.read(chunk.data(), (std::streamsize)chunk.size());
+      std::streamsize got = in.gcount();
+      if (got > 0) {
+        out.write(chunk.data(), got);
+        if (!out) { std::remove(partial.c_str()); return false; }
+        copied += got;
+      }
+    }
+    if (in.bad()) { std::remove(partial.c_str()); return false; }
+    out.flush();
+    if (!out) { std::remove(partial.c_str()); return false; }
+  }  // close before hashing/renaming (Windows)
+  if (copied != dl::DiskFileSize(src) ||
+      dl::StreamSha256File(partial) != expected_sha256 ||
+      std::rename(partial.c_str(), dest.c_str()) != 0) {
+    std::remove(partial.c_str());
+    return false;
+  }
+  std::remove(src.c_str());  // only after dest is verified in place
+  return true;
 }
 
 }  // namespace mewpaw

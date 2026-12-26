@@ -38,6 +38,18 @@ int main() {
                   "2606:4700:4700::1111"})
     CHECK(!IsPrivateHost(h));
   CHECK(UrlHostIsPrivate("https://example.com@127.0.0.1/x"));
+  // D6 phase 1: union spelling judge + public->private matrix.
+  CHECK(HostIsLocalSpelling("printer.lan"));
+  CHECK(HostIsLocalSpelling("nas"));
+  CHECK(HostIsLocalSpelling("0x7f000001"));
+  CHECK(HostIsLocalSpelling("2130706433"));
+  CHECK(!HostIsLocalSpelling("example.com"));
+  CHECK(!HostIsLocalSpelling("example.lan.com"));
+  CHECK(PrivateNetworkBlocked("news.site", "http://router.lan/admin"));
+  CHECK(PrivateNetworkBlocked("news.site", "http://10.0.0.5/"));
+  CHECK(!PrivateNetworkBlocked("router.lan", "http://10.0.0.5/"));
+  CHECK(!PrivateNetworkBlocked("news.site", "https://news.site/"));
+  CHECK(!PrivateNetworkBlocked("", "http://10.0.0.5/"));
   CHECK(!UrlHostIsPrivate("https://127.0.0.1@example.com/x"));
   // --- Anti-phishing userinfo + subdomain spoof ---
   CHECK(CheckPhishing("https://microsoft.com@evil.example/login").verdict == "block");

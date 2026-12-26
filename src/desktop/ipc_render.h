@@ -162,8 +162,11 @@ inline void RunProbe(CefRefPtr<CefFrame> frame, const std::string& kind,
     const char* slot = "__mp_ext";
     global->SetValue(slot, fn, V8_PROPERTY_ATTRIBUTE_DONTENUM);
     std::string js = extra;
-    // Shim reports through the native function, then the slot is removed.
+    // The shim closure captures the native function; remove the
+    // window slot immediately so page scripts never see a callable
+    // reporter. Async storage writes use the captured reference.
     EvalString(ctx, js, &payload);
+    global->DeleteValue(slot);
   }
   ctx->Exit();
 }
@@ -183,6 +186,14 @@ inline bool RendererIsShellUrl(const std::string& url) {
   const char* settings = getenv("MEWPAW_SETTINGS_PATH");
   if (settings && *settings && shell::IsExactSettingsUrl(url, settings))
     return true;
+  return false;
+}
+
+// PAW-16: the exact bundled settings.html also gets the isolated IPC
+// bridge (cefQuery). Suffix/traversal lookalikes never do.
+inline bool RendererIsSettingsUrl(const std::string& url) {
+  const char* st = getenv("MEWPAW_SETTINGS_PATH");
+  if (st && *st) return shell::IsExactSettingsUrl(url, st);
   return false;
 }
 

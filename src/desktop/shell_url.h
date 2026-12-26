@@ -133,79 +133,6 @@ inline bool IsExactShellUrl(const std::string& url,
   return PathEqual(path, CollapseDots(NormalizeSlashes(canonical_ui_path)));
 }
 
-// PAW-16: mewpaw://settings is an exact internal route. Suffix tricks
-// such as mewpaw://settings.evil or mewpaw://settings/../x are refused.
-inline bool IsMewpawSettingsUrl(const std::string& url) {
-  std::string u = Low(StripQueryHash(url));
-  return u == "mewpaw://settings" || u == "mewpaw://settings/";
-}
-
-inline std::string QueryValue(const std::string& url, const std::string& key) {
-  auto q = url.find('?');
-  if (q == std::string::npos) return "";
-  std::string query = url.substr(q + 1);
-  auto hash = query.find('#');
-  if (hash != std::string::npos) query = query.substr(0, hash);
-  std::string needle = key + "=";
-  size_t p = 0;
-  while (p < query.size()) {
-    size_t amp = query.find('&', p);
-    std::string part = query.substr(p, amp == std::string::npos ? amp : amp - p);
-    if (part.rfind(needle, 0) == 0) return PercentDecode(part.substr(needle.size()));
-    if (amp == std::string::npos) break;
-    p = amp + 1;
-  }
-  return "";
-}
-
-inline bool IsSafeSettingsSection(const std::string& section) {
-  static const char* kOk[] = {"appearance", "privacy",     "downloads",
-                              "permissions", "security",  "performance",
-                              "accessibility", "shortcuts", "extensions",
-                              "containers"};
-  for (auto* n : kOk)
-    if (section == n) return true;
-  return false;
-}
-
-inline std::string SettingsSectionFromUrl(const std::string& url) {
-  std::string section = QueryValue(url, "section");
-  return IsSafeSettingsSection(section) ? section : "appearance";
-}
-
-inline bool IsExactSettingsUrl(const std::string& url,
-                               const std::string& canonical_settings_path) {
-  return IsExactShellUrl(url, canonical_settings_path);
-}
-
-inline bool IsSafeLocaleCode(const std::string& code) {
-  if (code.size() < 2 || code.size() > 8) return false;
-  for (char c : code)
-    if (c < 'a' || c > 'z') return false;
-  return true;
-}
-
-inline bool IsBundledLocaleUrl(const std::string& url,
-                               const std::string& bundled_dir) {
-  std::string path = FilePathOfUrl(url);
-  if (path.empty() || bundled_dir.empty()) return false;
-  std::string dir = CollapseDots(NormalizeSlashes(bundled_dir));
-  while (dir.size() > 1 && dir.back() == '/') dir.pop_back();
-  std::string locales = dir + "/locales";
-  if (!PathIsInside(path, locales)) return false;
-  std::string name = BaseName(path);
-  std::string parent = path.size() > name.size()
-                           ? path.substr(0, path.size() - name.size())
-                           : "";
-  while (parent.size() > 1 && parent.back() == '/') parent.pop_back();
-  if (!PathEqual(parent, locales)) return false;
-#ifdef _WIN32
-  name = Low(name);
-#endif
-  if (name.size() < 7 || name.substr(name.size() - 5) != ".json") return false;
-  return IsSafeLocaleCode(name.substr(0, name.size() - 5));
-}
-
 // PAW-15 S8: fingerprint-test.html is recognised only at the exact
 // canonical bundled path, matching IsExactShellUrl. Suffix tricks
 // such as /tmp/fingerprint-test.html or .../fingerprint-test.html.bak
@@ -233,7 +160,8 @@ inline bool IsBundledContentFile(const std::string& url,
 #endif
   static const char* kOk[] = {"start.html", "interstitial.html",
                               "agent-demo.html", "fingerprint-test.html",
-                              "leak-test.html", "demo.html", "settings.html"};
+                              "leak-test.html", "demo.html",
+                              "settings.html"};
   for (auto* n : kOk)
     if (name == n) return true;
   return false;
@@ -249,6 +177,44 @@ inline bool AllowContentFileUrl(const std::string& url,
   if (IsBundledContentFile(url, bundled_dir)) return true;
   if (!ext_dir.empty() && PathIsInside(path, ext_dir)) return true;
   return false;
+}
+
+// PAW-16: full-tab settings is recognised only at the exact canonical
+// bundled settings.html path, same rule as the shell (PAW-13 S2).
+inline bool IsExactSettingsUrl(const std::string& url,
+                               const std::string& canonical_settings_path) {
+  return IsExactShellUrl(url, canonical_settings_path);
+}
+
+// mewpaw://settings and mewpaw://settings/<section> are the only
+// settings routes; lookalikes (mewpaw://settings.evil, userinfo,
+// ports, traversal in the section) are refused.
+inline bool IsSettingsRoute(const std::string& url,
+                            std::string* section_out = nullptr) {
+  std::string u = StripQueryHash(url);
+  std::string low = Low(u);
+  const std::string base = "mewpaw://settings";
+  if (low == base || low == base + "/") {
+    if (section_out) *section_out = "";
+    return true;
+  }
+  if (low.rfind(base + "/", 0) != 0) return false;
+  std::string section = Low(u.substr(base.size() + 1));
+  if (section.empty() || section.find('/') != std::string::npos)
+    return false;
+  for (char c : section)
+    if (!((c >= 'a' && c <= 'z') || c == '-')) return false;
+  if (section_out) *section_out = section;
+  return true;
+}
+
+// Bundled locale codes only; anything else falls back to English and
+// can never become a path (no separators, dots or traversal).
+inline bool LocaleCodeAllowed(const std::string& code) {
+  return code == "en" || code == "ur" || code == "bn";
+}
+inline std::string NormalizeLocaleCode(const std::string& code) {
+  return LocaleCodeAllowed(Low(code)) ? Low(code) : "en";
 }
 
 }  // namespace shell

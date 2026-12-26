@@ -12,8 +12,11 @@ int main() {
   // Typed surface only: raw devtools / script / vault refused.
   CHECK(b.Decide({"navigate", "https://example.com/", ""}, "example.com").verdict == "allow");
   CHECK(b.Decide({"read_page", "", ""}, "").verdict == "allow");
-  CHECK(b.Decide({"click", "#more", "Show more"}, "").verdict == "allow");
-  CHECK(b.Decide({"type", "#q", "hello"}, "").verdict == "allow");
+  // Click/type always need the human: only the untrusted page can
+  // describe the target element, so a benign label proves nothing.
+  CHECK(b.Decide({"click", "#more", "Show more"}, "").verdict == "approval");
+  CHECK(b.Decide({"type", "#q", "hello"}, "").verdict == "approval");
+  CHECK(b.Decide({"click", "#x", ""}, "example.com").verdict == "approval");
   CHECK(b.Decide({"scroll", "", "600"}, "").verdict == "allow");
   CHECK(b.Decide({"screenshot", "", ""}, "").verdict == "allow");
   CHECK(b.Decide({"download", "https://example.com/f.pdf", ""}, "example.com").verdict == "allow");

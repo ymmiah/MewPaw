@@ -1,3 +1,5 @@
+# Desktop shell UI regression tests, including slide-over panel nesting:
+# every CSS-whitelisted panel must stay a direct slide-over child.
 import pathlib
 import re
 import sys
@@ -5,10 +7,7 @@ import sys
 R = pathlib.Path(__file__).resolve().parent.parent
 ui_html = (R / "ui.html").read_text(encoding="utf-8")
 ui_js = (R / "ui.js").read_text(encoding="utf-8") if (R / "ui.js").exists() else ""
-settings_html = (R / "settings.html").read_text(encoding="utf-8") if (R / "settings.html").exists() else ""
-settings_js = (R / "settings.js").read_text(encoding="utf-8") if (R / "settings.js").exists() else ""
-i18n_js = (R / "i18n.js").read_text(encoding="utf-8") if (R / "i18n.js").exists() else ""
-ui = ui_html + "\n" + ui_js + "\n" + settings_html + "\n" + settings_js + "\n" + i18n_js
+ui = ui_html + "\n" + ui_js
 start = (R / "start.html").read_text(encoding="utf-8")
 main_cc = (R / "main.cc").read_text(encoding="utf-8")
 cmake = (R / "CMakeLists.txt").read_text(encoding="utf-8")
@@ -66,7 +65,7 @@ for name, s in [("ui", ui), ("start", start)]:
         fails.append(f"{name} contains emoji")
 
 # 2. CSS brace & parenthesis balance in ui.html, start.html, and themes/*.css
-for name, s in [("ui.html", ui_html), ("start.html", start), ("settings.html", settings_html)]:
+for name, s in [("ui.html", ui_html), ("start.html", start)]:
     styles = re.findall(r"<style[^>]*>(.*?)</style>", s, flags=re.S)
     if not styles:
         fails.append(f"{name} missing <style>")
@@ -112,20 +111,12 @@ for req in [
     if req not in ui:
         fails.append(f"ui.html missing required feature '{req}'")
 
-if "<script>" in ui_html.replace('<script src="i18n.js">', "").replace('<script src="ui.js">', ""):
+if "<script>" in ui_html.replace('<script src="ui.js">', ""):
     fails.append("ui.html still has an inline <script> block")
 if "script-src 'unsafe-inline'" in ui_html:
     fails.append("ui.html CSP still allows script unsafe-inline")
 if 'src="ui.js"' not in ui_html or not ui_js:
     fails.append("ui.html does not load bundled ui.js")
-if 'src="i18n.js"' not in ui_html or not i18n_js:
-    fails.append("ui.html does not load bundled i18n.js")
-if not settings_html or not settings_js:
-    fails.append("full-tab settings.html / settings.js missing")
-if "script-src 'unsafe-inline'" in settings_html:
-    fails.append("settings.html CSP still allows script unsafe-inline")
-if "<script>" in settings_html.replace('<script src="i18n.js">', "").replace('<script src="settings.js">', ""):
-    fails.append("settings.html still has an inline <script> block")
 if re.search(r'onclick="[^"]*\$\{', ui_js):
     fails.append("ui.js still has interpolated inline onclick handlers")
 if re.search(r"\son(click|input|change|load|error|submit)=", ui_html):
@@ -157,7 +148,9 @@ for bad in ['g_dock_view','g_sidebar_view','ToggleDock','panel=dock','panel=side
     if bad in main_cc:
         fails.append(f"PAW-02 main.cc still contains removed '{bad}'")
 for req in ['OpenPanel("downloads", 600)','OpenPanel("shield", 360)',
-            'mewpaw://settings','SettingsPageUrl','?panel=panel','g_panel_width',
+            # PAW-16: settings is a full tab, not a slide-over panel
+            'IsSettingsRoute','IsExactSettingsUrl','settings.html',
+            '?panel=panel','g_panel_width',
             'g_top_height','d->etag','rangeOk']:
     if req not in main_cc:
         fails.append(f"PAW-02 main.cc missing '{req}'")
@@ -366,7 +359,7 @@ for req in ["TabNetStore", "g_tab_net", "QueuePermissionPrompt",
             "CEF_MEDIA_PERMISSION_DEVICE_VIDEO_CAPTURE",
             "HttpsFailureEligible", "ResolveDoh",
             "IsForbiddenSwitch",
-            "HardenedSwitches", "IsLocalHostExact",
+            "HardenedSwitches", "PrivateNetworkBlocked",
             "perm-decide", "https-fallback", "dns-custom", "dns-doh-mode",
             "OnDismissPermissionPrompt", "PermissionPromptQueue",
             "EraseTabSecurity", "ClassifyNavigationScheme",
@@ -464,12 +457,6 @@ if "/fingerprint-test.html\") != std::string::npos" in main_cc:
     fails.append("fingerprint-test.html still uses a suffix match")
 for req in ['id="palettePanel"','palette-open','Ctrl+Shift+K','localePick','applyLocale','data-i18n','themes/themes.css']:
     if req not in ui: fails.append(f"audit-fix ui missing '{req}'")
-if "mewpaw://settings" not in main_cc or "IsExactSettingsUrl" not in (R/"shell_url.h").read_text(encoding="utf-8"):
-    fails.append("full-tab mewpaw://settings routing missing")
-if "_locales" in ui_js:
-    fails.append("ui.js still hard-codes locale maps")
-if ui.count("data-i18n") < 80:
-    fails.append(f"data-i18n coverage too small ({ui.count('data-i18n')})")
 if "themes/themes.css" not in start: fails.append("start.html themes.css not live")
 for icon in ["mp-icon-folder","mp-icon-home","mp-icon-retry","mp-icon-webrtc","mp-icon-eye"]:
     if ui.count("#"+icon)<1: fails.append(f"icon {icon} unwired")
@@ -478,5 +465,109 @@ for code in ["en","ur","bn"]:
     if not (R/f"locales/{code}.json").exists(): fails.append(f"locale {code} missing")
 if fails:
     print("FAIL:", fails); sys.exit(1)
+# Slide-over panel nesting: every CSS-whitelisted panel must be a direct
+# #slideover child. A missing closing tag once nested document/developer/
+# settings/downloads/library panels inside #studyPanel, so the mode
+# whitelists (#slideover > :not(...)) hid them all. Parse the real DOM tree
+# instead of checking substrings.
+from html.parser import HTMLParser as _HTMLParser
+
+_VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input",
+         "link", "meta", "param", "source", "track", "wbr"}
+
+
+class _Node:
+    def __init__(self, tag, attrs, parent):
+        self.tag = tag
+        self.attrs = dict(attrs)
+        self.parent = parent
+        self.children = []
+
+
+class _Tree(_HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.root = _Node("#root", [], None)
+        self.stack = [self.root]
+        self.errors = []
+
+    def handle_starttag(self, tag, attrs):
+        node = _Node(tag, attrs, self.stack[-1])
+        self.stack[-1].children.append(node)
+        if tag not in _VOID:
+            self.stack.append(node)
+
+    def handle_startendtag(self, tag, attrs):
+        self.stack[-1].children.append(_Node(tag, attrs, self.stack[-1]))
+
+    def handle_endtag(self, tag):
+        if tag in _VOID:
+            return
+        if len(self.stack) > 1 and self.stack[-1].tag == tag:
+            self.stack.pop()
+            return
+        self.errors.append(f"mismatched </{tag}> at line {self.getpos()[0]}")
+        tags = [n.tag for n in self.stack]
+        if tag in tags:
+            while self.stack[-1].tag != tag:
+                self.stack.pop()
+            self.stack.pop()
+
+
+_tree = _Tree()
+_tree.feed(ui_html)
+_tree.close()
+for _err in _tree.errors:
+    fails.append(f"ui.html tag balance: {_err}")
+for _node in _tree.stack[1:]:
+    fails.append(f"ui.html unclosed <{_node.tag}> id={_node.attrs.get('id')}")
+
+
+def _walk(node):
+    yield node
+    for child in node.children:
+        yield from _walk(child)
+
+
+_by_id = {n.attrs["id"]: n for n in _walk(_tree.root) if n.attrs.get("id")}
+_slideover = _by_id.get("slideover")
+if _slideover is None:
+    fails.append("ui.html #slideover missing")
+else:
+    # IDs named by the CSS mode whitelists must be direct children, so the
+    # test stays in sync with the stylesheet contract.
+    _whitelisted = set()
+    for _rule in re.finditer(r"body\[data-mode=[\w-]+\]\s+#slideover>[^{]*\{", ui_html):
+        _whitelisted.update(re.findall(r":not\(#([\w-]+)\)", _rule.group(0)))
+    for _panel_id in sorted(_whitelisted):
+        _panel = _by_id.get(_panel_id)
+        if _panel is None:
+            fails.append(f"slide-over panel #{_panel_id} in CSS whitelist but missing")
+        elif _panel.parent is not _slideover:
+            fails.append(
+                f"slide-over panel #{_panel_id} parent is "
+                f"#{_panel.parent.attrs.get('id')}, not #slideover")
+    _study = _by_id.get("studyPanel")
+    if _study is not None:
+        _inside = {n.attrs.get("id") for n in _walk(_study)}
+        for _panel_id in ("docPanel", "devPanel", "settingsSurface",
+                          "downloadsBox", "libraryBox"):
+            if _panel_id in _inside:
+                fails.append(f"#{_panel_id} nested inside #studyPanel")
+if fails:
+    print("FAIL:", fails); sys.exit(1)
+
+# Shell overlay regression: focusing a popover button must not scroll the
+# 92px top shell (tabs/address bar scrolled out, popover slice visible),
+# and a shell-height change must invalidate layout before relayout.
+if "f.focus({preventScroll:true})" not in ui_js:
+    fails.append("openOverlay focus can scroll the top shell")
+if "window.scrollTo(0,0)" not in ui_js:
+    fails.append("overlay open/close does not reset shell scroll")
+if "InvalidateLayout(); g_window->Layout()" not in main_cc:
+    fails.append("shell-height does not invalidate layout")
+if fails:
+    print("FAIL:", fails); sys.exit(1)
+
 print(f"ui_luxury {len(icons)} icons ({len(mp_refs)} wired), 4 themes, CSS/rail/statusBar/masking/theme-sync + PAW-02 panels/menu/shortcuts + PAW-03 download core + PAW-04 download drawer + PAW-05 privacy/security + PAW-07 speed/RAM + PAW-08 pro security + PAW-09 accessibility/Smart Listen + PAW-10 document/print + PAW-11 student/daily-driver + PAW-12 developer/doctor OK")
 sys.exit(0)

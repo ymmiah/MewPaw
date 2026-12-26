@@ -22,7 +22,7 @@ html{scrollbar-width:thin;scrollbar-color:var(--mp-accent) var(--mp-surface-1)}
 <a class="btn" href="mewpaw://back" data-i18n="interstitial.back">Go back safely</a>
 <a class="btn danger" id="proceed" href="#" data-i18n="interstitial.proceed">I understand, proceed anyway</a></div>
 <p class="muted" style="margin-top:16px">Browse safe. Stay private.</p></div><script src="i18n.js"></script><script>
-try{if(window.applyLocale)applyLocale(localStorage.getItem('mp-locale')||'en')}catch(e){}
+try{if(window.MewPawI18n)MewPawI18n.apply(localStorage.getItem('mp-locale')||'en')}catch(e){}
 const q=new URLSearchParams(location.search);
 const themes=['obsidian-gold','brushed-titanium','porcelain-pearl','emerald-vault'];
 document.documentElement.dataset.theme=themes.includes(q.get('theme'))?q.get('theme'):'obsidian-gold';
@@ -30,7 +30,7 @@ document.getElementById('msg').textContent=q.get('msg')||'';
 document.getElementById('host').textContent=q.get('host')||'';
 const real=q.get('real')||'';const realBtn=document.getElementById('real');
 if(/^[a-z0-9.-]+\.[a-z]{2,}$/i.test(real)){realBtn.href='https://'+real;realBtn.textContent='Go to the real site: '+real;}else realBtn.style.display='none';
-document.getElementById('proceed').href='mewpaw://proceed?url='+encodeURIComponent(q.get('url')||'');
+document.getElementById('proceed').href='mewpaw://proceed?token='+encodeURIComponent(q.get('token')||'');
 const labels={'visual-substitution':'Letters swapped to look like the real name (for example rn reads as m)','combosquat':'Real brand name plus a trust word like login or secure','brand-embedded':'Contains the brand name but is not the real domain','typosquat':'One or two letters away from the real domain','wrong-tld':'Right name, wrong ending','punycode':'Hidden lookalike characters (punycode)','domain-age-red':'Registered only days ago and asking for a login','domain-age-amber':'Registered recently'};
 const ul=document.getElementById('findings');
 (q.get('findings')||'').split(',').filter(f=>labels[f]).forEach(f=>{const li=document.createElement('li');li.textContent=labels[f];ul.appendChild(li);});

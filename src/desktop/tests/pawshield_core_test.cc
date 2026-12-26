@@ -77,6 +77,70 @@ int main() {
   check(mewpaw::CheckPhishing("https://paypa1-secure.com/").verdict == "block");
   auto v2 = mewpaw::CheckPhishing("https://microsft.com/");
   check(v2.verdict == "warn" || v2.verdict == "block");
+  // D4 PhishPendingStore: Proceed only against a native pending
+  // verdict for that tab, proven by a single-use token.
+  {
+    mewpaw::PhishPendingStore store;
+    std::string url, host;
+    // No pending record (forged interstitial): nothing consumed.
+    check(!store.Consume(1, "0123456789abcdef0123456789abcdef", 1000,
+                         &url, &host));
+    // Happy path returns the native URL/host exactly once.
+    store.Show(1, "https://facebook-login.com/x", "facebook-login.com",
+               "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", 1000);
+    check(store.Consume(1, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", 1001,
+                        &url, &host));
+    check(url == "https://facebook-login.com/x" &&
+          host == "facebook-login.com");
+    check(!store.Consume(1, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", 1002,
+                         &url, &host));  // replay
+    // Wrong token fails AND kills the genuine prompt (fail closed).
+    store.Show(1, "https://facebook-login.com/", "facebook-login.com",
+               "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", 1000);
+    check(!store.Consume(1, "cccccccccccccccccccccccccccccccc", 1001,
+                         &url, &host));
+    check(!store.Consume(1, "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", 1001,
+                         &url, &host));
+    // Other tab cannot spend this tab's token; pending survives for
+    // the owning tab (consume is keyed by browser_id).
+    store.Show(1, "https://facebook-login.com/", "facebook-login.com",
+               "dddddddddddddddddddddddddddddddd", 1000);
+    check(!store.Consume(2, "dddddddddddddddddddddddddddddddd", 1001,
+                         &url, &host));
+    check(store.Consume(1, "dddddddddddddddddddddddddddddddd", 1001,
+                        &url, &host));
+    // Expiry (600s) and empty stored token never consume.
+    store.Show(1, "https://facebook-login.com/", "facebook-login.com",
+               "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", 1000);
+    check(!store.Consume(1, "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", 1601,
+                         &url, &host));
+    store.Show(1, "https://facebook-login.com/", "facebook-login.com",
+               "", 1000);
+    check(!store.Consume(1, "", 1001, &url, &host));
+    // ClearPending drops the prompt (Back / navigate away).
+    store.Show(1, "https://facebook-login.com/", "facebook-login.com",
+               "ffffffffffffffffffffffffffffffff", 1000);
+    store.ClearPending(1);
+    check(!store.Consume(1, "ffffffffffffffffffffffffffffffff", 1001,
+                         &url, &host));
+    // Grant is per-tab, per-host, expiring (900s).
+    store.Grant(1, "facebook-login.com", 1000);
+    check(store.Allowed(1, "facebook-login.com", 1000));
+    check(store.Allowed(1, "facebook-login.com", 1900));
+    check(!store.Allowed(1, "facebook-login.com", 1901));
+    check(!store.Allowed(2, "facebook-login.com", 1000));
+    check(!store.Allowed(1, "other-login.com", 1000));
+    check(!store.Allowed(-1, "facebook-login.com", 1000));
+    // EraseTab drops pending + allowance for that tab only.
+    store.Show(1, "https://facebook-login.com/", "facebook-login.com",
+               "11111111111111111111111111111111", 1000);
+    store.Grant(2, "facebook-login.com", 1000);
+    store.EraseTab(1);
+    check(!store.Allowed(1, "facebook-login.com", 1000));
+    check(!store.Consume(1, "11111111111111111111111111111111", 1001,
+                         &url, &host));
+    check(store.Allowed(2, "facebook-login.com", 1000));
+  }
   // RDAP: parse, thresholds, cache, privacy (registrable only).
   const char* rdap_json =
       "{\"events\":[{\"eventAction\":\"expiration\","

@@ -1,108 +1,101 @@
-// PAW-16: dynamic bundled locales/*.json loader with English fallback.
-(function (root) {
-  const FALLBACK = 'en';
-  const cache = Object.create(null);
-  let current = {code: FALLBACK, dir: 'ltr', strings: {}};
+// PAW-16 dynamic i18n: locale strings are loaded at runtime from the
+// bundled locales/*.json assets. In the app the native side reads the
+// exact allowlisted file and returns it over the isolated IPC bridge
+// (cefQuery / CefProcessMessage); in a plain browser harness the same
+// JSON is fetched relative to this page. English is the safe fallback
+// for a missing locale or a missing key. No strings are hard-coded here.
+(function () {
+  'use strict';
+  var cache = {};
+  var current = { code: 'en', dir: 'ltr', strings: {} };
+  var english = null;
 
-  function safeCode(code) {
-    const c = String(code || '').toLowerCase();
-    return /^[a-z]{2,8}$/.test(c) ? c : FALLBACK;
-  }
-
-  function flatten(raw) {
-    const out = {dir: 'ltr', name: '', strings: {}};
-    if (!raw || typeof raw !== 'object') return out;
-    if (raw._meta && typeof raw._meta === 'object') {
-      if (raw._meta.dir === 'rtl' || raw._meta.dir === 'ltr') out.dir = raw._meta.dir;
-      if (raw._meta.name) out.name = String(raw._meta.name);
-    }
-    Object.keys(raw).forEach((k) => {
-      if (k === '_meta') return;
-      if (typeof raw[k] === 'string') out.strings[k] = raw[k];
+  function parse(text) {
+    var data = JSON.parse(text);
+    var meta = data._meta || {};
+    var strings = {};
+    Object.keys(data).forEach(function (k) {
+      if (k !== '_meta' && typeof data[k] === 'string') strings[k] = data[k];
     });
-    return out;
+    return { code: meta.code || 'en', dir: meta.dir === 'rtl' ? 'rtl' : 'ltr',
+             name: meta.name || '', strings: strings };
   }
 
-  function sendNative(req) {
-    return new Promise((resolve) => {
-      if (!root.cefQuery) { resolve(''); return; }
-      root.cefQuery({
-        request: req,
-        onSuccess: (v) => resolve(v || ''),
-        onFailure: () => resolve('')
+  function viaNative(code) {
+    return new Promise(function (resolve, reject) {
+      if (!window.cefQuery) { reject(new Error('no native bridge')); return; }
+      window.cefQuery({
+        request: 'locale-load|' + code,
+        onSuccess: function (text) {
+          try { resolve(parse(text)); } catch (e) { reject(e); }
+        },
+        onFailure: function () { reject(new Error('locale load refused')); }
       });
     });
   }
 
-  async function fetchLocale(code) {
-    const c = safeCode(code);
-    if (cache[c]) return cache[c];
-    let raw = null;
-    try {
-      const res = await fetch('locales/' + c + '.json', {cache: 'no-store'});
-      if (res && res.ok) raw = await res.json();
-    } catch (e) {}
-    if (!raw) {
-      const payload = await sendNative('locale-get|' + c);
-      if (payload) {
-        try { raw = JSON.parse(payload); } catch (e) { raw = null; }
-      }
-    }
-    const loc = flatten(raw);
-    cache[c] = loc;
-    return loc;
+  function viaFetch(code) {
+    return fetch('locales/' + code + '.json').then(function (r) {
+      if (!r.ok) throw new Error('locale fetch ' + r.status);
+      return r.text();
+    }).then(parse);
   }
 
-  function lookup(strings, key, fallbackStrings) {
-    if (strings && strings[key]) return strings[key];
-    if (fallbackStrings && fallbackStrings[key]) return fallbackStrings[key];
-    return '';
+  function load(code) {
+    if (cache[code]) return Promise.resolve(cache[code]);
+    return viaNative(code).catch(function () { return viaFetch(code); })
+      .then(function (loc) { cache[code] = loc; return loc; });
   }
 
-  function applyToDom(loc, en) {
-    const strings = loc.strings || {};
-    const fallback = (en && en.strings) || {};
-    document.documentElement.lang = loc.code || FALLBACK;
-    document.documentElement.dir = loc.dir || 'ltr';
-    document.querySelectorAll('[data-i18n]').forEach((el) => {
-      const v = lookup(strings, el.getAttribute('data-i18n'), fallback);
-      if (v) el.textContent = v;
+  function t(key, fallback) {
+    if (current.strings[key]) return current.strings[key];
+    if (english && english.strings[key]) return english.strings[key];
+    return fallback || key;
+  }
+
+  function applyTo(root) {
+    root = root || document;
+    root.querySelectorAll('[data-i18n]').forEach(function (el) {
+      el.textContent = t(el.getAttribute('data-i18n'), el.textContent);
     });
-    document.querySelectorAll('[data-i18n-placeholder],[data-i18n-ph]').forEach((el) => {
-      const key = el.getAttribute('data-i18n-placeholder') || el.getAttribute('data-i18n-ph');
-      const v = lookup(strings, key, fallback);
-      if (v) el.placeholder = v;
+    root.querySelectorAll('[data-i18n-placeholder]').forEach(function (el) {
+      el.placeholder = t(el.getAttribute('data-i18n-placeholder'), el.placeholder);
     });
-    document.querySelectorAll('[data-i18n-title]').forEach((el) => {
-      const v = lookup(strings, el.getAttribute('data-i18n-title'), fallback);
-      if (v) el.title = v;
+    // Back-compat spelling used by the first i18n foundation.
+    root.querySelectorAll('[data-i18n-ph]').forEach(function (el) {
+      el.placeholder = t(el.getAttribute('data-i18n-ph'), el.placeholder);
     });
-    document.querySelectorAll('[data-i18n-aria-label]').forEach((el) => {
-      const v = lookup(strings, el.getAttribute('data-i18n-aria-label'), fallback);
-      if (v) el.setAttribute('aria-label', v);
+    root.querySelectorAll('[data-i18n-title]').forEach(function (el) {
+      el.title = t(el.getAttribute('data-i18n-title'), el.title);
+    });
+    root.querySelectorAll('[data-i18n-aria-label]').forEach(function (el) {
+      el.setAttribute('aria-label',
+        t(el.getAttribute('data-i18n-aria-label'),
+          el.getAttribute('aria-label') || ''));
     });
   }
 
-  async function applyLocale(code) {
-    const c = safeCode(code);
-    const en = await fetchLocale(FALLBACK);
-    const loc = c === FALLBACK ? en : await fetchLocale(c);
-    current = {
-      code: c,
-      dir: loc.dir || en.dir || 'ltr',
-      strings: Object.assign({}, en.strings, loc.strings)
-    };
-    applyToDom(current, en);
-    const sel = document.getElementById('localePick');
-    if (sel) sel.value = c;
-    try { localStorage.setItem('mp-locale', c); } catch (e) {}
-    return current;
+  function apply(code) {
+    if (!/^[a-z]{2}$/.test(code || '')) code = 'en';
+    return load('en').catch(function () { return null; }).then(function (en) {
+      english = en;
+      return load(code).catch(function () { return en; });
+    }).then(function (loc) {
+      if (!loc) return current;
+      current = loc;
+      document.documentElement.lang = loc.code;
+      document.documentElement.dir = loc.dir;
+      applyTo(document);
+      document.querySelectorAll('#localePick').forEach(function (sel) {
+        sel.value = loc.code;
+      });
+      try { localStorage.setItem('mp-locale', loc.code); } catch (e) {}
+      document.dispatchEvent(new CustomEvent('mewpaw-locale',
+        { detail: { code: loc.code, dir: loc.dir } }));
+      return loc;
+    });
   }
 
-  function t(key) {
-    return lookup(current.strings, key, cache[FALLBACK] && cache[FALLBACK].strings) || key;
-  }
-
-  root.mewpawI18n = {applyLocale, t, fetchLocale, safeCode, current: () => current};
-  root.applyLocale = applyLocale;
-})(window);
+  window.MewPawI18n = { load: load, apply: apply, applyTo: applyTo, t: t,
+                        current: function () { return current; } };
+})();

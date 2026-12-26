@@ -54,8 +54,9 @@
 #include <iphlpapi.h>
 #endif
 #include "include/cef_app.h"
-#if defined(_WIN32) && defined(MEWPAW_CEF_SANDBOX)
-#include "include/cef_sandbox_win.h"
+#if defined(_WIN32)
+#include "include/cef_sandbox_win.h"  // RunWinMain decl (bootstrap)
+#include <shellapi.h>  // CommandLineToArgvW
 #endif
 #include "include/cef_auth_callback.h"
 #include "include/cef_browser_process_handler.h"
@@ -135,6 +136,7 @@ static mewpaw::PawShield g_shield;
 static std::string g_start_url;
 static bool g_selftest = false;
 static std::string g_theme = "obsidian-gold";
+static std::string g_locale = "en";  // PAW-16 persisted UI language
 static std::string NormalizeTheme(const std::string& t){if(t=="cloud")return "porcelain-pearl";if(t=="violet")return "emerald-vault";if(t=="midnight")return "obsidian-gold";if(t=="obsidian-gold"||t=="brushed-titanium"||t=="porcelain-pearl"||t=="emerald-vault")return t;return "obsidian-gold";}
 static bool g_muted = false;
 static bool g_doh_enabled = true;  // derived: provider != system
@@ -179,7 +181,16 @@ static std::string g_toast;
 static CefRefPtr<CefWindow> g_window;
 static CefRefPtr<CefMessageRouterBrowserSide> g_router;
 static std::set<int> g_shell_ids;
-static std::set<std::string> g_phish_allowed;  // proceed-anyway hosts
+static mewpaw::PhishPendingStore g_phish;  // D4: per-tab pending + allowance
+// D7: toast/sound once per tab+host for blocked embedded frames.
+static std::set<std::pair<int, std::string>> g_phish_frame_toasted;
+static std::string NewPhishToken() {  // 128-bit, hex; empty = refuse
+  if (sodium_init() < 0) return "";
+  unsigned char raw[16]; randombytes_buf(raw, sizeof raw);
+  static const char* hex = "0123456789abcdef"; std::string out;
+  for (unsigned char b : raw) { out += hex[b >> 4]; out += hex[b & 15]; }
+  return out;
+}
 static std::string g_filter_url;               // settings filter_url=
 // Signed auto-update: default is the list published with the app
 // source; settings filter_url=off disables, a custom https URL
@@ -231,7 +242,7 @@ static mewpaw::sec::TabPromptStore<ProtocolPrompt> g_protocol_prompts;
 static std::set<std::string> g_protocol_allow_once;
 static double g_zoom = 1.0;
 static std::string g_selftest_tool;
-static const char* kVersion = "0.1.0";
+static const char* kVersion = "0.2.1";
 static mewpaw::Vault g_vault;
 static std::string g_vault_msg, g_generated, g_passkey_status;
 static std::string g_update_url, g_skipped_version;
@@ -274,6 +285,8 @@ static mewpaw::AgentCall g_pending_call;
 static bool g_pending_approval = false, g_agent_running = false;
 static mewpaw::AgentCall g_dom_probe_call;
 static bool g_dom_probe_pending = false;
+static int g_dom_probe_browser = -1;
+static std::string g_dom_probe_url;
 static bool g_agent_demo = false, g_agent_demo_started = false;
 static std::string g_agent_cli_task;
 static int g_agent_tab = -1;
@@ -281,9 +294,7 @@ static int g_agent_tab = -1;
 // Renderer C++ sends CefProcessMessage traffic the page cannot forge.
 static CefRefPtr<CefBrowser> g_dl_browser;
 static std::string g_shell_ui_path;
-static std::string g_settings_html_path;
 static std::string g_bundled_dir;
-static std::string g_locale = "en";
 static bool g_selftest_dl = false;
 static void SendProbe(CefRefPtr<CefBrowser> b, const std::string& kind,
                       const std::string& extra = "");
@@ -297,7 +308,13 @@ static std::string g_uninstall_pin_hash;  // Argon2id, empty=off (default)
 static std::string g_pin_msg;
 static std::string g_highest_update_seen;  // anti-replay, persisted
 static std::string g_filter_version_seen;  // signed filter anti-replay
-static CefRefPtr<CefRequestContext> g_isolated_ctx;
+// D12: three context classes, never one shared jar. Background
+// (app fetches/downloads) is cookieless; the private-tab session is
+// its own in-memory jar, reset when the last private tab closes.
+// There is deliberately no generic "isolated" context: every caller
+// must choose which jar it means.
+static CefRefPtr<CefRequestContext> g_background_ctx;  // app fetches/downloads
+static CefRefPtr<CefRequestContext> g_private_ctx;     // private-tab session
 static void BlockThirdPartyCookies(CefRefPtr<CefRequestContext> ctx) {
   if (!ctx) return;
   auto v = CefValue::Create();
@@ -305,17 +322,32 @@ static void BlockThirdPartyCookies(CefRefPtr<CefRequestContext> ctx) {
   CefString err;
   ctx->SetPreference("profile.block_third_party_cookies", v, err);
 }
-// Isolated in-memory context for downloads/fetches: no human cookies.
-static CefRefPtr<CefRequestContext> IsolatedContext() {
-  if (!g_isolated_ctx) {
-    CefRequestContextSettings rcs;
-    CefString(&rcs.accept_language_list) = "en";
-    rcs.persist_session_cookies = false;
-    g_isolated_ctx = CefRequestContext::CreateContext(rcs, nullptr);
-    BlockThirdPartyCookies(g_isolated_ctx);
+static CefRefPtr<CefRequestContext> MakeMemoryContext(bool block_cookies) {
+  CefRequestContextSettings rcs;
+  CefString(&rcs.accept_language_list) = "en";
+  rcs.persist_session_cookies = false;
+  auto ctx = CefRequestContext::CreateContext(rcs, nullptr);
+  BlockThirdPartyCookies(ctx);
+  if (block_cookies && ctx) {  // background: no cookies stored or sent
+    // NOTE (CEF verification pending): preference effect must be
+    // proven by the echo-fixture test in the packaged build; if the
+    // shipped CEF ignores it, fall back to a fresh context per fetch.
+    auto v = CefValue::Create(); v->SetInt(2);  // CONTENT_SETTING_BLOCK
+    CefString err;
+    ctx->SetPreference("profile.default_content_setting_values.cookies", v, err);
   }
-  return g_isolated_ctx;
+  return ctx;
 }
+static CefRefPtr<CefRequestContext> BackgroundContext() {
+  if (!g_background_ctx) g_background_ctx = MakeMemoryContext(true);
+  return g_background_ctx;
+}
+static CefRefPtr<CefRequestContext> PrivateContext() {
+  if (!g_private_ctx) g_private_ctx = MakeMemoryContext(false);
+  return g_private_ctx;
+}
+// Defined after g_tabs; called after every tab-erase site.
+static void MaybeResetPrivateContext();
 
 class DlHopGuard : public CefResourceRequestHandler {
  public:
@@ -323,8 +355,9 @@ class DlHopGuard : public CefResourceRequestHandler {
                                    CefRefPtr<CefRequest> req,
                                    CefRefPtr<CefCallback>) override {
     std::string url = req->GetURL().ToString();
+    if (url == "about:blank") return RV_CONTINUE;  // download browser home
     if (url.rfind("http://", 0) != 0 && url.rfind("https://", 0) != 0)
-      return RV_CONTINUE;
+      return RV_CANCEL;
     if (!g_selftest_dl && mewpaw::DownloadUrlBlocked(url, true))
       return RV_CANCEL;
     return RV_CONTINUE;
@@ -368,7 +401,7 @@ static void EnsureDownloadBrowser() {
   CefBrowserSettings settings;
   CefRefPtr<DlFetchClient> client = new DlFetchClient();
   CefBrowserHost::CreateBrowser(info, client, "about:blank", settings, nullptr,
-                                IsolatedContext());
+                                BackgroundContext());
 }
 
 static bool IsAgentBrowserId(int id);
@@ -498,10 +531,8 @@ static void LoadSettings() {
   std::string line;
   while (std::getline(f, line)) {
     if (line.rfind("theme=", 0) == 0) g_theme = line.substr(6);
-    if (line.rfind("locale=", 0) == 0) {
-      std::string loc = line.substr(7);
-      g_locale = mewpaw::shell::IsSafeLocaleCode(loc) ? loc : "en";
-    }
+    if (line.rfind("locale=", 0) == 0)
+      g_locale = mewpaw::shell::NormalizeLocaleCode(line.substr(7));
     if (line.rfind("muted=", 0) == 0) g_muted = line.substr(6) == "1";
     if (line.rfind("doh_provider=", 0) == 0) {
       g_doh_provider = line.substr(13);
@@ -580,39 +611,24 @@ static bool IsShellUrl(const std::string& u){
     return mewpaw::shell::IsExactShellUrl(u, ui);
   return false;
 }
+static std::string SettingsPagePath() {
+  return mewpaw::asset::SiblingFile(g_shell_ui_path, "settings.html");
+}
 static bool IsSettingsUrl(const std::string& u) {
-  if (!g_settings_html_path.empty())
-    return mewpaw::shell::IsExactSettingsUrl(u, g_settings_html_path);
-  if (const char* p = getenv("MEWPAW_SETTINGS_PATH"))
-    return mewpaw::shell::IsExactSettingsUrl(u, p);
+  if (!g_shell_ui_path.empty())
+    return mewpaw::shell::IsExactSettingsUrl(u, SettingsPagePath());
+  if (const char* st = getenv("MEWPAW_SETTINGS_PATH"))
+    return mewpaw::shell::IsExactSettingsUrl(u, st);
   return false;
-}
-static std::string SettingsPageUrl(const std::string& section) {
-  std::string s = mewpaw::shell::IsSafeSettingsSection(section) ? section
-                                                               : "appearance";
-  return FileUrl(FindAsset("settings.html")) + "?section=" + s +
-         "&theme=" + NormalizeTheme(g_theme);
-}
-static std::string DisplayTabUrl(const std::string& url) {
-  if (IsSettingsUrl(url) || mewpaw::shell::IsMewpawSettingsUrl(url))
-    return "mewpaw://settings";
-  return url;
-}
-static std::string ReadFile(const std::string& path);
-static std::string ReadLocaleJson(const std::string& code) {
-  std::string c = mewpaw::shell::IsSafeLocaleCode(code) ? code : "en";
-  std::string path = FindAsset("locales/" + c + ".json");
-  std::string body = ReadFile(path);
-  if (body.empty() && c != "en") body = ReadFile(FindAsset("locales/en.json"));
-  return body;
 }
 static bool AllowContentFileUrl(const std::string& u) {
   return mewpaw::shell::AllowContentFileUrl(u, g_bundled_dir, ExtDir());
 }
-static bool IsInterstitialUrl(const std::string& u){
- if(u.rfind("file://",0)!=0)return false;
- std::string path=u.substr(7); auto q=path.find('?'); if(q!=std::string::npos)path=path.substr(0,q);
- return path.size()>=18 && path.compare(path.size()-18,18,"/interstitial.html")==0;}
+static bool IsInterstitialUrl(const std::string& u) {
+  // D4: exact bundled page only, never a /interstitial.html suffix
+  // (extension/downloaded copies must not mint exemptions).
+  return mewpaw::shell::IsExactShellUrl(u, FindAsset("interstitial.html"));
+}
 static bool HttpsOrLocal(const std::string& u){
  if(u.rfind("https://",0)==0)return true;
  return u.rfind("http://127.0.0.1",0)==0||u.rfind("http://localhost",0)==0;}
@@ -620,6 +636,22 @@ static std::string ReadFile(const std::string& path) {
   std::ifstream f(path, std::ios::binary);
   return std::string((std::istreambuf_iterator<char>(f)),
                      std::istreambuf_iterator<char>());
+}
+// Bounded read for unauthenticated import files (vault/sync):
+// refuse oversize before allocating. Header caps in vault.h /
+// sync.h are the primary guard; this stops the read itself.
+static std::string ReadFileCapped(const std::string& path,
+                                  size_t max_bytes, bool* too_big) {
+  *too_big = false;
+  std::error_code ec;
+  auto sz = std::filesystem::file_size(path, ec);
+  if (!ec && sz > max_bytes) { *too_big = true; return ""; }
+  std::ifstream f(path, std::ios::binary);
+  std::string data(max_bytes + 1, '\0');
+  f.read(data.data(), (std::streamsize)data.size());
+  data.resize((size_t)f.gcount());
+  if (data.size() > max_bytes) { *too_big = true; return ""; }
+  return data;
 }
 // Write a private file: 0600 on POSIX. Windows relies on the user
 // profile ACL (labelled residual in docs/SIGNING.md).
@@ -838,10 +870,24 @@ struct Tab {
   bool is_private = false;  // memory-only: never history/session/sync
   std::string container = "personal";  // isolated identity profile
   bool pinned=false, sleeping=false, audio=false, sandbox=false;
-  CefRefPtr<CefRequestContext> sandbox_ctx;
+  // D12: tab-owned jar (sandbox / agent). Private tabs use the
+  // shared private session; normal tabs use their container.
+  CefRefPtr<CefRequestContext> own_ctx;
   int64_t last_active=0; std::string saved_state;  // scroll+form JSON
 };
 static std::vector<Tab> g_tabs;
+// D12: closing the last private tab ends the private session; the
+// next private tab starts clean. Sleeping private tabs still in
+// g_tabs keep the session alive (correct). Dropping our ref only
+// destroys the jar once erased tabs' views release it.
+static void MaybeResetPrivateContext() {
+  for (auto& t : g_tabs)
+    if (t.is_private && !t.sandbox) return;  // session still live
+  g_private_ctx = nullptr;
+}
+// Forward: defined with the container/shred code below; RestoreTab
+// (earlier) must restore into the tab's own jar, not a shared one.
+static CefRefPtr<CefRequestContext> TabContext(const Tab& t);
 static int g_active = 0;
 static std::vector<std::string> g_closed_tabs;
 static mewpaw::Library g_library;
@@ -916,6 +962,26 @@ static void LoadLibrary() {
 // ---- Extensions (own host; engine has no extension API) ----
 static mewpaw::ExtStore g_ext;
 static std::string g_ext_msg;
+// Live reporter grants, keyed by random token. One grant per
+// (browser, extension); re-injection replaces the previous one.
+static std::map<std::string, mewpaw::ExtReportGrant> g_ext_grants;
+static std::string ExtMintReportToken(const mewpaw::ExtRecord& e,
+                                      int browser_id,
+                                      const std::string& pattern,
+                                      const std::string& base_url) {
+  for (auto it = g_ext_grants.begin(); it != g_ext_grants.end();)
+    if (it->second.browser_id == browser_id && it->second.ext_id == e.id)
+      it = g_ext_grants.erase(it);
+    else ++it;
+  while (g_ext_grants.size() >= 256) g_ext_grants.erase(g_ext_grants.begin());
+  std::random_device rd;
+  char buf[33];
+  for (int i = 0; i < 4; i++)
+    snprintf(buf + i * 8, 9, "%08x", (unsigned)rd());
+  std::string token(buf, 32);
+  g_ext_grants[token] = {e.id, browser_id, pattern, base_url};
+  return token;
+}
 struct ExtPending {
   bool active = false;
   mewpaw::ExtManifest manifest;
@@ -951,6 +1017,15 @@ static void LoadExtensions() {
     g_ext.exts.push_back(r);
   }
   g_ext.ParseState(ReadFile(ExtStatePath()));
+  // Legacy installs predate host grants: grandfather their current
+  // manifest hosts once (persisted on next save). Reinstall or
+  // upgrade re-prompts with full disclosure and re-records.
+  for (auto& e : g_ext.exts)
+    if (!e.host_grant_recorded) {
+      auto hosts = mewpaw::ExtHostPatterns(e.manifest);
+      e.approved_hosts = {hosts.begin(), hosts.end()};
+      e.host_grant_recorded = true;
+    }
   printf("EXTENSIONS installed=%d\n", (int)g_ext.exts.size());
   fflush(stdout);
 }
@@ -1021,6 +1096,10 @@ static void ExtConfirmInstall() {
     existing->manifest = m;
     existing->update_url = m.update_url;
     existing->latest_seen.clear();
+    // The prompt just disclosed these hosts; record the grant.
+    auto hosts = mewpaw::ExtHostPatterns(m);
+    existing->approved_hosts = {hosts.begin(), hosts.end()};
+    existing->host_grant_recorded = true;
     g_ext_msg = m.name + " updated to v" + m.version + ".";
   } else {
     mewpaw::ExtRecord r;
@@ -1028,6 +1107,9 @@ static void ExtConfirmInstall() {
     r.version = m.version; r.description = m.description;
     r.manifest_version = m.manifest_version;
     r.update_url = m.update_url; r.manifest = m;
+    auto hosts = mewpaw::ExtHostPatterns(m);
+    r.approved_hosts = {hosts.begin(), hosts.end()};
+    r.host_grant_recorded = true;
     g_ext.exts.push_back(r);
     g_ext_msg = m.name + " v" + m.version +
         " installed. Private tabs: off (opt in per extension).";
@@ -1125,6 +1207,9 @@ struct DlItem {
   int attempts = 0;
   std::string sha256, verdict, findings, final_path, error, etag;
   std::string last_modified, container;  // If-Range validator + auth context
+  // D12: which jar a download may use: background|container|private.
+  // Never persisted as a container name; legacy rows normalise on load.
+  std::string ctx_kind = "background";
   std::string page_url;                  // source page for fresh-link reopen
   int64_t speed_cap_kbps = 0;            // per-download cap (0 = global only)
   int64_t last_flush_ms = 0, bytes_since_flush = 0;
@@ -1136,6 +1221,9 @@ struct DlItem {
   std::vector<std::string> mirrors;
   int64_t added_at = 0;
   bool reconciling = false;  // disk-thread truncate/size in flight
+  int64_t generation = 0;    // bumped on fallback reset; stale callbacks die
+  int active_requests = 0;   // SegFetch completions still outstanding
+  bool resetting = false;    // fallback reset waiting for drain
 };
 static std::vector<DlItem> g_downloads;
 static std::map<uint32_t, std::pair<std::string, std::string>> g_native_dl;
@@ -1192,11 +1280,16 @@ static void EraseTabSecurity(int browser_id) {
   g_https_prompts.EraseTab(browser_id);
   g_protocol_prompts.EraseTab(browser_id);
   g_tab_net.Erase(browser_id);
+  g_phish.EraseTab(browser_id);  // D4: pending + allowance die with tab
+  for (auto it = g_phish_frame_toasted.begin();
+       it != g_phish_frame_toasted.end();)
+    it = it->first == browser_id ? g_phish_frame_toasted.erase(it)
+                                 : std::next(it);
 }
 static void Broadcast() {
   std::ostringstream js;
   auto b = ActiveBrowser();
-  std::string url = b ? DisplayTabUrl(b->GetMainFrame()->GetURL().ToString()) : "";
+  std::string url = b ? b->GetMainFrame()->GetURL().ToString() : "";
   js << "window.mewpawState&&window.mewpawState({theme:" << JsString(g_theme)
      << ",locale:" << JsString(g_locale)
      << ",url:\"" << JsonEscape(url) << "\",host:\"" << JsonEscape(ActiveHost())
@@ -1444,7 +1537,9 @@ static void Broadcast() {
        << "\",background:\"" << JsonEscape(m.background)
        << "\",permissions:[";
     bool fp = true;
-    for (auto& perm : m.permissions) {
+    // Disclose API permissions AND every host the extension can
+    // run on (host_permissions + content-script matches).
+    for (auto& perm : mewpaw::ExtDisclosedPermissions(m)) {
       if (!fp) js << ",";
       fp = false;
       js << "{raw:\"" << JsonEscape(perm) << "\",plain:\""
@@ -1542,12 +1637,14 @@ static void Broadcast() {
   if (getenv("MEWPAW_SEARCH_DEMO")) js << "document.getElementById(\"searchBox\")?.scrollIntoView();";
   for (auto& sb : g_shell_browsers)
     if (sb) sb->GetMainFrame()->ExecuteJavaScript(js.str(), sb->GetMainFrame()->GetURL(), 0);
+  // PAW-16: full-tab settings receives the same live state broadcast.
   for (auto& t : g_tabs) {
-    if (!t.view || !t.view->GetBrowser() || !t.view->GetBrowser()->GetMainFrame())
-      continue;
-    auto* frame = t.view->GetBrowser()->GetMainFrame();
-    if (IsSettingsUrl(frame->GetURL().ToString()))
-      frame->ExecuteJavaScript(js.str(), frame->GetURL(), 0);
+    if (!t.view) continue;
+    auto tb = t.view->GetBrowser();
+    if (tb && tb->GetMainFrame() &&
+        IsSettingsUrl(tb->GetMainFrame()->GetURL().ToString()))
+      tb->GetMainFrame()->ExecuteJavaScript(
+          js.str(), tb->GetMainFrame()->GetURL(), 0);
   }
 }
 static void RestoreTab(int idx);
@@ -1827,39 +1924,27 @@ static void ClosePanel() {
 }
 
 // ---- Panel tools (real, labelled where partial) ----
-static int FindSettingsTab() {
-  for (int i = 0; i < (int)g_tabs.size(); i++) {
-    std::string u = g_tabs[i].url;
-    if (g_tabs[i].view && g_tabs[i].view->GetBrowser() &&
-        g_tabs[i].view->GetBrowser()->GetMainFrame())
-      u = g_tabs[i].view->GetBrowser()->GetMainFrame()->GetURL().ToString();
-    if (IsSettingsUrl(u) || mewpaw::shell::IsMewpawSettingsUrl(u)) return i;
-  }
-  return -1;
-}
 static void OpenSettingsSection(const std::string& section,
                                 const std::string& scroll_id) {
-  g_settings_section = mewpaw::shell::IsSafeSettingsSection(section)
-                           ? section
-                           : "appearance";
-  if (g_panel_mode == "settings") ClosePanel();
-  if (!scroll_id.empty()) g_scroll_to = scroll_id;
-  std::string url = SettingsPageUrl(g_settings_section);
-  int idx = FindSettingsTab();
-  if (idx >= 0) {
-    ShowTab(idx);
-    auto* browser = g_tabs[idx].view ? g_tabs[idx].view->GetBrowser() : nullptr;
-    if (browser && browser->GetMainFrame())
-      browser->GetMainFrame()->LoadURL(url);
-    g_tabs[idx].url = "mewpaw://settings";
-    g_tabs[idx].title = "Settings";
-    return;
+  // PAW-16: Settings is a full tab (mewpaw://settings), not a
+  // slide-over. Reuse the open settings tab when there is one.
+  (void)scroll_id;
+  g_settings_section = section.empty() ? "appearance" : section;
+  ClosePanel();
+  std::string url = FileUrl(SettingsPagePath()) +
+                    "?section=" + g_settings_section;
+  for (size_t i = 0; i < g_tabs.size(); i++) {
+    if (!g_tabs[i].view) continue;
+    auto tb = g_tabs[i].view->GetBrowser();
+    if (tb && tb->GetMainFrame() &&
+        IsSettingsUrl(tb->GetMainFrame()->GetURL().ToString())) {
+      ShowTab((int)i);
+      tb->GetMainFrame()->LoadURL(url);
+      Broadcast();
+      return;
+    }
   }
   AddTab(url);
-  if (g_active >= 0 && g_active < (int)g_tabs.size()) {
-    g_tabs[g_active].url = "mewpaw://settings";
-    g_tabs[g_active].title = "Settings";
-  }
 }
 static void OpenToolsView(const std::string& view, const std::string& scroll_id) {
   g_tools_view = view;
@@ -2065,7 +2150,7 @@ static void StartFilterUpdate() {
   auto req = CefRequest::Create();
   req->SetURL(url);
   req->SetMethod("GET");
-  CefURLRequest::Create(req, new FilterFetch(), IsolatedContext());
+  CefURLRequest::Create(req, new FilterFetch(), BackgroundContext());
   g_toast = "Checking for filter list updates...";
 }
 
@@ -2086,7 +2171,9 @@ static int64_t NowDays() { return (int64_t)time(nullptr) / 86400; }
 struct RdapFetch : CefURLRequestClient {
   std::string reg, data;
   bool demo = false;
-  RdapFetch(std::string r, bool d) : reg(r), demo(d) {}
+  int browser_id = -1;  // D4: allowance is per-tab; -1 = never allowed
+  RdapFetch(std::string r, bool d, int bid = -1)
+      : reg(r), demo(d), browser_id(bid) {}
   void OnDownloadData(CefRefPtr<CefURLRequest>, const void* d, size_t n) override {
     if (data.size() < 512 * 1024) data.append((const char*)d, n);
   }
@@ -2109,7 +2196,9 @@ struct RdapFetch : CefURLRequestClient {
     if (demo) { g_toast = g_domain_age_label; }
     if (age >= 0 && age < 30) {
       auto verdict = mewpaw::CheckPhishing("https://" + reg + "/", age);
-      if (!verdict.brand.empty() && !g_phish_allowed.count(reg)) {
+      if (!verdict.brand.empty() &&
+          !g_phish.Allowed(browser_id, verdict.host,
+                           (int64_t)time(nullptr))) {
         PlaySoundFile("mewpaw-security-alert.wav");
         g_toast = verdict.message;
       }
@@ -2124,7 +2213,8 @@ struct RdapFetch : CefURLRequestClient {
   }
   IMPLEMENT_REFCOUNTING(RdapFetch);
 };
-static void StartRdapLookup(const std::string& registrable, bool demo) {
+static void StartRdapLookup(const std::string& registrable, bool demo,
+                            int browser_id = -1) {
   std::string url = mewpaw::RdapUrl(registrable);
   // Test hook: localhost fixture server only, never a remote override.
   if (const char* base = getenv("MEWPAW_RDAP_BASE"))
@@ -2148,10 +2238,11 @@ static void StartRdapLookup(const std::string& registrable, bool demo) {
   auto req = CefRequest::Create();
   req->SetURL(url);
   req->SetMethod("GET");
-  CefURLRequest::Create(req, new RdapFetch(registrable, demo),
-                        IsolatedContext());
+  CefURLRequest::Create(req, new RdapFetch(registrable, demo, browser_id),
+                        BackgroundContext());
 }
-static int CachedAgeOrFetch(const std::string& registrable) {
+static int CachedAgeOrFetch(const std::string& registrable,
+                            int browser_id = -1) {
   int age;
   if (g_rdap_cache.Get(registrable, (int64_t)time(nullptr), &age)) {
     auto info = mewpaw::AgeFromRegistration(
@@ -2159,7 +2250,15 @@ static int CachedAgeOrFetch(const std::string& registrable) {
     g_domain_age_label = registrable + " - " + info.label + " (cached)";
     return age;
   }
-  StartRdapLookup(registrable, false);
+  StartRdapLookup(registrable, false, browser_id);
+  return -1;
+}
+// D7: cache-read only, never a fetch. Subframe verdicts must not
+// trigger an RDAP lookup per embedded host (fetch storm + leak).
+static int CachedAgeOnly(const std::string& registrable) {
+  int age;
+  if (g_rdap_cache.Get(registrable, (int64_t)time(nullptr), &age))
+    return age;
   return -1;
 }
 
@@ -2410,7 +2509,7 @@ static void ReportAction(const std::string& action,
       client->body = prep.body;
       client->screenshot_path =
           screenshot ? g_report_screenshot_path : "";
-      CefURLRequest::Create(req, client, IsolatedContext());
+      CefURLRequest::Create(req, client, BackgroundContext());
       g_report_msg = "Sending the report directly (token from the "
                      "environment; it is not stored or shown)...";
       return;
@@ -2438,8 +2537,12 @@ static void VaultAction(const std::string& action, const std::string& arg) {
       printf("VAULT created\n"); fflush(stdout);
     } else g_vault_msg = why;
   } else if (action == "vault-unlock" && !f.empty()) {
+    bool too_big = false;
+    std::string vault_blob =
+        ReadFileCapped(VaultPath(), mewpaw::kMaxVaultBlob, &too_big);
     if (VaultUnlockBlocked(&why)) { g_vault_msg = why; }
-    else if (g_vault.Unlock(f[0], ReadFile(VaultPath()), &why)) {
+    else if (too_big) { g_vault_msg = "Vault file is too large - refused."; }
+    else if (g_vault.Unlock(f[0], vault_blob, &why)) {
       VaultUnlockedNow();
       g_vault_msg = "Vault unlocked: " +
           std::to_string(g_vault.entries.size()) + " entr(ies).";
@@ -2475,8 +2578,12 @@ static void VaultAction(const std::string& action, const std::string& arg) {
         " (still needs your vault password to open).";
     printf("VAULT exported %s\n", path.c_str()); fflush(stdout);
   } else if (action == "vault-import" && !f.empty()) {
-    std::string blob = ReadFile(UserDataDir() + "/vault-backup.mewpawvault");
+    bool too_big = false;
+    std::string blob = ReadFileCapped(
+        UserDataDir() + "/vault-backup.mewpawvault",
+        mewpaw::kMaxVaultBlob, &too_big);
     mewpaw::Vault probe;
+    if (too_big) { g_vault_msg = "Import refused: vault backup is too large."; return; }
     if (blob.empty()) { g_vault_msg = "No vault-backup.mewpawvault found to import."; return; }
     if (VaultUnlockBlocked(&why)) { g_vault_msg = why; return; }
     if (!probe.Unlock(f[0], blob, &why)) {
@@ -2624,14 +2731,14 @@ static void StartUpdateCheck() {
   }
   auto req = CefRequest::Create();
   req->SetURL(g_update_url); req->SetMethod("GET");
-  CefURLRequest::Create(req, new UpdateFetch(true), IsolatedContext());
+  CefURLRequest::Create(req, new UpdateFetch(true), BackgroundContext());
   g_update_msg = "Checking for signed updates...";
 }
 static void StartUpdateDownload() {
   if (!g_update_available) { g_update_msg = "No verified update waiting."; return; }
   auto req = CefRequest::Create();
   req->SetURL(g_pending_update.url); req->SetMethod("GET");
-  CefURLRequest::Create(req, new UpdateFetch(false), IsolatedContext());
+  CefURLRequest::Create(req, new UpdateFetch(false), BackgroundContext());
   g_update_msg = "Downloading update " + g_pending_update.version + "...";
 }
 
@@ -2648,7 +2755,7 @@ static DlItem* FindDl(const std::string& id) {
   for (auto& d : g_downloads) if (d.id == id) return &d;
   return nullptr;
 }
-static void SaveDownloads() {
+static bool SaveDownloads() {
   EnsureDir(DownloadsDir());
   std::ostringstream out;
   for (auto& d : g_downloads) {
@@ -2678,10 +2785,17 @@ static void SaveDownloads() {
         << UrlEncode(d.last_modified) << "\t" << (d.range_ok ? 1 : 0)
         << "\t" << UrlEncode(d.container) << "\t" << d.speed_cap_kbps
         << "\t" << UrlEncode(d.page_url)
+        << "\t" << UrlEncode(d.ctx_kind)
+        // Quarantine identity must survive restart: without it a
+        // restored quarantine row points at nothing. Trailing fields
+        // after ctx_kind; old readers ignore them.
+        << "\t" << UrlEncode(d.final_path) << "\t" << UrlEncode(d.sha256)
+        << "\t" << UrlEncode(d.verdict) << "\t" << UrlEncode(d.findings)
+        << "\t" << UrlEncode(d.error)
         << "\n";
   }
   // Atomic replace: a crash mid-save never leaves a torn manifest.
-  mewpaw::dl::AtomicWriteFile(DownloadsDir() + "/state.txt", out.str());
+  return mewpaw::dl::AtomicWriteFile(DownloadsDir() + "/state.txt", out.str());
 }
 static void LoadDownloads() {
   std::ifstream f(DownloadsDir() + "/state.txt");
@@ -2699,8 +2813,19 @@ static void LoadDownloads() {
     DlItem d;
     d.id = UrlDecode(p[0]); d.url = UrlDecode(p[1]);
     d.name = UrlDecode(p[2]); d.kind = p[3];
-    d.total = atoll(p[4].c_str());
-    d.status = p[5] == "quarantine" ? "quarantine" : "paused";
+    {
+      int64_t parsed_total = -1;
+      // Manifest total may be -1 (unknown); strict-parse the rest.
+      if (p[4] == "-1") d.total = -1;
+      else if (mewpaw::dl::ParseInt64Strict(p[4], parsed_total))
+        d.total = parsed_total;
+      else d.total = -1;
+    }
+    bool oversize_record = d.total > mewpaw::dl::kMaxDownloadBytes;
+    bool invalid_segment = false;
+    d.status = p[5] == "quarantine" ? "quarantine"
+               : p[5] == "error"  ? "error"
+                                  : "paused";
     d.seg_index = (size_t)atoll(p[6].c_str());
     for (auto& c : d.name) if (c=='/'||c=='\\'||c==':'||c=='*'||c=='?'||c=='"'||c=='<'||c=='>'||c=='|') c='_';
     if (d.name.empty()||d.name=="."||d.name=="..") d.name="download.bin";
@@ -2713,14 +2838,35 @@ static void LoadDownloads() {
         auto c = p[7].find(',', sp);
         std::string one = p[7].substr(sp, c == std::string::npos
                                               ? std::string::npos : c - sp);
-        long long a = 0, b = -1, dn = 0;
-        sscanf(one.c_str(), "%lld:%lld:%lld", &a, &b, &dn);
-        mewpaw::Segment sg; sg.start = a; sg.end = b; sg.done = dn;
-        d.segments.push_back(sg);
+        // Strict triple parse; any invalid segment forces re-probe.
+        std::vector<std::string> fields; size_t fp = 0;
+        while (true) {
+          auto colon = one.find(':', fp);
+          fields.push_back(one.substr(fp, colon == std::string::npos
+                                         ? std::string::npos : colon - fp));
+          if (colon == std::string::npos) break;
+          fp = colon + 1;
+        }
+        int64_t a = 0, b = -1, dn = 0;
+        bool ok = fields.size() == 3 &&
+                  mewpaw::dl::ParseInt64Strict(fields[0], a) &&
+                  (fields[1] == "-1" ||
+                   mewpaw::dl::ParseInt64Strict(fields[1], b)) &&
+                  mewpaw::dl::ParseInt64Strict(fields[2], dn) &&
+                  a >= 0 && dn >= 0 &&
+                  (b == -1 || (a <= b && b < mewpaw::dl::kMaxDownloadBytes));
+        if (ok) {
+          mewpaw::Segment sg; sg.start = a; sg.end = b; sg.done = dn;
+          d.segments.push_back(sg);
+        } else {
+          d.probed = false;
+          invalid_segment = true;
+        }
         if (c == std::string::npos) break;
         sp = c + 1;
       }
     }
+    if (invalid_segment) d.segments.clear();  // re-probe + replan
     if (p.size() > 8 && !p[8].empty()) {
       size_t sp = 0;
       while (true) {
@@ -2738,7 +2884,53 @@ static void LoadDownloads() {
     if (p.size() > 14) d.container = UrlDecode(p[14]);
     if (p.size() > 15) d.speed_cap_kbps = atoll(p[15].c_str());
     if (p.size() > 16) d.page_url = UrlDecode(p[16]);
-    if (!d.etag.empty() || d.range_ok) d.probed = d.total > 0;
+    if (p.size() > 17) d.ctx_kind = UrlDecode(p[17]);
+    // Legacy rows recorded container="private"/"sandbox" (or an
+    // unknown id), which used to fall back to the persistent Personal
+    // jar. They load as background, never Personal. A persisted
+    // private download resumes in a fresh private jar (cookies gone).
+    if (d.ctx_kind == "private") {
+      d.container.clear();
+    } else if (d.ctx_kind == "container" &&
+               g_containers.Find(d.container)) {
+      // keep container id as recorded
+    } else if (p.size() <= 17 && g_containers.Find(d.container)) {
+      d.ctx_kind = "container";  // legacy real-container download
+    } else {
+      d.ctx_kind = "background";
+      d.container.clear();
+    }
+    if (p.size() > 18) d.final_path = UrlDecode(p[18]);
+    if (p.size() > 19) d.sha256 = UrlDecode(p[19]);
+    if (p.size() > 20) d.verdict = UrlDecode(p[20]);
+    if (p.size() > 21) d.findings = UrlDecode(p[21]);
+    if (p.size() > 22) d.error = UrlDecode(p[22]);
+    // final_path is later passed to rename/remove (release/cancel):
+    // a crafted state.txt must not aim it outside quarantine, any status.
+    if (!d.final_path.empty()) {
+      std::string prefix = QuarantineDir() + "/";
+      std::string leaf = d.final_path.rfind(prefix, 0) == 0
+                             ? d.final_path.substr(prefix.size())
+                             : "";
+      if (leaf.empty() || leaf.find('/') != std::string::npos ||
+          leaf.find('\\') != std::string::npos || leaf == "." ||
+          leaf == "..")
+        d.final_path.clear();
+    }
+    if (d.status == "quarantine" &&
+        !mewpaw::QuarantineIdentityValid(d.final_path, QuarantineDir(),
+                                         d.sha256)) {
+      // Pre-fix manifest or tampered state: identity is unrecoverable.
+      // Never guess a file by name; fail honestly, keep the row visible.
+      d.status = "error";
+      d.error = "Quarantine record was incomplete after restart - "
+                "the checked file could not be identified. "
+                "Download it again.";
+      d.final_path.clear();
+    }
+    if (!invalid_segment && !oversize_record &&
+        (!d.etag.empty() || d.range_ok)) d.probed = d.total > 0;
+    if (invalid_segment) d.probed = false;
     // Crash recovery: disk is truth. Reconcile every segment against
     // its actual .part size so resume starts at the flushed offset.
     for (size_t i = 0; i < d.segments.size(); i++) {
@@ -2750,6 +2942,13 @@ static void LoadDownloads() {
           s.done, mewpaw::dl::DiskFileSize(part), s.Length());
       s.state = s.Complete() ? mewpaw::dl::SegState::Done
                              : mewpaw::dl::SegState::Idle;
+    }
+    if (oversize_record) {
+      d.status = "error";
+      d.error = "Download refused: larger than the 16 GiB limit.";
+    } else if (d.status == "quarantine" && d.kind != "stream" &&
+               !mewpaw::dl::AllComplete(d.segments)) {
+      d.status = "paused";  // short parts must not sit as complete
     }
     if (p.size() > 10 && !p[10].empty()) {
       size_t sp = 0;
@@ -2779,6 +2978,7 @@ static std::string PartPath(const DlItem& d, size_t seg) {
 static void StartDownload(DlItem& d);
 static void FinishDownload(DlItem& d);
 static void MaybeStartQueue();
+static void CompleteSingleRestart(DlItem& d);
 
 static std::map<std::string, CefRefPtr<CefURLRequest>> g_dl_requests;
 // Global + per-download token buckets (PAW-03): exact long-run rate
@@ -2794,6 +2994,42 @@ static std::set<std::string> g_steal_cancels;
 static mewpaw::DiskWorker& Disk() {
   static mewpaw::DiskWorker w;
   return w;
+}
+
+// D19: finish a range-fallback reset only after every pre-reset stream
+// has drained (active_requests == 0). Parts are removed on the disk
+// thread, FIFO behind every queued write, never on the UI thread.
+static void CompleteSingleRestart(DlItem& d) {
+  std::vector<std::string> parts;
+  for (size_t i = 0; i < d.segments.size(); i++) parts.push_back(PartPath(d, i));
+  std::string id = d.id;
+  int64_t gen = d.generation;
+  Disk().Post([id, gen, parts]() {
+    for (const auto& p : parts) remove(p.c_str());
+    struct ResetUi : CefTask {
+      std::string id;
+      int64_t gen;
+      ResetUi(std::string i, int64_t g) : id(std::move(i)), gen(g) {}
+      void Execute() override {
+        DlItem* dd = FindDl(id);
+        if (!dd || dd->generation != gen || !dd->resetting) return;
+        dd->resetting = false;
+        dd->segments.clear();
+        mewpaw::Segment one; one.start = 0; one.end = -1; one.done = 0;
+        dd->segments.push_back(one);
+        dd->range_ok = false;
+        dd->etag.clear(); dd->last_modified.clear();
+        dd->total = -1; dd->probed = true;
+        dd->error = "Server does not support resume ranges - "
+                    "restarted as a single stream.";
+        SaveDownloads();
+        if (dd->status == "downloading") StartDownload(*dd);
+        Broadcast();
+      }
+      IMPLEMENT_REFCOUNTING(ResetUi);
+    };
+    CefPostTask(TID_UI, new ResetUi(id, gen));
+  });
 }
 
 static bool DesktopOnWifi() {
@@ -2910,10 +3146,18 @@ struct SegFetch : CefURLRequestClient {
   CefRefPtr<CefURLRequest> req;
   int64_t probe_bytes = 0;
   int64_t expect_from = 0, expect_to = -1;
+  int64_t received = 0;
+  int64_t promised = -1;
+  int64_t resp_total = -1;
+  int64_t base_done = 0;
+  int64_t saved_total = -1;
+  std::string saved_etag, saved_lm;
+  bool permanent = false, oversize = false, complete_already = false;
   bool validated = false, rejected = false, restart_single = false;
   bool throttled = false;
   int64_t pace_wait_ms = 0;
   bool drained = false;
+  int64_t generation = 0;  // DlItem generation at launch (D19 fence)
   int64_t drained_disk = -1;  // .part size measured on the disk thread
   std::ofstream part;  // unused: writes go through the disk worker
   SegFetch(std::string i, size_t s, bool p = false)
@@ -2926,88 +3170,127 @@ struct SegFetch : CefURLRequestClient {
       if (mewpaw::FLow(k.ToString()) == name) return v.ToString();
     return "";
   }
+  // Returns false when the body must not be written.
+  bool ValidateResponse(CefRefPtr<CefURLRequest> r) {
+    validated = true;
+    int status = r->GetResponse() ? r->GetResponse()->GetStatus() : 0;
+    mewpaw::dl::AppendContext c;
+    c.status = status;
+    c.content_range = Header(r, "content-range");
+    c.expected_from = expect_from;
+    c.segment_end = expect_to;
+    c.saved_total = saved_total;
+    c.saved_etag = saved_etag;
+    c.saved_last_modified = saved_lm;
+    c.resp_etag = Header(r, "etag");
+    c.resp_last_modified = Header(r, "last-modified");
+    std::string cl = Header(r, "content-length");
+    int64_t cln = -1;
+    if (!cl.empty() && mewpaw::dl::ParseInt64Strict(cl, cln))
+      c.content_length = cln;
+    std::string enc = mewpaw::FLow(Header(r, "content-encoding"));
+    c.content_encoded = !enc.empty() && enc != "identity";
+    auto res = mewpaw::dl::ValidateAppendEx(c);
+    promised = res.promised;
+    resp_total = res.resp_total;
+    permanent = res.permanent;
+    DlItem* d = FindDl(id);
+    switch (res.verdict) {
+      case mewpaw::dl::AppendVerdict::Reject:
+      case mewpaw::dl::AppendVerdict::ExpiredLink:
+        rejected = true; return false;
+      case mewpaw::dl::AppendVerdict::RestartSingle:
+        restart_single = true; return false;
+      case mewpaw::dl::AppendVerdict::CompleteAlready:
+        complete_already = true; return false;
+      case mewpaw::dl::AppendVerdict::Append:
+        break;
+    }
+    if (d && d->kind != "stream") {
+      // Adopt only after proof; never overwrite on mismatch.
+      if (!c.resp_etag.empty()) d->etag = c.resp_etag;
+      if (!c.resp_last_modified.empty())
+        d->last_modified = c.resp_last_modified;
+      if (resp_total > 0 && d->total <= 0) d->total = resp_total;
+      if (status == 206) d->range_ok = true;
+    }
+    return true;
+  }
+  void ApplyWrite(int64_t disk, int64_t n) {
+    DlItem* dd = FindDl(id);
+    if (!dd) return;
+    if (generation != dd->generation) return;  // stale pre-reset write
+    int64_t now = NowMs();
+    if (dd->kind == "stream") {
+      if (dd->segments.empty()) dd->segments.push_back(mewpaw::Segment());
+      dd->segments[0].done = mewpaw::dl::MonotonicWriteDone(
+          dd->segments[0].done, disk, dd->segments[0].Length());
+      dd->segments[0].last_data_ms = now;
+    } else if (seg < dd->segments.size()) {
+      auto& s = dd->segments[seg];
+      s.done = mewpaw::dl::MonotonicWriteDone(s.done, disk, s.Length());
+      s.last_data_ms = now;
+      s.state = mewpaw::dl::SegState::Active;
+    }
+    dd->bytes_since_flush += n;
+    if (mewpaw::dl::ShouldFlushManifest(now, dd->last_flush_ms,
+                                         dd->bytes_since_flush)) {
+      dd->last_flush_ms = now;
+      dd->bytes_since_flush = 0;
+      SaveDownloads();
+    }
+  }
+  struct DoneWriteTask : CefTask {
+    CefRefPtr<SegFetch> self;
+    int64_t disk, n;
+    DoneWriteTask(CefRefPtr<SegFetch> s, int64_t dsk, int64_t bytes)
+        : self(s), disk(dsk), n(bytes) {}
+    void Execute() override { self->ApplyWrite(disk, n); }
+    IMPLEMENT_REFCOUNTING(DoneWriteTask);
+  };
   void OnDownloadData(CefRefPtr<CefURLRequest> r, const void* data,
                       size_t n) override {
     DlItem* d = FindDl(id);
-    if (!d || d->status != "downloading") { r->Cancel(); return; }
+    if (!d || d->status != "downloading" || generation != d->generation) {
+      r->Cancel();
+      return;
+    }
     if (probe) {
       probe_bytes += (int64_t)n;
       if (probe_bytes > 65536) r->Cancel();  // headers are enough
       return;
     }
-    if (!validated) {
-      validated = true;
-      int status = r->GetResponse() ? r->GetResponse()->GetStatus() : 0;
-      auto verdict = mewpaw::dl::ValidateAppend(
-          status, Header(r, "content-range"), expect_from, expect_to);
-      if (verdict == mewpaw::dl::AppendVerdict::Reject ||
-          verdict == mewpaw::dl::AppendVerdict::ExpiredLink) {
-        rejected = true;  // error/expired body is NEVER written to .part
-        r->Cancel();
-        return;
-      }
-      if (verdict == mewpaw::dl::AppendVerdict::RestartSingle) {
-        // Server ignored Range (or If-Range validator changed):
-        // truncate every part and restart cleanly single-stream.
-        restart_single = true;
-        r->Cancel();
-        return;
-      }
-      std::string etag = Header(r, "etag");
-      if (!etag.empty()) d->etag = etag;
-      std::string lm = Header(r, "last-modified");
-      if (!lm.empty()) d->last_modified = lm;
-      if (status == 206) d->range_ok = true;
-    }
-    if (rejected || restart_single) return;
-    // Bound writes to the segment end. After a work-steal split the
-    // donor range shrinks; leftover bytes must never land in the .part.
-    if (d->kind != "stream" && seg < d->segments.size()) {
-      int64_t room = mewpaw::dl::WritableRoom(d->segments[seg]);
-      if (room == 0) return;
-      if (room > 0 && (int64_t)n > room) n = (size_t)room;
+    if (!validated && !ValidateResponse(r)) { r->Cancel(); return; }
+    if (rejected || restart_single || complete_already) return;
+    // Bound by what THIS response promised and the global cap.
+    // s.done lags queued disk writes and must not size writes.
+    {
+      int64_t room = mewpaw::dl::kMaxDownloadBytes - base_done - received;
+      if (promised >= 0) room = std::min(room, promised - received);
+      if (d->kind != "stream" && expect_to >= 0)
+        room = std::min(room, expect_to - expect_from + 1 - received);
+      if (room <= 0) { oversize = true; r->Cancel(); return; }
+      if ((int64_t)n > room) { n = (size_t)room; oversize = true; }
+      received += (int64_t)n;
+      if (oversize) r->Cancel();  // valid prefix kept; completion errors
     }
     std::string path = PartPath(*d, d->kind == "stream" ? 0 : seg);
     std::string chunk((const char*)data, n);
-    std::string dl_id = id;
-    size_t dl_seg = seg;
-    Disk().Post([path, chunk, dl_id, dl_seg]() {
+    auto job = [path, chunk]() -> int64_t {
       std::ofstream out(path, std::ios::binary | std::ios::app);
-      if (!out) return;
+      if (!out) return -1;
       out.write(chunk.data(), (std::streamsize)chunk.size());
       out.flush();
-      int64_t disk = mewpaw::dl::DiskFileSize(path);
-      struct DoneWrite : CefTask {
-        std::string id; size_t seg; int64_t disk; int64_t n;
-        DoneWrite(std::string i, size_t s, int64_t dsk, int64_t bytes)
-            : id(std::move(i)), seg(s), disk(dsk), n(bytes) {}
-        void Execute() override {
-          DlItem* dd = FindDl(id);
-          if (!dd) return;
-          int64_t now = NowMs();
-          if (dd->kind == "stream") {
-            if (dd->segments.empty()) dd->segments.push_back(mewpaw::Segment());
-            dd->segments[0].done = mewpaw::dl::MonotonicWriteDone(
-                dd->segments[0].done, disk, dd->segments[0].Length());
-            dd->segments[0].last_data_ms = now;
-          } else if (seg < dd->segments.size()) {
-            auto& s = dd->segments[seg];
-            s.done = mewpaw::dl::MonotonicWriteDone(s.done, disk, s.Length());
-            s.last_data_ms = now;
-            s.state = mewpaw::dl::SegState::Active;
-          }
-          dd->bytes_since_flush += n;
-          if (mewpaw::dl::ShouldFlushManifest(now, dd->last_flush_ms,
-                                              dd->bytes_since_flush)) {
-            dd->last_flush_ms = now;
-            dd->bytes_since_flush = 0;
-            SaveDownloads();
-          }
-        }
-        IMPLEMENT_REFCOUNTING(DoneWrite);
-      };
-      CefPostTask(TID_UI, new DoneWrite(dl_id, dl_seg, disk, (int64_t)chunk.size()));
-    });
+      return out ? mewpaw::dl::DiskFileSize(path) : -1;
+    };
+    CefRefPtr<SegFetch> self = this;
+    bool queued = Disk().PostBytes(
+        (int64_t)chunk.size(),
+        [self, job, chunk_bytes = (int64_t)chunk.size()]() {
+          int64_t disk = job();
+          CefPostTask(TID_UI, new DoneWriteTask(self, disk, chunk_bytes));
+        });
+    if (!queued) ApplyWrite(job(), (int64_t)n);  // backpressure
     int64_t now = NowMs();
     if (d->kind == "stream") {
       if (d->segments.empty()) d->segments.push_back(mewpaw::Segment());
@@ -3076,6 +3359,20 @@ struct SegFetch : CefURLRequestClient {
       });
       return;
     }
+    if (d->active_requests > 0) d->active_requests--;
+    {
+      auto it = g_dl_requests.find(id + ":" + std::to_string(seg) +
+                                   (probe ? "p" : ""));
+      if (it != g_dl_requests.end() && it->second.get() == r.get())
+        g_dl_requests.erase(it);
+    }
+    if (generation != d->generation) {
+      // Stale stream from before a fallback reset: it must not touch
+      // segments, parts or state. The last one to drain runs the reset.
+      if (d->resetting && d->active_requests == 0) CompleteSingleRestart(*d);
+      SaveDownloads(); Broadcast();
+      return;
+    }
     int status = r->GetResponse() ? r->GetResponse()->GetStatus() : 0;
     {
       std::string final_url = r->GetRequest() ? r->GetRequest()->GetURL().ToString() : "";
@@ -3088,28 +3385,63 @@ struct SegFetch : CefURLRequestClient {
         return;
       }
     }
+    if (!probe && !validated) ValidateResponse(r);  // empty body
     if (probe) {
       if (d->status != "downloading") return;
       CefResponse::HeaderMap h;
       if (r->GetResponse()) r->GetResponse()->GetHeaderMap(h);
+      bool oversize_probe = false;
+      std::string probe_etag, probe_lm;
       for (auto& [k, v] : h) {
         std::string key = mewpaw::FLow(k.ToString());
         std::string val = v.ToString();
         if (key == "content-range") {
           auto cr = mewpaw::dl::ParseContentRange(val);
-          if (cr.valid && cr.total > 0) d->total = cr.total;
-          d->range_ok = status == 206 && cr.valid;
-        } else if (key == "content-length" && d->total <= 0) {
-          d->total = atoll(val.c_str());
+          if (cr.valid && !cr.unsatisfied && cr.total > 0) {
+            if (!mewpaw::dl::AdvertisedSizeAllowed(cr.total))
+              oversize_probe = true;
+            else d->total = cr.total;
+          }
+          d->range_ok = status == 206 && cr.valid && !cr.unsatisfied;
+        } else if (key == "content-length" && status == 200 &&
+                   d->total <= 0) {
+          int64_t cln = -1;
+          if (mewpaw::dl::ParseInt64Strict(val, cln)) {
+            if (!mewpaw::dl::AdvertisedSizeAllowed(cln))
+              oversize_probe = true;
+            else d->total = cln;
+          }
         } else if (key == "etag") {
-          d->etag = val;
+          probe_etag = val;
         } else if (key == "last-modified") {
-          d->last_modified = val;
+          probe_lm = val;
         } else if (key == "accept-ranges" &&
                    mewpaw::FLow(val).find("bytes") != std::string::npos) {
           d->range_ok = true;
         }
       }
+      if (oversize_probe) {
+        d->status = "error";
+        d->error = "Download refused: larger than the 16 GiB limit.";
+        SaveDownloads(); Broadcast(); MaybeStartQueue(); return;
+      }
+      {
+        bool have_bytes = mewpaw::dl::SegmentsDone(d->segments) > 0;
+        if (have_bytes && !d->etag.empty() && probe_etag != d->etag) {
+          for (size_t i = 0; i < d->segments.size(); i++)
+            remove(PartPath(*d, i).c_str());
+          d->segments.clear(); d->total = -1;
+          // Re-adopt total from this probe if it proved one via CR:
+          // (total was set above only when allowed; clearing here
+          // forces a fresh probe cycle to re-prove it.)
+          d->probed = false;
+          if (!probe_etag.empty()) d->etag = probe_etag;
+          if (!probe_lm.empty()) d->last_modified = probe_lm;
+          SaveDownloads(); StartDownload(*d); return;
+        }
+      }
+      if (!probe_etag.empty()) d->etag = probe_etag;
+      if (!probe_lm.empty()) d->last_modified = probe_lm;
       if (mewpaw::dl::IsExpiredLinkStatus(status)) {
         d->expired_link = true;
         d->status = "paused";
@@ -3123,6 +3455,11 @@ struct SegFetch : CefURLRequestClient {
             d->total, d->range_ok, 0, 0);
         d->segments = mewpaw::PlanSegments(
             d->range_ok ? d->total : -1, streams);
+      }
+      if (d->range_ok && d->total > 0 && d->segments.empty()) {
+        d->status = "error";
+        d->error = "Download refused: larger than the 16 GiB limit.";
+        SaveDownloads(); Broadcast(); MaybeStartQueue(); return;
       }
       printf("DOWNLOAD probe %s total=%lld range=%d segments=%d\n",
              d->name.c_str(), (long long)d->total, d->range_ok ? 1 : 0,
@@ -3148,7 +3485,8 @@ struct SegFetch : CefURLRequestClient {
       return;
     }
     if (d->status != "downloading") { SaveDownloads(); Broadcast(); return; }
-    if (throttled) {
+    if (throttled && !permanent && !oversize && !rejected &&
+        !restart_single && !complete_already) {
       // Cap paced this chunk; request stayed alive until it finished.
       // Continue from the disk offset without treating this as failure.
       struct PaceResume : CefTask {
@@ -3165,17 +3503,19 @@ struct SegFetch : CefURLRequestClient {
       return;
     }
     if (restart_single) {
-      // Clean single-stream restart: drop every part, one segment.
-      for (size_t i = 0; i < d->segments.size(); i++)
-        remove(PartPath(*d, i).c_str());
-      d->segments.clear();
-      mewpaw::Segment one; one.start = 0; one.end = -1; one.done = 0;
-      d->segments.push_back(one);
-      d->range_ok = false;
-      d->error = "Server does not support resume ranges - "
-                 "restarted as a single stream.";
-      SaveDownloads();
-      StartDownload(*d);
+      if (!d->resetting) {
+        d->resetting = true;
+        d->generation++;  // every other in-flight stream is now stale
+        // Collect first: a completion erases its g_dl_requests entry.
+        std::vector<CefRefPtr<CefURLRequest>> stale;
+        for (auto& [k, req_ptr] : g_dl_requests)
+          if (k.rfind(d->id + ":", 0) == 0 && req_ptr)
+            stale.push_back(req_ptr);
+        for (auto& req_ptr : stale) req_ptr->Cancel();
+      }
+      if (d->active_requests == 0) CompleteSingleRestart(*d);
+      // else: the last stale completion calls CompleteSingleRestart.
+      SaveDownloads(); Broadcast();
       return;
     }
     if (rejected || mewpaw::dl::IsExpiredLinkStatus(status)) {
@@ -3191,10 +3531,24 @@ struct SegFetch : CefURLRequestClient {
       }
       // 4xx/5xx: fall through to bounded retry of this segment only.
     }
+    bool transport_ok = r->GetRequestStatus() == UR_SUCCESS;
+    bool short_body = promised >= 0 && received < promised;
     bool seg_complete = false;
-    if (d->kind == "stream") {
-      seg_complete = r->GetRequestStatus() == UR_SUCCESS && status < 400 &&
-                     !rejected;
+    if (complete_already && !rejected) {
+      seg_complete = true;
+      if (seg < d->segments.size()) {
+        auto& s = d->segments[seg];
+        if (s.Length() >= 0) s.done = s.Length();
+        else if (resp_total > 0) s.done = resp_total;
+        s.state = mewpaw::dl::SegState::Done;
+        s.attempts = 0;
+      }
+      if (d->kind == "stream") { FinishDownload(*d); return; }
+    } else if (d->kind == "stream") {
+      seg_complete = transport_ok && status < 400 && !rejected &&
+                     !oversize && !short_body &&
+                     (status != 206 || resp_total < 0 ||
+                      received >= resp_total);
       if (seg_complete) {
         d->seg_index++;
         if (d->seg_index < d->seg_urls.size()) { StartDownload(*d); return; }
@@ -3202,11 +3556,13 @@ struct SegFetch : CefURLRequestClient {
       }
     } else if (seg < d->segments.size()) {
       auto& s = d->segments[seg];
-      seg_complete = s.Complete();
-      if (!seg_complete && s.end < 0 &&
-          r->GetRequestStatus() == UR_SUCCESS && status < 400 && !rejected)
-        seg_complete = true;  // single-stream unknown length
-      if (seg_complete) s.state = mewpaw::dl::SegState::Done;
+      seg_complete = transport_ok && !rejected && !oversize &&
+                     !short_body &&
+                     (s.Complete() ||
+                      (s.end < 0 && d->total > 0 && s.done >= d->total) ||
+                      (s.end < 0 && promised == 0) ||
+                      (s.end < 0 && d->total <= 0 && promised < 0));
+      if (seg_complete) { s.state = mewpaw::dl::SegState::Done; s.attempts = 0; }
     }
     if (seg_complete) {
       // Work-stealing: a finished stream splits the slowest segment.
@@ -3276,20 +3632,44 @@ struct SegFetch : CefURLRequestClient {
       else { Broadcast(); StartDownload(*d); }
       return;
     }
-    // Successful chunk with bytes still remaining (capped range window).
-    if (r->GetRequestStatus() == UR_SUCCESS && status < 400 && !rejected) {
+    // Exact promised chunk, segment still has a next window/range.
+    if (d->kind != "stream" && transport_ok && status < 400 &&
+        !rejected && !oversize && !short_body && received > 0) {
       SaveDownloads(); Broadcast(); StartDownload(*d); return;
     }
-    // Failure: retry ONLY this segment with backoff, then error.
+    if (permanent || oversize) {
+      d->status = "error";
+      d->error = oversize ? "Download refused: larger than the "
+                            "16 GiB limit or longer than promised."
+                          : "Download failed (HTTP " +
+                            std::to_string(status) + ").";
+      SaveDownloads(); Broadcast(); MaybeStartQueue(); return;
+    }
+    // Failure (incl. short body / zero-progress): bounded retry.
     int seg_attempts = 0;
-    if (seg < d->segments.size()) {
+    if (d->kind == "stream") {
+      // Roll the part back to this segment's base so a retry does
+      // not append a duplicate copy of the partial segment.
+      std::string stream_part = PartPath(*d, 0);
+      int64_t rollback = base_done;
+      Disk().Post([stream_part, rollback]() {
+        mewpaw::dl::TruncateFile(stream_part, rollback);
+      });
+      if (!d->segments.empty()) {
+        d->segments[0].done = base_done;
+        d->segments[0].state = mewpaw::dl::SegState::Error;
+        d->segments[0].attempts++;
+        seg_attempts = d->segments[0].attempts;
+      }
+    } else if (seg < d->segments.size()) {
       d->segments[seg].state = mewpaw::dl::SegState::Error;
       d->segments[seg].attempts++;
       seg_attempts = d->segments[seg].attempts;
     }
     if (seg_attempts <= 5) {
       int delay = mewpaw::dl::RetryDelaySeconds(seg_attempts);
-      d->error = "Connection problem - retry " +
+      d->error = std::string(short_body ? "Short response from server - retry "
+                                        : "Connection problem - retry ") +
                  std::to_string(seg_attempts) + " in " +
                  std::to_string(delay) + "s";
       printf("DOWNLOAD retry %s seg=%d attempt=%d delay=%ds status=%d\n",
@@ -3354,17 +3734,41 @@ static void FetchRange(DlItem& d, size_t seg, const std::string& url,
   auto client = new SegFetch(d.id, seg, probe);
   client->expect_from = from;
   client->expect_to = to;
-  // Authenticated downloads keep the originating tab's container
-  // context (cookies/auth); everything else stays isolated.
+  client->generation = d.generation;
+  client->saved_total = d.kind == "stream" ? -1 : d.total;
+  client->saved_etag = d.kind == "stream" ? "" : d.etag;
+  client->saved_lm = d.kind == "stream" ? "" : d.last_modified;
+  client->base_done =
+      (d.kind == "stream" || seg >= d.segments.size())
+          ? (d.segments.empty() ? 0 : d.segments[0].done)
+          : d.segments[seg].done;
+  if (d.kind != "stream") {
+    // Cap accounting is per-download: other segments' bytes count too.
+    int64_t others = mewpaw::dl::SegmentsDone(d.segments) -
+                     client->base_done;
+    if (others > 0) client->base_done += others;
+  }
+  // Authenticated downloads keep the originating tab's jar
+  // (private session or container); everything else is cookieless
+  // background. Unknown kinds never fall back to Personal.
   CefRefPtr<CefRequestContext> ctx =
-      d.container.empty() ? IsolatedContext()
-                          : ContainerContext(d.container);
-  if (g_dl_browser && g_dl_browser->GetMainFrame())
+      d.ctx_kind == "private" ? PrivateContext()
+      : d.ctx_kind == "container" && g_containers.Find(d.container)
+          ? ContainerContext(d.container)
+          : BackgroundContext();
+  // Download-browser frame (DlHopGuard per-hop checks) only when its
+  // jar IS the intended jar; otherwise direct request in the right
+  // context. Trade: container/private downloads lose per-hop checks
+  // until manual-redirect handling lands; preflight + final-URL
+  // checks above/below still apply.
+  if (d.ctx_kind == "background" && g_dl_browser &&
+      g_dl_browser->GetMainFrame())
     client->req = g_dl_browser->GetMainFrame()->CreateURLRequest(req, client);
   else
     client->req = CefURLRequest::Create(req, client, ctx);
   g_dl_requests[d.id + ":" + std::to_string(seg) + (probe ? "p" : "")] =
       client->req;
+  if (client->req) d.active_requests++;
   if (!probe && seg < d.segments.size()) {
     d.segments[seg].state = mewpaw::dl::SegState::Active;
     d.segments[seg].last_data_ms = NowMs();
@@ -3386,7 +3790,30 @@ static void StartDownload(DlItem& d) {
               std::to_string(g_dl_sched_end) + ":00)";
     SaveDownloads(); Broadcast(); return;
   }
+  if (d.kind != "stream" && d.total > 0 && d.status != "downloading") {
+    int64_t remaining = std::max<int64_t>(
+        0, d.total - mewpaw::dl::SegmentsDone(d.segments));
+    int64_t reserved = 0;
+    for (auto& o : g_downloads) {
+      if (o.id == d.id || o.status != "downloading" || o.total <= 0)
+        continue;
+      int64_t r = std::max<int64_t>(
+          0, o.total - mewpaw::dl::SegmentsDone(o.segments));
+      reserved = std::min<int64_t>(reserved + r,
+                                   mewpaw::dl::kMaxDownloadBytes);
+    }
+    std::error_code ec;
+    auto space = std::filesystem::space(DownloadsDir(), ec);
+    const int64_t kReserve = 256LL * 1024 * 1024;
+    if (!ec && space.available <
+                   (uintmax_t)(remaining + reserved + kReserve)) {
+      d.status = "error";
+      d.error = "Not enough free disk space for this download.";
+      SaveDownloads(); Broadcast(); return;
+    }
+  }
   d.status = "downloading"; d.error.clear(); d.expired_link = false;
+  if (d.resetting) return;  // D19 drain in flight; ResetUi relaunches
   if (d.kind == "stream") {
     if (d.seg_index < d.seg_urls.size())
       FetchRange(d, d.seg_index, d.seg_urls[d.seg_index], 0, -1);
@@ -3394,7 +3821,7 @@ static void StartDownload(DlItem& d) {
   }
   std::string cur = mewpaw::MirrorUrl(d.url, d.mirrors, d.attempts);
   if (!d.probed) { FetchRange(d, 0, cur, 0, 0, true); Broadcast(); return; }
-  if (d.reconciling) return;
+  if (d.reconciling || d.resetting) return;
   // Reconcile from disk on the worker thread before every (re)launch,
   // then launch only idle/error segments: active segments are never
   // duplicated, and truncation stays FIFO with queued writes.
@@ -3431,7 +3858,7 @@ static void StartDownload(DlItem& d) {
         DlItem* dd = FindDl(id);
         if (!dd) return;
         dd->reconciling = false;
-        if (dd->status != "downloading") return;
+        if (dd->status != "downloading" || dd->resetting) return;
         std::string url = mewpaw::MirrorUrl(dd->url, dd->mirrors, dd->attempts);
         for (size_t i = 0; i < dd->segments.size() && i < sizes.size(); i++) {
           auto& s = dd->segments[i];
@@ -3499,9 +3926,17 @@ static void FinishDownload(DlItem& d) {
       lengths.push_back(d.segments[idx].Length());
     }
   }
+  int64_t expected_bytes = -1;
+  if (d.kind != "stream") {
+    expected_bytes = 0;
+    for (int64_t len : lengths) {
+      if (len < 0) { expected_bytes = -1; break; }
+      expected_bytes += len;
+    }
+  }
   std::string id = d.id;
   std::string name = d.name;
-  Disk().Post([id, name, assembled, parts, lengths]() {
+  Disk().Post([id, name, assembled, parts, lengths, expected_bytes]() {
     int64_t bytes = 0;
     std::string sha = mewpaw::dl::StreamAssemble(parts, assembled, &bytes,
                                                  &lengths);
@@ -3512,26 +3947,35 @@ static void FinishDownload(DlItem& d) {
       verify = mewpaw::dl::StreamSha256File(assembled, &head, &check_bytes);
     struct FinishUi : CefTask {
       std::string id, name, assembled, sha, verify, head;
-      int64_t bytes = 0;
+      int64_t bytes = 0, expected = -1;
       FinishUi(std::string i, std::string n, std::string a, std::string s,
-               std::string v, std::string h, int64_t b)
+               std::string v, std::string h, int64_t b, int64_t exp = -1)
           : id(std::move(i)), name(std::move(n)), assembled(std::move(a)),
             sha(std::move(s)), verify(std::move(v)), head(std::move(h)),
-            bytes(b) {}
+            bytes(b), expected(exp) {}
       void Execute() override {
         DlItem* d = FindDl(id);
         if (!d) return;
         d->finishing = false;
-        if (sha.empty()) {
+        if (!sha.empty() && expected >= 0 && bytes != expected) {
           d->status = "error";
-          d->error = "Could not assemble the downloaded parts (disk full?). "
-                     "Parts are kept - resume to retry.";
+          d->error = "Assembled size does not match the promised "
+                     "size. Download not quarantined as complete.";
+          SaveDownloads(); Broadcast(); MaybeStartQueue();
+          return;
+        }
+        if (sha.empty() || verify != sha) {
+          d->status = "error";
+          d->error = "Could not assemble or verify the downloaded parts "
+                     "(disk full?). The assembled file was kept in "
+                     "quarantine for inspection.";
+          if (!sha.empty()) d->final_path = assembled;
           SaveDownloads(); Broadcast(); MaybeStartQueue();
           return;
         }
         auto magic = mewpaw::dl::MagicByteCheck(name, head);
         auto q = mewpaw::QuarantineCheck(name, head, "");
-        d->sha256 = verify.empty() ? sha : verify;
+        d->sha256 = sha;  // == verify, checked above
         d->verdict = q.verdict;
         d->findings.clear();
         for (size_t i = 0; i < q.findings.size(); i++) {
@@ -3558,7 +4002,11 @@ static void FinishDownload(DlItem& d) {
         g_toast = "Download complete: " + d->name + " (" + d->verdict + ")";
         g_dl_msg = d->name + " downloaded - PawShield verdict: " + d->verdict +
                    ". Review, then release.";
-        SaveDownloads(); Broadcast(); MaybeStartQueue();
+        if (!SaveDownloads())
+          g_dl_msg = "Download checked and held in quarantine, but its "
+                     "record could not be saved - release it before "
+                     "restarting MewPaw.";
+        Broadcast(); MaybeStartQueue();
         if (g_selftest_dl) {
           printf("SELFTEST download done verdict=%s\n", d->verdict.c_str());
           fflush(stdout);
@@ -3567,14 +4015,15 @@ static void FinishDownload(DlItem& d) {
       IMPLEMENT_REFCOUNTING(FinishUi);
     };
     CefPostTask(TID_UI, new FinishUi(id, name, assembled, sha, verify, head,
-                                     bytes));
+                                     bytes, expected_bytes));
   });
 }
 static std::string AddDownload(const std::string& url,
                                const std::string& name_override = "",
                                const std::vector<std::string>& seg_urls = {},
                                const std::string& container = "",
-                               const std::string& page_url = "") {
+                               const std::string& page_url = "",
+                               const std::string& ctx_kind = "background") {
   if (url.rfind("https://",0)!=0 && url.rfind("http://",0)!=0) { g_dl_msg="Download refused: only http/https addresses."; Broadcast(); return ""; }
   if (!g_selftest_dl && mewpaw::DownloadUrlBlocked(url, true)) {
     g_dl_msg = "Download refused: private/local address (" +
@@ -3605,7 +4054,17 @@ static std::string AddDownload(const std::string& url,
   d.category = mewpaw::CategoryWithRules(d.name, g_dl_cat_rules);
   if (d.category.empty() || d.category == "Other")
     d.category = mewpaw::dl::CategoryRoute(d.name);
-  d.container = container;
+  // D12 normalisation: explicit private wins; a known container id
+  // means container jar; anything else (incl. legacy "private"/
+  // "sandbox" passed as a container name) is background, never
+  // the persistent Personal profile.
+  if (ctx_kind == "private") {
+    d.ctx_kind = "private"; d.container.clear();
+  } else if (g_containers.Find(container)) {
+    d.ctx_kind = "container"; d.container = container;
+  } else {
+    d.ctx_kind = "background"; d.container.clear();
+  }
   d.page_url = page_url;
   d.added_at = (int64_t)time(nullptr);
   if (!seg_urls.empty()) {
@@ -3634,7 +4093,9 @@ static void DownloadAction(const std::string& action,
     }
   } else if (action == "dl-resume" && !f.empty()) {
     if (DlItem* d = FindDl(f[0])) {
-      d->attempts = 0; d->status = "queued"; MaybeStartQueue();
+      d->attempts = 0;
+      for (auto& s : d->segments) s.attempts = 0;
+      d->status = "queued"; MaybeStartQueue();
     }
   } else if (action == "dl-cancel" && !f.empty()) {
     if (DlItem* d = FindDl(f[0])) {
@@ -3655,18 +4116,23 @@ static void DownloadAction(const std::string& action,
       // Re-hash + re-verdict at release time: the quarantined file
       // may have been swapped since the original verdict.
       std::string head;
+      int64_t qbytes = 0;
       std::string now_sha =
-          mewpaw::dl::StreamSha256File(d->final_path, &head);
-      auto rq = mewpaw::QuarantineCheck(d->name, head, d->sha256);
-      rq.sha256 = now_sha;
-      if (!d->sha256.empty() && rq.sha256 != d->sha256) {
+          mewpaw::dl::StreamSha256File(d->final_path, &head, &qbytes);
+      if (!mewpaw::QuarantineIdentityValid(d->final_path, QuarantineDir(),
+                                           d->sha256) ||
+          now_sha.empty() || now_sha != d->sha256 ||
+          (d->total >= 0 && qbytes != d->total)) {
         LogError("download", "verdict-danger");
         d->verdict = "danger";
-        d->findings = "File changed in quarantine (hash mismatch) - release refused.";
+        d->findings = "Quarantined file is missing or changed "
+                      "(hash mismatch) - release refused.";
         g_dl_msg = d->findings;
         PlaySoundFile("mewpaw-security-alert.wav");
         SaveDownloads(); Broadcast(); return;
       }
+      auto rq = mewpaw::QuarantineCheck(d->name, head, d->sha256);
+      rq.sha256 = now_sha;
       d->verdict = rq.verdict;
       d->findings.clear();
       for (size_t i = 0; i < rq.findings.size(); i++) {
@@ -3693,17 +4159,11 @@ static void DownloadAction(const std::string& action,
         g_dl_msg = "Release refused: destination already exists.";
         Broadcast(); return;
       }
-      if (rename(d->final_path.c_str(), dest.c_str()) != 0) {
-        // Cross-volume: stream-copy, never load the whole file.
-        std::ifstream in(d->final_path, std::ios::binary);
-        std::ofstream out(dest, std::ios::binary);
-        std::vector<char> chunk(256 * 1024);
-        while (in) {
-          in.read(chunk.data(), (std::streamsize)chunk.size());
-          if (in.gcount() > 0) out.write(chunk.data(), in.gcount());
-        }
-        out.flush();
-        if (out) remove(d->final_path.c_str());
+      if (!mewpaw::ReleaseQuarantineFile(d->final_path, dest, d->sha256)) {
+        d->error = "Release failed while moving the checked file - "
+                   "it is still in quarantine. Free space and retry.";
+        g_dl_msg = d->error;
+        SaveDownloads(); Broadcast(); return;
       }
       size_t parts = d->kind == "stream" ? 1 : d->segments.size();
       for (size_t i = 0; i < parts; i++) remove(PartPath(*d, i).c_str());
@@ -3724,7 +4184,11 @@ static void DownloadAction(const std::string& action,
         d.status = "paused";
         for (auto& [k, r] : g_dl_requests)
           if (k.rfind(d.id + ":", 0) == 0 && r) r->Cancel();
-      } else if (f[0] == "resume") { d.attempts = 0; d.status = "queued"; }
+      } else if (f[0] == "resume") {
+        d.attempts = 0;
+        for (auto& s : d.segments) s.attempts = 0;
+        d.status = "queued";
+      }
       else remove_ids.push_back(d.id);
     }
     for (auto& id : remove_ids) {
@@ -3767,6 +4231,9 @@ static void DownloadAction(const std::string& action,
         d->url = fresh;
         d->expired_link = false;
         d->attempts = 0;
+        for (auto& s : d->segments) s.attempts = 0;
+        // Validators/total kept; ValidateResponse proves the fresh
+        // link serves the same entity before any byte is appended.
         d->status = "queued";
         g_dl_msg = "Fresh link saved - resuming " + d->name +
                    " from downloaded bytes.";
@@ -3937,12 +4404,19 @@ struct DlTickTask : CefTask {
 // ---- Video popup ----
 struct PlaylistFetch : CefURLRequestClient {
   std::string data, url; int variant_index = -2;  // -2 = list choices
+  bool too_large = false;
   PlaylistFetch(std::string u, int vi) : url(std::move(u)), variant_index(vi) {}
-  void OnDownloadData(CefRefPtr<CefURLRequest>, const void* d, size_t n) override {
+  void OnDownloadData(CefRefPtr<CefURLRequest> r, const void* d, size_t n) override {
+    if (data.size() + n > 8 * 1024 * 1024) {
+      too_large = true; data.clear(); r->Cancel(); return;
+    }
     data.append((const char*)d, n);
-    if (data.size() > 8 * 1024 * 1024) data.resize(8 * 1024 * 1024);
   }
   void OnRequestComplete(CefRefPtr<CefURLRequest> req) override {
+    if (too_large) {
+      g_video.msg = "That stream playlist is too large to read safely.";
+      Broadcast(); return;
+    }
     if (req->GetRequestStatus() != UR_SUCCESS || data.empty()) {
       g_video.msg = "Could not read that stream playlist.";
       Broadcast(); return;
@@ -4018,10 +4492,13 @@ static void FetchPlaylist(const std::string& url, int variant_index) {
   }
   auto req = CefRequest::Create();
   req->SetURL(url); req->SetMethod("GET");
-  if (g_dl_browser && g_dl_browser->GetMainFrame())
-    g_dl_browser->GetMainFrame()->CreateURLRequest(req, new PlaylistFetch(url, variant_index));
-  else
-    CefURLRequest::Create(req, new PlaylistFetch(url, variant_index), IsolatedContext());
+  if (!g_dl_browser || !g_dl_browser->GetMainFrame()) {
+    // Never fetch unguarded: redirects must pass DlHopGuard .
+    EnsureDownloadBrowser();
+    g_video.msg = "Video fetch waiting for the download guard - try again.";
+    Broadcast(); return;
+  }
+  g_dl_browser->GetMainFrame()->CreateURLRequest(req, new PlaylistFetch(url, variant_index));
 }
 static void VideoFound(const std::string& url, bool page_protected) {
   if ((url.rfind("https://",0)!=0 && url.rfind("http://",0)!=0) ||
@@ -4210,11 +4687,13 @@ static bool ExecuteAgentCall(const mewpaw::AgentCall& c, bool approved) {
     AgentSchedule(200);
     return true;
   }
-  // DOM-resolved approval: click/type are judged on the actual
-  // element (tag/type/label/form), not the model's description.
-  // Probe first; execution happens from the title-channel reply.
+  // Click/type always stop for human approval above (broker).
+  // This probe path is defence in depth only: its reply can add
+  // an approval prompt, never execute (see AGENTDOM handler).
   if (!approved && b && (c.tool == "click" || c.tool == "type")) {
     g_dom_probe_call = c; g_dom_probe_pending = true;
+    g_dom_probe_browser = b->GetIdentifier();
+    g_dom_probe_url = b->GetMainFrame()->GetURL().ToString();
     SendProbe(b, "AGENTDOM", JsString(c.target));
     CefPostDelayedTask(TID_UI, new DomProbeTimeoutTask(), 1500);
     Broadcast();
@@ -4432,7 +4911,7 @@ static void StartAgentTask(const std::string& task,
     el->SetToBytes(payload.size(), payload.data());
     post->AddElement(el);
     req->SetPostData(post);
-    CefURLRequest::Create(req, new AgentFetch(), IsolatedContext());
+    CefURLRequest::Create(req, new AgentFetch(), BackgroundContext());
     g_agent_msg = "Asking local Mewlith endpoint for typed tool calls...";
     Broadcast(); return;
   }
@@ -4462,12 +4941,13 @@ static void StartAgentTask(const std::string& task,
 static void StartAgentDemo() {
   g_agent_demo_started = true;
   g_agent_task = "demo: read the demo shop, click, type, screenshot, "
-                 "then try to pay (must stop for approval)";
+                 "then try to pay (click and type each stop for "
+                 "your approval)";
   g_broker.allow_hosts = {"example.com"};
   g_agent_running = true;
   g_agent_status = "Demo task running";
-  g_agent_msg = "Agent demo in sandbox profile. The pay step must "
-                "stop for your approval.";
+  g_agent_msg = "Agent demo in sandbox profile. Each click and "
+                "type step stops for your approval.";
   AgentAudit("task", g_agent_task, "allow", "Selftest demo task.");
   std::string demo = FileUrl(FindAsset("agent-demo.html"));
   g_agent_queue = {{"navigate", demo, ""},
@@ -4541,7 +5021,9 @@ static bool ExportBackupTo(const std::string& dest, bool encrypted,
   mewpaw::BackupOptions opt;
   opt.include_passwords = include_passwords;
   opt.settings_json = SettingsJson();
-  opt.vault_blob = ReadFile(UserDataDir() + "/vault.mewpawvault");
+  bool vault_too_big = false;
+  opt.vault_blob = ReadFileCapped(UserDataDir() + "/vault.mewpawvault",
+                                  mewpaw::kMaxVaultBlob, &vault_too_big);
   auto files = mewpaw::BuildBackup(g_library, entries, opt);
   if (encrypted) {
     std::string blob;
@@ -4556,6 +5038,7 @@ static bool ExportBackupTo(const std::string& dest, bool encrypted,
     return true;
   }
   EnsureDir(dest);
+  if (!include_passwords) remove((dest + "/passwords.csv").c_str());
   for (auto& kv : files)
     if (!WritePrivateFile(dest + "/" + kv.first, kv.second)) {
       *why = "Could not write " + kv.first; return false;
@@ -4587,20 +5070,28 @@ static void UninstallAction(const std::string& action,
       g_pin_msg = "Uninstall PIN off (the default).";
     }
   } else if (action == "backup-export") {
-    // f[0]=plain|encrypted f[1]=passphrase (encrypted only)
+    // f[0]=plain|encrypted f[1]=passphrase f[2]="pwcsv" only on
+    // explicit per-export opt-in (D9). Unlocked alone never
+    // implies plaintext CSV consent.
     bool enc = !f.empty() && f[0] == "encrypted";
     std::string dest = UserDataDir() + "/exports/MewPaw-backup";
-    bool pw = g_vault.unlocked;
+    bool want_pw = f.size() > 2 && f[2] == "pwcsv";
+    bool pw = want_pw && g_vault.unlocked;
     if (ExportBackupTo(dest, enc, f.size() > 1 ? f[1] : "",
                        g_vault.entries, pw, &why)) {
       g_pin_msg = enc
-          ? "Encrypted backup written to exports/MewPaw-backup.mewpawbackup."
+          ? "Encrypted backup written to exports/MewPaw-backup.mewpawbackup." +
+            std::string(pw ? " It contains passwords.csv inside the encryption."
+                    : want_pw ? " No passwords.csv: vault is locked."
+                              : " No passwords.csv (box not ticked).")
           : "Backup written to exports/MewPaw-backup/ - bookmarks.html "
             "imports into any Chromium browser" +
             std::string(pw ? "; passwords.csv is PLAIN TEXT, import "
                              "then delete it." :
-                             "; vault locked, so no passwords.csv "
-                             "(encrypted vault copy included).");
+                        want_pw ? "; no passwords.csv: vault is locked "
+                                  "(encrypted vault copy included)."
+                                : "; no passwords.csv (box not ticked; "
+                                  "encrypted vault copy included).");
       PlaySoundFile("mewpaw-update-ready.wav");
     } else g_pin_msg = why;
   }
@@ -4631,8 +5122,12 @@ static int UninstallPrepare(const std::string& cfg_path) {
   if (!lib.empty()) g_library.Parse(lib);
   std::vector<mewpaw::VaultEntry> entries;
   bool include_pw = false;
-  std::string vault_blob = ReadFile(UserDataDir() + "/vault.mewpawvault");
-  if (!cfg["vault_password"].empty() && !vault_blob.empty()) {
+  bool vault_too_big = false;
+  std::string vault_blob = ReadFileCapped(
+      UserDataDir() + "/vault.mewpawvault", mewpaw::kMaxVaultBlob,
+      &vault_too_big);
+  if (cfg["include_passwords"] == "1" &&
+      !cfg["vault_password"].empty() && !vault_blob.empty()) {
     mewpaw::Vault v; std::string why;
     if (v.Unlock(cfg["vault_password"], vault_blob, &why)) {
       entries = v.entries; include_pw = true; v.Lock();
@@ -4757,18 +5252,21 @@ static void MaybeFetchSuggestions(const std::string& input) {
     headers.insert({"DNT", "1"});
     req->SetHeaderMap(headers);
     CefURLRequest::Create(req, new SearchSuggestFetch(seq, input),
-                          IsolatedContext());
+                          BackgroundContext());
   }), 350);  // debounce: one fetch per pause, not per keystroke
 }
 static void HandleNavigate(const std::string& arg,
                            CefRefPtr<CefBrowser> b) {
-  if (arg == "mewpaw://doctor" || arg == "mewpaw://developer") {
-    DevAction("doctor-open", "");
+  std::string settings_section;
+  if (mewpaw::shell::IsSettingsRoute(arg, &settings_section)) {
+    OpenSettingsSection(settings_section.empty() ? "appearance"
+                                                 : settings_section,
+                        "settingsSurface");
     Broadcast();
     return;
   }
-  if (mewpaw::shell::IsMewpawSettingsUrl(arg)) {
-    OpenSettingsSection(mewpaw::shell::SettingsSectionFromUrl(arg), "");
+  if (arg == "mewpaw://doctor" || arg == "mewpaw://developer") {
+    DevAction("doctor-open", "");
     Broadcast();
     return;
   }
@@ -4943,9 +5441,13 @@ static void LibraryAction(const std::string& action,
       PlaySoundFile("mewpaw-update-ready.wav");
     } else g_sync_msg = why;
   } else if (action == "sync-import" && !f.empty()) {
-    std::string blob = ReadFile(UserDataDir() + "/exports/mewpaw-sync.txt");
+    bool too_big = false;
+    std::string blob = ReadFileCapped(
+        UserDataDir() + "/exports/mewpaw-sync.txt",
+        mewpaw::kMaxSyncBlob, &too_big);
     mewpaw::Library other; std::string why;
-    if (blob.empty()) g_sync_msg = "No exports/mewpaw-sync.txt found.";
+    if (too_big) g_sync_msg = "Sync file is too large - refused.";
+    else if (blob.empty()) g_sync_msg = "No exports/mewpaw-sync.txt found.";
     else if (!mewpaw::SyncOpen(blob, f[0], &other, &why)) g_sync_msg = why;
     else {
       int changed = g_library.MergeFrom(other);
@@ -5050,11 +5552,20 @@ static void ExtAction(const std::string& action,
       g_ext_msg = "Update check refused: update address is not https.";
       return;
     }
+    // D14 phase 1: extension-declared URL is attacker-influenced, so
+    // it gets the same private-address gate as downloads (https to a
+    // local name is still refused; HttpsOrLocal alone allowed it).
+    // Residual: DNS rebinding between this check and CEF's connect
+    // cannot be closed with CefURLRequest (no peer-IP/pinning API).
+    if (mewpaw::DownloadUrlBlocked(e->update_url, true)) {
+      g_ext_msg = "Update check refused: update address is private/local.";
+      return;
+    }
     auto req = CefRequest::Create();
     req->SetURL(e->update_url);
     req->SetMethod("GET");
     CefURLRequest::Create(req, new ExtUpdateFetch(e->id),
-                          IsolatedContext());
+                          BackgroundContext());
     g_ext_msg = "Checking " + e->name + " for updates...";
     return;
   }
@@ -5066,23 +5577,56 @@ class ShellHandler : public CefMessageRouterBrowserSide::Handler {
   bool OnQuery(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame,
                int64_t, const CefString& request, bool,
                CefRefPtr<Callback> callback) override {
-    bool shell_ok = browser && g_shell_ids.count(browser->GetIdentifier()) &&
-                    frame && IsShellUrl(frame->GetURL().ToString());
-    bool settings_ok = browser && frame &&
-                       IsSettingsUrl(frame->GetURL().ToString());
-    if (!shell_ok && !settings_ok) {
+    bool from_shell = browser && frame &&
+        g_shell_ids.count(browser->GetIdentifier()) &&
+        IsShellUrl(frame->GetURL().ToString());
+    bool from_settings = browser && frame &&
+        IsSettingsUrl(frame->GetURL().ToString());
+    if (!from_shell && !from_settings) {
       callback->Failure(403, "shell only"); return true; }
     std::string req = request.ToString();
     std::string action = req, arg;
     auto p = req.find('|');
     if (p != std::string::npos) { action = req.substr(0, p); arg = req.substr(p + 1); }
-    if (action == "locale-get") {
-      callback->Success(ReadLocaleJson(arg));
+    if (from_settings && !from_shell) {
+      // Settings tab may only drive settings actions, never shell
+      // navigation, agent, vault, update or tab control.
+      static const char* kOk[] = {
+          "theme", "mute", "locale-set", "locale-load", "settings-state",
+          "settings-open", "dns-doh", "dns-doh-mode", "dns-custom",
+          "jitless-toggle", "toggle-tracking", "fp-global", "fp-level",
+          "clear-site-data", "listen-open"};
+      bool ok = false;
+      for (auto* k : kOk) if (action == k) ok = true;
+      if (action.rfind("pro-", 0) == 0 ||
+          action.rfind("search-", 0) == 0 ||
+          action.rfind("dl-settings", 0) == 0 ||
+          action.rfind("a11y-", 0) == 0)
+        ok = true;
+      if (!ok) { callback->Failure(403, "settings action refused"); return true; }
+    }
+    if (action == "locale-load") {
+      // Dynamic locales/*.json: exact bundled file for an allowlisted
+      // code only; anything else is refused so JS falls back to en.
+      std::string code = mewpaw::shell::Low(arg);
+      if (!mewpaw::shell::LocaleCodeAllowed(code)) {
+        callback->Failure(404, "locale not bundled"); return true;
+      }
+      std::string path = FindAsset("locales/" + code + ".json");
+      std::string body = path.empty() ? "" : ReadFile(path);
+      if (body.empty()) { callback->Failure(404, "locale missing"); return true; }
+      callback->Success(body);
       return true;
     }
     if (action == "locale-set") {
-      g_locale = mewpaw::shell::IsSafeLocaleCode(arg) ? arg : "en";
+      g_locale = mewpaw::shell::NormalizeLocaleCode(arg);
       SaveSettings();
+      g_toast = "Language saved.";
+      Broadcast();
+      callback->Success("ok");
+      return true;
+    }
+    if (action == "settings-state") {
       Broadcast();
       callback->Success("ok");
       return true;
@@ -5126,6 +5670,7 @@ class ShellHandler : public CefMessageRouterBrowserSide::Handler {
         if (i == g_agent_tab) g_agent_tab = -1;
         else if (i < g_agent_tab) g_agent_tab--;
         g_tabs.erase(g_tabs.begin() + i);
+        MaybeResetPrivateContext();  // D12
         ShowTab(g_active >= (int)g_tabs.size() ? (int)g_tabs.size() - 1 : g_active);
         SaveLibrary();
       }
@@ -5136,7 +5681,9 @@ class ShellHandler : public CefMessageRouterBrowserSide::Handler {
     } else if (action == "shell-height") {
       int h = atoi(arg.c_str());
       g_top_height = h < 92 ? 92 : h > 720 ? 720 : h;
-      if (g_window) g_window->Layout();
+      // Preferred size changed: invalidate first or Layout() can keep
+      // the old 92px shell height and clip the overlay popover.
+      if (g_window) { g_window->InvalidateLayout(); g_window->Layout(); }
     } else if (action == "quit") {
       if (g_window) g_window->Close(); else CefQuitMessageLoop();
     } else if (action == "clear-site-data") {
@@ -5383,11 +5930,25 @@ class ShellHandler : public CefMessageRouterBrowserSide::Handler {
   }
 };
 
+// D6: the initiating frame's host, not the (possibly stale) top
+// captured at handler creation. file:// initiators (bundled start
+// page) yield an empty host and are exempt in PrivateNetworkBlocked.
+static std::string InitiatorHost(CefRefPtr<CefFrame> frame,
+                                 const std::string& fallback_top) {
+  if (frame) {
+    std::string host = mewpaw::HostOf(frame->GetURL().ToString());
+    // about:blank / file:// frames have no host: judge by the top
+    // page that embedded them (empty for the bundled start page).
+    if (!host.empty()) return host;
+  }
+  return fallback_top;
+}
+
 class ResourceHandler : public CefResourceRequestHandler {
  public:
   explicit ResourceHandler(std::string top) : top_(std::move(top)) {}
   ReturnValue OnBeforeResourceLoad(CefRefPtr<CefBrowser> browser,
-      CefRefPtr<CefFrame>, CefRefPtr<CefRequest> req,
+      CefRefPtr<CefFrame> frame, CefRefPtr<CefRequest> req,
       CefRefPtr<CefCallback>) override {
     std::string url = req->GetURL().ToString();
     {  // Fingerprint network reduction: strip client hints, trim
@@ -5425,12 +5986,17 @@ class ResourceHandler : public CefResourceRequestHandler {
       if (changed) req->SetHeaderMap(headers);
     }
     std::string category = g_shield.BlockCategory(url, top_);
-    // Private Network Access: a public page may not probe
-    // localhost / LAN addresses (router scanning, drive-by).
-    if (category.empty() && !top_.empty() &&
-        !mewpaw::sec::IsLocalHostExact(top_) &&
-        mewpaw::sec::IsLocalHostExact(mewpaw::HostOf(url)) &&
-        !mewpaw::sec::SameSite(top_, mewpaw::HostOf(url)))
+    // D6 phase 1: a public initiator may not probe local-spelling
+    // addresses (router scanning, drive-by). Union judge (intranet
+    // suffixes/single-label + numeric IPv4 forms), real initiating
+    // frame, no same-site exemption. Resolved-private rebinding is
+    // the phase-2 residual (Chromium PNA defence-in-depth only).
+    // Main-frame loads are exempt here: typed/bookmark LAN browsing
+    // is user intent, and public-referrer link clicks are judged in
+    // OnBeforeBrowse (D6.2.3). Redirect hops are judged below.
+    if (category.empty() &&
+        (int)req->GetResourceType() != 0 /* RT_MAIN_FRAME */ &&
+        mewpaw::PrivateNetworkBlocked(InitiatorHost(frame, top_), url))
       category = "third-party";
     bool blocked = !category.empty();
     if (!blocked && mewpaw::LiteBlock((int)req->GetResourceType(),mewpaw::HostOf(url),top_,g_lite.Effective(top_))){
@@ -5471,6 +6037,28 @@ class ResourceHandler : public CefResourceRequestHandler {
       net.main_headers["status"] = std::to_string(resp->GetStatus());
     }
     return false;
+  }
+  void OnResourceRedirect(CefRefPtr<CefBrowser> browser,
+      CefRefPtr<CefFrame> frame, CefRefPtr<CefRequest>,
+      CefRefPtr<CefResponse>, CefString& new_url) override {
+    std::string next = new_url.ToString();
+    if (next.rfind("http://", 0) != 0 && next.rfind("https://", 0) != 0)
+      return;
+    // D7/D6: every redirect hop re-checked (phishing for frames,
+    // private-network for public initiators). Main-frame redirect
+    // to a local address is blocked even though the initial typed
+    // navigation was user intent: the redirector chose the target.
+    if (frame && !frame->IsMain()) {
+      auto verdict = mewpaw::CheckPhishing(next, -1);
+      if (verdict.verdict == "block" && browser &&
+          !g_phish.Allowed(browser->GetIdentifier(), verdict.host,
+                           (int64_t)time(nullptr))) {
+        new_url = "about:blank";
+        return;
+      }
+    }
+    if (mewpaw::PrivateNetworkBlocked(InitiatorHost(frame, top_), next))
+      new_url = "about:blank";
   }
   IMPLEMENT_REFCOUNTING(ResourceHandler);
  private:
@@ -5527,6 +6115,15 @@ static void HandleContentIpc(CefRefPtr<CefBrowser> b, const std::string& kind,
   if (kind == "AGENTDOM") {
     if (!g_dom_probe_pending) return;
     g_dom_probe_pending = false;
+    // Bound to the exact agent browser + URL probed; a reply after
+    // navigation (or from any other browser) authorises nothing.
+    if (!IsAgentBrowserId(b->GetIdentifier()) ||
+        b->GetIdentifier() != g_dom_probe_browser ||
+        b->GetMainFrame()->GetURL().ToString() != g_dom_probe_url) {
+      AgentAudit(g_dom_probe_call.tool, g_dom_probe_call.target, "deny",
+                 "DOM probe reply not bound to probed page - dropped.");
+      AgentSchedule(200); Broadcast(); return;
+    }
     std::string j = UrlDecode(payload);
     auto field = [&](const char* k) { return mewpaw::JsonField(j, k); };
     bool found = j.find("\"found\":true") != std::string::npos;
@@ -5537,22 +6134,24 @@ static void HandleContentIpc(CefRefPtr<CefBrowser> b, const std::string& kind,
       g_agent_msg = "AutoMoto target not found on page - nothing ran.";
       AgentSchedule(200); Broadcast(); return;
     }
-    if (mewpaw::DomLooksConsequential(field("tag"), field("type"),
-                                       field("label"), field("form"),
-                                       field("ac"))) {
-      g_pending_call = call; g_pending_approval = true;
-      AgentAudit(call.tool, call.target, "approval-pending",
-                 "DOM-resolved consequential element: " + field("tag") +
-                 "/" + field("type") + " '" + field("label") + "'");
-      g_agent_status = "Waiting for your approval";
-      g_agent_msg = "AutoMoto wants to " + call.tool + " '" +
-                    field("label") + "' (" + field("tag") + "/" +
-                    field("type") + ") - nothing has run.";
-      PlaySoundFile("mewpaw-security-alert.wav");
-      Broadcast(); return;
-    }
-    ExecuteAgentCall(call, true);
-    return;
+    // The probe is page-supplied data: it may describe the element
+    // for the human, it may never authorise execution. Always stop
+    // for approval; only agent-approve may run the call.
+    g_pending_call = call; g_pending_approval = true;
+    AgentAudit(call.tool, call.target, "approval-pending",
+               "Element as described by page (untrusted): " +
+               field("tag") + "/" + field("type") + " '" +
+               field("label") + "'" +
+               (mewpaw::DomLooksConsequential(field("tag"),
+                    field("type"), field("label"), field("form"),
+                    field("ac")) ? " [looks consequential]" : ""));
+    g_agent_status = "Waiting for your approval";
+    g_agent_msg = "AutoMoto wants to " + call.tool + " '" +
+                  field("label") + "' (" + field("tag") + "/" +
+                  field("type") + ", as described by the page) - "
+                  "nothing has run. Approve or deny below.";
+    PlaySoundFile("mewpaw-security-alert.wav");
+    Broadcast(); return;
   }
   if (kind == "AGENTCLICK") {
     printf("AGENT click %s\n", payload.c_str());
@@ -5576,12 +6175,17 @@ static void HandleContentIpc(CefRefPtr<CefBrowser> b, const std::string& kind,
           pos, nl == std::string::npos ? std::string::npos : nl - pos);
       pos = nl == std::string::npos ? joined.size() : nl + 1;
       if (u.empty() || !mewpaw::dl::IsGrabbableUrl(u)) continue;
-      std::string container;
+      // D12: derive the download jar from the origin tab kind.
+      std::string container, ctx_kind = "background";
       for (auto& tab : g_tabs)
         if (tab.view && tab.view->GetBrowser() &&
-            tab.view->GetBrowser()->GetIdentifier() == b->GetIdentifier())
-          container = tab.container;
-      if (!AddDownload(u, "", {}, container).empty()) added++;
+            tab.view->GetBrowser()->GetIdentifier() == b->GetIdentifier()) {
+          if (tab.is_private && !tab.sandbox) ctx_kind = "private";
+          else if (!tab.sandbox && !tab.agent) {
+            ctx_kind = "container"; container = tab.container;
+          }
+        }
+      if (!AddDownload(u, "", {}, container, "", ctx_kind).empty()) added++;
     }
     g_dl_msg = added ? "Grabbed " + std::to_string(added) +
                            " file(s) from this page."
@@ -5683,10 +6287,27 @@ static void HandleContentIpc(CefRefPtr<CefBrowser> b, const std::string& kind,
     std::string j = UrlDecode(payload);
     mewpaw::ExtJson v;
     if (mewpaw::ExtParseJson(j, &v)) {
-      auto* e = g_ext.Find(v.Str("ext"));
+      // Identity comes from the native grant, never the payload:
+      // any "ext" field is ignored. The grant binds extension,
+      // browser and approved pattern/base; re-check current URL
+      // and private/agent/site policy at the sink.
+      auto git = g_ext_grants.find(v.Str("tok"));
+      mewpaw::ExtRecord* e = git == g_ext_grants.end()
+                                 ? nullptr
+                                 : g_ext.Find(git->second.ext_id);
+      std::string url = b->GetMainFrame()->GetURL().ToString();
+      bool is_private = false;
+      for (auto& tab : g_tabs)
+        if (tab.view && tab.view->GetBrowser() &&
+            tab.view->GetBrowser()->GetIdentifier() == b->GetIdentifier())
+          is_private = tab.is_private;
+      bool allowed = e && mewpaw::ExtGrantAllows(
+          git->second, *e, b->GetIdentifier(), url,
+          mewpaw::HostOf(url), is_private,
+          IsAgentBrowserId(b->GetIdentifier()));
       std::string op = v.Str("op"), key = v.Str("k");
       const mewpaw::ExtJson* val = v.Get("v");
-      if (e && e->enabled && !key.empty() && key.size() < 200) {
+      if (allowed && !key.empty() && key.size() < 200) {
         if (op == "remove") e->storage.erase(key);
         else if (op == "set" && val) {
           std::string raw;
@@ -6026,20 +6647,27 @@ class Client : public CefClient, public CefLifeSpanHandler,
       return true;
     }
     // Route browser downloads into the MewPaw manager + quarantine,
-    // preserving the suggested name and the tab container so
+    // preserving the suggested name and the origin tab's jar so
     // authenticated downloads keep their cookies/auth context.
-    std::string container;
+    // D12: private -> private session, sandbox/agent -> cookieless
+    // background, real container -> that container. Never Personal
+    // by fallback.
+    std::string container, ctx_kind = "background";
     if (browser) {
       for (auto& tab : g_tabs)
         if (tab.view && tab.view->GetBrowser() &&
             tab.view->GetBrowser()->GetIdentifier() ==
-                browser->GetIdentifier())
-          container = tab.container;
+                browser->GetIdentifier()) {
+          if (tab.is_private && !tab.sandbox) ctx_kind = "private";
+          else if (!tab.sandbox && !tab.agent) {
+            ctx_kind = "container"; container = tab.container;
+          }
+        }
     }
     std::string page;
     if (browser && browser->GetMainFrame())
       page = browser->GetMainFrame()->GetURL().ToString();
-    AddDownload(url, name, {}, container, page);
+    AddDownload(url, name, {}, container, page, ctx_kind);
     OpenPanel("downloads", 600);
     g_scroll_to = "downloadVault";
     return false;  // cancel the engine's own download
@@ -6085,6 +6713,14 @@ class Client : public CefClient, public CefLifeSpanHandler,
         void Execute() override {
           DlItem* d = FindDl(id);
           if (!d) return;
+          if (sha.empty()) {
+            d->status = "error";
+            d->error = "Downloaded file could not be read for checking - "
+                       "it was not released.";
+            g_dl_msg = d->error;
+            SaveDownloads(); Broadcast();
+            return;
+          }
           auto magic = mewpaw::dl::MagicByteCheck(name, head);
           auto q = mewpaw::QuarantineCheck(name, head, "");
           d->sha256 = sha;
@@ -6104,7 +6740,11 @@ class Client : public CefClient, public CefLifeSpanHandler,
           g_dl_msg = name + " saved - PawShield verdict: " + d->verdict +
                      ". Review, then release.";
           if (d->verdict == "danger") PlaySoundFile("mewpaw-security-alert.wav");
-          SaveDownloads(); Broadcast();
+          if (!SaveDownloads())
+            g_dl_msg = "Download checked and held in quarantine, but its "
+                       "record could not be saved - release it before "
+                       "restarting MewPaw.";
+          Broadcast();
         }
         IMPLEMENT_REFCOUNTING(NativeDone);
       };
@@ -6150,6 +6790,7 @@ class Client : public CefClient, public CefLifeSpanHandler,
         if (i == g_agent_tab) g_agent_tab = -1;
         else if (i < g_agent_tab) g_agent_tab--;
         g_tabs.erase(g_tabs.begin() + i);
+        MaybeResetPrivateContext();  // D12
         ShowTab(g_active >= (int)g_tabs.size()
                     ? (int)g_tabs.size() - 1 : g_active);
         SaveLibrary();
@@ -6253,9 +6894,54 @@ class Client : public CefClient, public CefLifeSpanHandler,
   bool OnBeforeBrowse(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame,
       CefRefPtr<CefRequest> request, bool, bool) override {
     if (g_router) g_router->OnBeforeBrowse(browser, frame);
-    if (!frame->IsMain() || g_shell_ids.count(browser->GetIdentifier()))
-      return false;
+    if (g_shell_ids.count(browser->GetIdentifier())) return false;
     std::string url = request->GetURL().ToString();
+    if (!frame->IsMain()) {
+      // D7: embedded frames get the same phishing verdict as the
+      // top level. Block = cancel the frame (no in-frame warning
+      // page to clickjack); warn verdicts stay silent for frames.
+      // D6: a public page may not frame a local-spelling address.
+      if (url.rfind("http://", 0) == 0 || url.rfind("https://", 0) == 0) {
+        std::string ref = request->GetReferrerURL().ToString();
+        std::string initiator = !ref.empty()
+            ? mewpaw::HostOf(ref)
+            : mewpaw::HostOf(
+                  browser->GetMainFrame()->GetURL().ToString());
+        if (mewpaw::PrivateNetworkBlocked(initiator, url)) {
+          g_toast = "Blocked a public page framing a local address: " +
+                    mewpaw::HostOf(url);
+          LogError("private-frame-block", "block");
+          Broadcast();
+          return true;
+        }
+        auto verdict = mewpaw::CheckPhishing(url, CachedAgeOnly(
+            mewpaw::Registrable(mewpaw::HostOf(url))));
+        if (verdict.verdict == "block" &&
+            !g_phish.Allowed(browser->GetIdentifier(), verdict.host,
+                             (int64_t)time(nullptr))) {
+          // Toast/sound once per tab+host (ad-frame spam guard).
+          if (g_phish_frame_toasted
+                  .insert({browser->GetIdentifier(), verdict.host})
+                  .second) {
+            PlaySoundFile("mewpaw-security-alert.wav");
+            g_toast = "PawShield blocked an embedded fake-login frame: " +
+                      verdict.registrable;
+            Broadcast();
+          }
+          LogError("phishing-frame-block", "block");
+          return true;  // cancel frame navigation
+        }
+      }
+      return false;
+    }
+    std::string settings_section;
+    if (mewpaw::shell::IsSettingsRoute(url, &settings_section)) {
+      browser->GetMainFrame()->LoadURL(
+          FileUrl(SettingsPagePath()) + "?section=" +
+          (settings_section.empty() ? std::string("appearance")
+                                    : settings_section));
+      return true;
+    }
     if (g_study_lock.Blocks(mewpaw::HostOf(url),(int64_t)time(nullptr))) {
       g_toast = "Deep Study Lock: " + mewpaw::HostOf(url) + " is blocked for " +
         std::to_string(g_study_lock.RemainingMin((int64_t)time(nullptr))) + " more minutes.";
@@ -6271,22 +6957,31 @@ class Client : public CefClient, public CefLifeSpanHandler,
     }
     if (url.rfind("mewpaw://proceed", 0) == 0 &&
         IsInterstitialUrl(browser->GetMainFrame()->GetURL().ToString())) {
-      auto q = url.find("url=");
-      std::string target = q == std::string::npos ? "" : UrlDecode(url.substr(q + 4));
-      g_phish_allowed.insert(mewpaw::HostOf(target));
-      g_toast = "Proceeding to " + mewpaw::HostOf(target) + " at your choice - careful.";
+      // D4: target comes from the native pending verdict, never the
+      // page. Any legacy url= param is ignored entirely. Forged,
+      // replayed or other-tab tokens do nothing.
+      std::string token;
+      auto q = url.find("token=");
+      if (q != std::string::npos) token = UrlDecode(url.substr(q + 6));
+      std::string target, host;
+      if (!g_phish.Consume(browser->GetIdentifier(), token,
+                           (int64_t)time(nullptr), &target, &host) ||
+          (target.rfind("http://", 0) != 0 &&
+           target.rfind("https://", 0) != 0)) {
+        g_toast = "That warning is no longer valid - nothing was allowed.";
+        Broadcast();
+        return true;
+      }
+      g_phish.Grant(browser->GetIdentifier(), host, (int64_t)time(nullptr));
+      g_toast = "Proceeding to " + host + " at your choice - careful.";
       browser->GetMainFrame()->LoadURL(target);
       return true;
     }
     if (url.rfind("mewpaw://back", 0) == 0 &&
         IsInterstitialUrl(browser->GetMainFrame()->GetURL().ToString())) {
+      g_phish.ClearPending(browser->GetIdentifier());
       if (browser->CanGoBack()) browser->GoBack();
       else browser->GetMainFrame()->LoadURL(StartPageUrl());
-      return true;
-    }
-    if (mewpaw::shell::IsMewpawSettingsUrl(url)) {
-      g_settings_section = mewpaw::shell::SettingsSectionFromUrl(url);
-      frame->LoadURL(SettingsPageUrl(g_settings_section));
       return true;
     }
     if (url.rfind("http://", 0) != 0 && url.rfind("https://", 0) != 0) {
@@ -6379,23 +7074,47 @@ class Client : public CefClient, public CefLifeSpanHandler,
         return true;
       }
     }
+    // D6 phase 1: a public referrer may not send the user to a
+    // local-spelling address. Typed/bookmark/address-bar navigation
+    // has no public referrer, so LAN browsing by intent still works.
+    // (GetReferrerURL population on link clicks is on the CEF
+    // verification checklist; redirect hops are covered regardless
+    // by ResourceHandler::OnResourceRedirect.) Agent tabs are judged
+    // by the allowlist check above, incl. explicit private hosts.
+    if (!IsAgentBrowserId(browser->GetIdentifier())) {
+      std::string ref = request->GetReferrerURL().ToString();
+      if (!ref.empty() &&
+          mewpaw::PrivateNetworkBlocked(mewpaw::HostOf(ref), url)) {
+        g_toast = "Blocked a public page sending you to a local address: " +
+                  mewpaw::HostOf(url);
+        PlaySoundFile("mewpaw-security-alert.wav"); Broadcast();
+        return true;
+      }
+    }
     int live_age = CachedAgeOrFetch(
-        mewpaw::Registrable(mewpaw::HostOf(url)));
+        mewpaw::Registrable(mewpaw::HostOf(url)),
+        browser->GetIdentifier());
     auto verdict = mewpaw::CheckPhishing(url, live_age);
     if (verdict.verdict == "block" &&
-        !g_phish_allowed.count(verdict.host)) {
+        !g_phish.Allowed(browser->GetIdentifier(), verdict.host,
+                         (int64_t)time(nullptr))) {
       PlaySoundFile("mewpaw-security-alert.wav");
       std::string findings;
       for (size_t i = 0; i < verdict.findings.size(); i++) {
         if (i) findings += ",";
         findings += verdict.findings[i];
       }
+      // D4: native pending verdict + single-use token; the blocked
+      // URL itself no longer travels in the interstitial URL.
+      std::string token = NewPhishToken();
+      g_phish.Show(browser->GetIdentifier(), url, verdict.host, token,
+                   (int64_t)time(nullptr));
       std::string interstitial = FileUrl(FindAsset("interstitial.html")) +
           "?theme=" + g_theme + "&host=" + UrlEncode(verdict.registrable) +
           "&real=" + UrlEncode(verdict.real_site) +
           "&msg=" + UrlEncode(verdict.message) +
           "&findings=" + UrlEncode(findings) +
-          "&url=" + UrlEncode(url);
+          "&token=" + token;
       LogError("phishing-block", "block");
       printf("PHISHING blocked %s verdict=%s findings=%s\n",
              verdict.registrable.c_str(), verdict.verdict.c_str(),
@@ -6417,8 +7136,6 @@ class Client : public CefClient, public CefLifeSpanHandler,
       CefRefPtr<CefBrowser> b, CefRefPtr<CefFrame>, CefRefPtr<CefRequest>,
       bool, bool, const CefString&, bool&) override {
     if (g_shell_ids.count(b->GetIdentifier())) return nullptr;
-    if (b->GetMainFrame() && IsSettingsUrl(b->GetMainFrame()->GetURL().ToString()))
-      return nullptr;
     return new ResourceHandler(mewpaw::HostOf(b->GetMainFrame()->GetURL().ToString()));
   }
   void OnAddressChange(CefRefPtr<CefBrowser> b, CefRefPtr<CefFrame> f,
@@ -6427,7 +7144,7 @@ class Client : public CefClient, public CefLifeSpanHandler,
     for (auto& t : g_tabs)
       if (t.view && t.view->GetBrowser() &&
           t.view->GetBrowser()->GetIdentifier() == b->GetIdentifier())
-        t.url = DisplayTabUrl(url.ToString());
+        t.url = url.ToString();
     Broadcast();
   }
   void OnTitleChange(CefRefPtr<CefBrowser> b, const CefString& title) override {
@@ -6488,7 +7205,6 @@ class Client : public CefClient, public CefLifeSpanHandler,
   void OnLoadStart(CefRefPtr<CefBrowser> b, CefRefPtr<CefFrame> f,
                    cef_transition_type_t) override {
     if (g_shell_ids.count(b->GetIdentifier())) return;
-    if (f && IsSettingsUrl(f->GetURL().ToString())) return;
     if (f && f->IsMain()) {
       // Navigation drops this tab's interstitial only. Keep an HTTPS
       // prompt if this start belongs to the same failed URL.
@@ -6498,6 +7214,10 @@ class Client : public CefClient, public CefLifeSpanHandler,
       if (hp && hp->url != started) g_https_prompts.Clear(id);
       const auto* pp = g_protocol_prompts.For(id);
       if (pp && pp->url != started) g_protocol_prompts.Clear(id);
+      // D4: navigating anywhere but the exact interstitial drops the
+      // pending prompt (reload of the interstitial keeps it;
+      // Proceed's own LoadURL is safe, pending already consumed).
+      if (!IsInterstitialUrl(started)) g_phish.ClearPending(id);
     }
     std::string host = mewpaw::HostOf(f->GetURL().ToString());
     std::string js = mewpaw::FpInjectJs(
@@ -6507,7 +7227,6 @@ class Client : public CefClient, public CefLifeSpanHandler,
   void OnLoadEnd(CefRefPtr<CefBrowser> b, CefRefPtr<CefFrame> f, int) override {
     if (!f->IsMain()) return;
     if (g_shell_ids.count(b->GetIdentifier())) { Broadcast(); return; }
-    if (IsSettingsUrl(f->GetURL().ToString())) { Broadcast(); return; }
     {  // Re-assert after load (guard makes it idempotent).
       std::string host = mewpaw::HostOf(f->GetURL().ToString());
       std::string js = mewpaw::FpInjectJs(
@@ -6594,17 +7313,30 @@ class Client : public CefClient, public CefLifeSpanHandler,
         if (url.rfind(ExtBaseUrl(e), 0) == 0 && e.enabled &&
             !is_agent) {
           SendProbe(b, "EXTSHIM",
-                    mewpaw::ExtShimJs(e, "__mp_ext", ExtBaseUrl(e)));
+                    mewpaw::ExtShimJs(
+                        e, "__mp_ext", ExtBaseUrl(e),
+                        ExtMintReportToken(e, b->GetIdentifier(), "",
+                                           ExtBaseUrl(e))));
           continue;
         }
         if (!e.RunsOn(host, is_private, is_agent)) continue;
         for (auto& cs : e.manifest.content_scripts) {
-          bool match = false;
+          // Only user-approved patterns may inject; a manifest
+          // changed after install gains nothing until re-consent.
+          std::string matched_pat;
           for (auto& pat : cs.matches)
-            if (mewpaw::ExtMatchPattern(pat, url)) match = true;
-          if (!match) continue;
-          std::string js = mewpaw::ExtShimJs(
-              e, "__mp_ext", ExtBaseUrl(e));
+            if (e.approved_hosts.count(pat) &&
+                mewpaw::ExtMatchPattern(pat, url))
+              matched_pat = pat;
+          if (matched_pat.empty()) continue;
+          // Lexical chrome/browser bindings inside one wrapper:
+          // page scripts get no window.chrome and no snapshot.
+          std::string js =
+              "(()=>{const chrome=" +
+              mewpaw::ExtApiJs(e, "__mp_ext", ExtBaseUrl(e),
+                               ExtMintReportToken(e, b->GetIdentifier(),
+                                                  matched_pat, "")) +
+              ";const browser=chrome;";
           for (auto& cssf : cs.css) {
             if (!mewpaw::ExtSafeRelPath(cssf)) continue;
             std::string css = ReadFile(ExtDir() + "/" + e.source +
@@ -6624,6 +7356,7 @@ class Client : public CefClient, public CefLifeSpanHandler,
                   "\\n}catch(err){console.warn('MewPaw extension " +
                   JsonEscape(e.name) + "',err)}})();";
           }
+          js += "})();";
           SendProbe(b, "EXTSHIM", js);
           printf("EXTENSIONS content %s on %s\\n", e.name.c_str(),
                  host.c_str());
@@ -6780,7 +7513,9 @@ void AddTabJs(const std::string& url, bool js_off) {
   CefBrowserSettings settings;
   if (js_off) settings.javascript = STATE_DISABLED;
   Tab tab; tab.url = url;
-  tab.container = (g_active >= 0 && g_active < (int)g_tabs.size())
+  // D12: never inherit a private/sandbox pseudo-container name.
+  tab.container = (g_active >= 0 && g_active < (int)g_tabs.size() &&
+                   g_containers.Find(g_tabs[g_active].container))
                       ? g_tabs[g_active].container : "personal";
   tab.view = CefBrowserView::CreateBrowserView(
       g_client, url, settings, nullptr,
@@ -6797,10 +7532,10 @@ void AddSandboxTab(const std::string& url) {
   tab.is_private=true; tab.sandbox=true; tab.container="sandbox";
   CefRequestContextSettings rcs; CefString(&rcs.accept_language_list)="en";
   rcs.persist_session_cookies=false;
-  tab.sandbox_ctx=CefRequestContext::CreateContext(rcs,nullptr);
-  BlockThirdPartyCookies(tab.sandbox_ctx);
+  tab.own_ctx=CefRequestContext::CreateContext(rcs,nullptr);
+  BlockThirdPartyCookies(tab.own_ctx);
   tab.view=CefBrowserView::CreateBrowserView(g_client,tab.url,settings,
-      nullptr,tab.sandbox_ctx,new ContentDelegate());
+      nullptr,tab.own_ctx,new ContentDelegate());
   if(!tab.view){g_toast="Sandbox tab could not be created.";return;}
   g_tabs.push_back(tab); g_content->AddChildView(tab.view);
   g_content->GetLayout()->AsBoxLayout()->SetFlexForView(tab.view,1);
@@ -6815,7 +7550,7 @@ void AddPrivateTab() {
   tab.is_private = true;
   tab.container = "private";
   tab.view = CefBrowserView::CreateBrowserView(
-      g_client, tab.url, settings, nullptr, IsolatedContext(),
+      g_client, tab.url, settings, nullptr, PrivateContext(),
       new ContentDelegate());
   if (!tab.view) { g_toast = "Private tab could not be created."; return; }
   g_tabs.push_back(tab);
@@ -6829,6 +7564,7 @@ static void AddAgentTabView(const std::string& url,
                             CefRefPtr<CefRequestContext> ctx) {
   CefBrowserSettings settings;
   Tab tab; tab.url = url; tab.agent = true;
+  tab.own_ctx = ctx;  // D12: shred/restore must find the agent jar
   tab.title = "AutoMoto agent (sandbox)";
   tab.view = CefBrowserView::CreateBrowserView(
       g_client, url, settings, nullptr, ctx, new ContentDelegate());
@@ -6857,7 +7593,7 @@ static void SleepTabNow(int idx){
 }
 static void RestoreTab(int idx){
   Tab& t=g_tabs[idx]; CefBrowserSettings settings;
-  auto ctx=t.is_private?IsolatedContext():ContainerContext(t.container);
+  auto ctx=TabContext(t);  // D12: own/private/container jar, as created
   t.view=CefBrowserView::CreateBrowserView(g_client,t.url,settings,nullptr,ctx,new ContentDelegate());
   t.sleeping=false; t.last_active=(int64_t)time(nullptr);
   if(t.view){g_content->AddChildView(t.view);
@@ -7039,7 +7775,8 @@ struct CacheClearDone : CefCompletionCallback {
   IMPLEMENT_REFCOUNTING(CacheClearDone);
 };
 static CefRefPtr<CefRequestContext> TabContext(const Tab& t) {
-  if (t.is_private || t.agent) return IsolatedContext();
+  if (t.own_ctx) return t.own_ctx;              // sandbox / agent
+  if (t.is_private) return PrivateContext();
   return ContainerContext(t.container);
 }
 // Wipe one site in the active tab's identity: cookies (host +
@@ -7095,6 +7832,7 @@ static void CloseTabsWhere(const std::function<bool(const Tab&)>& pred) {
     else if (i < g_agent_tab) g_agent_tab--;
     g_tabs.erase(g_tabs.begin() + i);
   }
+  MaybeResetPrivateContext();  // D12
   if (g_active >= (int)g_tabs.size())
     g_active = std::max(0, (int)g_tabs.size() - 1);
 }
@@ -7141,7 +7879,14 @@ static void NewIdentityNow() {
   for (auto& d : g_containers.defs) ids.push_back(d.id);
   CloseTabsWhere([](const Tab& t) { return !t.agent; });
   g_cont_ctx.clear();
-  g_isolated_ctx = nullptr;
+  // D12: both memory jars die, and the hidden download browser
+  // (which holds the background jar) is closed with them.
+  g_private_ctx = nullptr;
+  g_background_ctx = nullptr;
+  if (g_dl_browser) {
+    if (g_dl_browser->GetHost()) g_dl_browser->GetHost()->CloseBrowser(true);
+    g_dl_browser = nullptr;
+  }
   for (auto& id : ids) DeleteProfileDir(id);
   int hist = g_library.ClearHistory(0, (int64_t)time(nullptr));
   g_library.session_tabs.clear();
@@ -7253,7 +7998,7 @@ static void ProAction(const std::string& action, const std::string& arg) {
       req->SetURL("https://api.pwnedpasswords.com/range/" +
                   hash.substr(0, 5));
       req->SetMethod("GET");
-      CefURLRequest::Create(req, fetch, IsolatedContext());
+      CefURLRequest::Create(req, fetch, BackgroundContext());
       g_pro_msg = "Checking breaches for " + e->title +
                   " (only a 5-character hash prefix leaves this device)...";
     }
@@ -7474,13 +8219,12 @@ class App : public CefApp, public CefBrowserProcessHandler,
       g_shell_ui_path = ui;
       auto slash = ui.find_last_of("/\\");
       g_bundled_dir = slash == std::string::npos ? "." : ui.substr(0, slash);
-      g_settings_html_path = FindAsset("settings.html");
 #ifdef _WIN32
       _putenv_s("MEWPAW_UI_PATH", g_shell_ui_path.c_str());
-      _putenv_s("MEWPAW_SETTINGS_PATH", g_settings_html_path.c_str());
+      _putenv_s("MEWPAW_SETTINGS_PATH", SettingsPagePath().c_str());
 #else
       setenv("MEWPAW_UI_PATH", g_shell_ui_path.c_str(), 1);
-      setenv("MEWPAW_SETTINGS_PATH", g_settings_html_path.c_str(), 1);
+      setenv("MEWPAW_SETTINGS_PATH", SettingsPagePath().c_str(), 1);
 #endif
     }
     EnsureDownloadBrowser();
@@ -7587,7 +8331,8 @@ class App : public CefApp, public CefBrowserProcessHandler,
                         CefRefPtr<CefV8Context> context) override {
     if (IsShellUrl(frame->GetURL().ToString()) ||
         IsSettingsUrl(frame->GetURL().ToString()) ||
-        mewpaw::ipc::RendererIsShellUrl(frame->GetURL().ToString())) {
+        mewpaw::ipc::RendererIsShellUrl(frame->GetURL().ToString()) ||
+        mewpaw::ipc::RendererIsSettingsUrl(frame->GetURL().ToString())) {
       renderer_router_->OnContextCreated(browser, frame, context);
       return;
     }
@@ -7800,7 +8545,27 @@ static int RunMapSessionDemo() {
   CloseSocket(listener);
   return live ? 1 : 0;
 }
-int main(int argc, char* argv[]) {
+// CEF >= M138 Windows: cef_sandbox.lib is no longer distributed.
+// The client is a DLL (mewpaw.dll) loaded by CEF's bootstrap.exe
+// (shipped renamed as mewpaw.exe), which owns the sandbox and
+// passes sandbox_info into RunWinMain below. Linking the old
+// static lib / expecting it made every Windows build fail closed
+// at startup (exit 2, console blink, no window).
+static void StartupFailVisible(const std::string& msg) {
+  fprintf(stderr, "MewPaw: %s\n", msg.c_str());
+#ifdef _WIN32
+  // Never fail silently: log beside user data + visible dialog.
+  if (const char* base = getenv("LOCALAPPDATA")) {
+    std::string dir = std::string(base) + "\\MewPaw";
+    CreateDirectoryA(dir.c_str(), nullptr);
+    std::ofstream log(dir + "\\startup.log", std::ios::app);
+    log << msg << "\n";
+  }
+  MessageBoxA(nullptr, msg.c_str(), "MewPaw could not start",
+              MB_OK | MB_ICONERROR);
+#endif
+}
+static int MewPawMain(int argc, char* argv[], void* sandbox_info_ext) {
   for (int i = 1; i < argc; i++) {
     if (std::string(argv[i]) == "--map-demo") return RunMapDemo();
     if (std::string(argv[i]) == "--map-session-demo")
@@ -7828,9 +8593,8 @@ int main(int argc, char* argv[]) {
   std::string helper_path;
 #if defined(_WIN32)
   platform = "windows";
-#ifdef MEWPAW_CEF_SANDBOX
-  facts.sandbox_lib_linked = true;
-#endif
+  // Bootstrap supplied sandbox_info => sandbox available.
+  facts.sandbox_lib_linked = sandbox_info_ext != nullptr;
 #elif defined(__APPLE__)
   platform = "macos";
   helper_path = exe_dir +
@@ -7848,18 +8612,15 @@ int main(int argc, char* argv[]) {
       mewpaw::DecideSandbox(platform, facts);
   g_sandbox_label = sandbox.label;
   g_sandbox_namespace = sandbox.disable_setuid_switch;
-  void* sandbox_info = nullptr;
-#if defined(_WIN32) && defined(MEWPAW_CEF_SANDBOX)
-  CefScopedSandboxInfo scoped_sandbox;
-  sandbox_info = scoped_sandbox.sandbox_info();
-  if (!sandbox_info && sandbox.enabled) {
+  void* sandbox_info = sandbox_info_ext;
+  if (platform == "windows" && sandbox.enabled && !sandbox_info) {
     sandbox.enabled = false;
     sandbox.start_allowed = facts.explicit_override;
     sandbox.mode = "unavailable";
-    g_sandbox_label = "Process sandbox unavailable (initialisation "
-                      "failed) - refusing to start unsandboxed.";
+    g_sandbox_label = "Process sandbox unavailable (bootstrap did "
+                      "not supply sandbox info) - refusing to start "
+                      "unsandboxed.";
   }
-#endif
   for (int i = 1; i < argc; i++) {
     std::string a = argv[i];
     if (a.rfind("--uninstall-prepare=", 0) == 0)
@@ -7867,6 +8628,18 @@ int main(int argc, char* argv[]) {
     if (a == "--list-components") {
       printf("%s", mewpaw::ComponentsText().c_str());
       return 0;
+    }
+    if (a == "--startup-check") {
+      // Packaged-launch smoke gate: proves the sandbox decision
+      // allows start on this platform (Windows bootstrap supplied
+      // sandbox_info, macOS helper present, Linux helper present)
+      // without opening a window. Exit 2 = would blink-and-close.
+      printf("STARTUP-CHECK platform=%s mode=%s enabled=%d "
+             "start_allowed=%d\n", platform.c_str(),
+             sandbox.mode.c_str(), sandbox.enabled ? 1 : 0,
+             sandbox.start_allowed ? 1 : 0);
+      fflush(stdout);
+      return sandbox.start_allowed ? 0 : 2;
     }
     if (a == "--uninstall-pin-set") {  // for uninstaller scripts
       LoadSettings();
@@ -7880,9 +8653,9 @@ int main(int argc, char* argv[]) {
          sandbox.enabled ? 1 : 0);
   fflush(stdout);
   if (is_browser_process && !sandbox.start_allowed) {
-    fprintf(stderr, "MewPaw: %s\nSet MEWPAW_ALLOW_NO_SANDBOX=1 only "
-                    "for development; pages would not be isolated "
-                    "from your files.\n", g_sandbox_label.c_str());
+    StartupFailVisible(g_sandbox_label +
+        " Set MEWPAW_ALLOW_NO_SANDBOX=1 only for development; "
+        "pages would not be isolated from your files.");
     return 2;
   }
   LoadSettings();
@@ -7896,23 +8669,19 @@ int main(int argc, char* argv[]) {
       if (FileExists(p)) {
         g_shell_ui_path = p;
         g_bundled_dir = d;
-        g_settings_html_path = d + "/settings.html";
         break;
       }
     }
     if (g_shell_ui_path.empty()) {
       g_shell_ui_path = exe + "/ui.html";
       g_bundled_dir = exe;
-      g_settings_html_path = exe + "/settings.html";
     }
-    if (g_settings_html_path.empty())
-      g_settings_html_path = g_bundled_dir + "/settings.html";
 #ifdef _WIN32
     _putenv_s("MEWPAW_UI_PATH", g_shell_ui_path.c_str());
-    _putenv_s("MEWPAW_SETTINGS_PATH", g_settings_html_path.c_str());
+    _putenv_s("MEWPAW_SETTINGS_PATH", SettingsPagePath().c_str());
 #else
     setenv("MEWPAW_UI_PATH", g_shell_ui_path.c_str(), 1);
-    setenv("MEWPAW_SETTINGS_PATH", g_settings_html_path.c_str(), 1);
+    setenv("MEWPAW_SETTINGS_PATH", SettingsPagePath().c_str(), 1);
 #endif
   }
   g_fp_salt = (uint32_t)time(nullptr) ^ (uint32_t)std::random_device{}();
@@ -7988,7 +8757,7 @@ int main(int argc, char* argv[]) {
     else if (a.rfind("--agent-endpoint=", 0) == 0) g_agent_endpoint = a.substr(17);
     else if (a.rfind("--agent-task=", 0) == 0) g_agent_cli_task = a.substr(13);
     else if (a == "--update-demo") {
-      g_pending_update.version = "0.2.0";
+      g_pending_update.version = "0.2.1";
       g_pending_update.notes = "Demo popup layout. Real updates are signature + hash verified before this shows.";
       g_update_available = true;
     }
@@ -8032,8 +8801,45 @@ int main(int argc, char* argv[]) {
     CefString(&settings.browser_subprocess_path) = helper_path;
 #endif
   settings.log_severity = LOGSEVERITY_WARNING;
-  if (!CefInitialize(main_args, settings, app, sandbox_info)) return 1;
+  CefString(&settings.log_file) = UserDataDirEarly() + "/cef.log";
+  if (!CefInitialize(main_args, settings, app, sandbox_info)) {
+    StartupFailVisible("Browser engine failed to initialise. "
+                       "See cef.log in the MewPaw data folder.");
+    return 1;
+  }
   CefRunMessageLoop();
   CefShutdown();
   return 0;
 }
+
+#if defined(_WIN32)
+// Exported for CEF bootstrap.exe (renamed mewpaw.exe), which loads
+// mewpaw.dll from its own directory and forwards sandbox_info.
+extern "C" __declspec(dllexport) int RunWinMain(
+    HINSTANCE hInstance, LPTSTR lpCmdLine, int nCmdShow,
+    void* sandbox_info, cef_version_info_t* version_info) {
+  (void)hInstance; (void)lpCmdLine; (void)nCmdShow; (void)version_info;
+  int argc = 0;
+  LPWSTR* wargv = CommandLineToArgvW(GetCommandLineW(), &argc);
+  std::vector<std::string> store;
+  std::vector<char*> argv;
+  if (wargv) {
+    for (int i = 0; i < argc; i++) {
+      int n = WideCharToMultiByte(CP_UTF8, 0, wargv[i], -1,
+                                  nullptr, 0, nullptr, nullptr);
+      std::string a(n > 0 ? n - 1 : 0, '\0');
+      if (n > 1) WideCharToMultiByte(CP_UTF8, 0, wargv[i], -1,
+                                     a.data(), n, nullptr, nullptr);
+      store.push_back(a);
+    }
+    LocalFree(wargv);
+  }
+  if (store.empty()) store.push_back("mewpaw.exe");
+  for (auto& a : store) argv.push_back(a.data());
+  return MewPawMain((int)argv.size(), argv.data(), sandbox_info);
+}
+#else
+int main(int argc, char* argv[]) {
+  return MewPawMain(argc, argv, nullptr);
+}
+#endif

@@ -6,6 +6,7 @@ on:
   workflow_call:
   workflow_dispatch:
   push:
+    branches: [main]
     paths:
       - "cef-spike/**"
       - "src/desktop/**"
@@ -137,25 +138,36 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force stage | Out-Null
-          Copy-Item build/desktop/Release/mewpaw.exe stage/
+          Copy-Item build/desktop/Release/mewpaw.dll stage/
+          # CEF >= M138 sandbox: bootstrap.exe is the executable,
+          # renamed mewpaw.exe; it loads mewpaw.dll beside it.
+          if (-not (Test-Path "cef-spike/cef/Release/bootstrap.exe")) { throw "bootstrap.exe missing from CEF distribution - Windows sandbox cannot start" }
+          Copy-Item cef-spike/cef/Release/bootstrap.exe stage/mewpaw.exe
           Copy-Item cef-spike/cef/Release/* stage/ -Recurse `
             -Exclude *.lib,*.exp
           Copy-Item cef-spike/cef/Resources/* stage/ -Recurse
           Copy-Item cef-spike/demo.html stage/
           # Required shell pages: fail loudly if missing.
-          foreach ($p in @("src/desktop/ui.html", "src/desktop/ui.js", "src/desktop/i18n.js",
-                           "src/desktop/settings.html", "src/desktop/settings.js", "src/desktop/start.html",
+          foreach ($p in @("src/desktop/ui.html", "src/desktop/ui.js", "src/desktop/i18n.js", "src/desktop/settings.html", "src/desktop/settings.js", "src/desktop/settings.css", "src/desktop/start.html",
                            "src/desktop/interstitial.html", "src/desktop/agent-demo.html", "src/desktop/fingerprint-test.html", "src/desktop/leak-test.html",
                            "src/desktop/demo.html")) {
             if (-not (Test-Path $p)) { throw "Required file missing: $p" }
             Copy-Item $p stage/
           }
-          New-Item -ItemType Directory -Force stage/locales | Out-Null
-          Copy-Item src/desktop/locales/en.json,src/desktop/locales/ur.json,src/desktop/locales/bn.json stage/locales/
           New-Item -ItemType Directory -Force stage/lists | Out-Null
           Copy-Item src/desktop/lists/pawshield-list.txt,src/desktop/lists/pawshield-starter.txt stage/lists/
           Copy-Item src/desktop/icons stage/icons -Recurse -Force
           Copy-Item src/desktop/themes stage/themes -Recurse -Force
+          # Contents only: stage/locales already holds CEF *.pak files;
+          # copying the folder would nest stage/locales/locales/*.json.
+          Copy-Item src/desktop/locales/* stage/locales/ -Force
+          Copy-Item src/desktop/sample-extensions stage/sample-extensions -Recurse -Force
+          # App-local VC++ runtime (redistributable) so a PC without
+          # the redist installed still starts.
+          foreach ($dll in @("vcruntime140.dll","vcruntime140_1.dll","msvcp140.dll")) {
+            $src = "$env:SystemRoot\System32\$dll"
+            if (Test-Path $src) { Copy-Item $src stage/ } else { Write-Warning "VC runtime $dll not found on runner" }
+          }
           # Optional assets: copy only if present, never fail the stage.
           foreach ($p in @("src/desktop/logo.png",
                            "app/assets/mewpaw-launch.wav",
@@ -184,19 +196,27 @@ jobs:
           verified in-app against a pinned Ed25519 key regardless.
           "@ | Set-Content stage/README.txt
           # Sandbox runtime helpers must ship: fail the stage if absent.
+          Remove-Item stage/bootstrap.exe,stage/bootstrapc.exe -ErrorAction SilentlyContinue
           foreach ($p in @("stage/libcef.dll", "stage/chrome_elf.dll",
-                           "stage/mewpaw.exe")) {
+                           "stage/mewpaw.exe", "stage/mewpaw.dll",
+                           "stage/icudtl.dat", "stage/locales/en.json",
+                           "stage/settings.html", "stage/i18n.js")) {
             if (-not (Test-Path $p)) { throw "Sandbox/runtime helper missing: $p" }
           }
-          if (Test-Path "stage/bootstrap.exe") {
-            Write-Host "bootstrap.exe staged (sandbox helper)"
-          } else {
-            Write-Warning "bootstrap.exe not in CEF distribution; subprocess is mewpaw.exe itself"
-          }
+          Write-Host "mewpaw.exe = CEF bootstrap (sandbox), mewpaw.dll = client"
           $stageBytes = (Get-ChildItem stage -Recurse -File |
             Measure-Object Length -Sum).Sum
           Write-Host "Staged $stageBytes bytes in stage/"
 
+      # Startup smoke: bootstrap must load mewpaw.dll and reach
+      # client code (regression gate for the v0.2.0 blink-exit).
+      - name: Startup smoke (bootstrap loads client DLL)
+        shell: pwsh
+        timeout-minutes: 2
+        run: |
+          $p = Start-Process stage/mewpaw.exe -ArgumentList "--startup-check" -Wait -PassThru -NoNewWindow
+          if ($p.ExitCode -ne 0) { throw "mewpaw.exe --startup-check exit $($p.ExitCode)" }
+          Write-Host "Startup smoke OK"
       # Authenticode signing, gated on secrets. Without them the
       # artifact stays UNSIGNED and labelled as such (README.txt);
       # never claim signed when this step did not run.
@@ -215,7 +235,7 @@ jobs:
           $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Recurse -Filter signtool.exe |
             Where-Object FullName -Match 'x64' | Select-Object -First 1
           if (-not $signtool) { throw "signtool.exe not found" }
-          foreach ($exe in Get-ChildItem stage -Filter *.exe) {
+          foreach ($exe in Get-ChildItem stage -Include *.exe,*.dll -File) {
             & $signtool.FullName sign /f $certPath /p $env:CERT_PW `
               /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 $exe.FullName
             if ($LASTEXITCODE -ne 0) { throw "signing failed for $($exe.Name)" }
@@ -242,8 +262,8 @@ jobs:
           & $makensis packaging/windows/mewpaw.nsi
           if ($LASTEXITCODE -ne 0) { throw "makensis failed" }
           New-Item -ItemType Directory -Force dist | Out-Null
-          Move-Item packaging/windows/MewPaw-Setup-0.1.0-Windows-x64.exe dist/
-          & "$env:ProgramFiles\7-Zip\7z.exe" a -tzip dist/MewPaw-0.1.0-Windows-x64-portable.zip ./stage/* -bso0
+          Move-Item packaging/windows/MewPaw-Setup-0.2.2-Windows-x64.exe dist/
+          & "$env:ProgramFiles\7-Zip\7z.exe" a -tzip dist/MewPaw-0.2.2-Windows-x64-portable.zip ./stage/* -bso0
           if ($LASTEXITCODE -ne 0) { throw "portable zip failed" }
           Get-ChildItem dist | ForEach-Object { Write-Host "$($_.Name) $($_.Length)" }
 

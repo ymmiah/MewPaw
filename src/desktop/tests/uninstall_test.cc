@@ -85,6 +85,33 @@ int main() {
   check(comps[3].default_keep && !comps[3].removable);   // shared keep
   check(comps[4].default_keep);                          // VC runtime keep
   check(mewpaw::ComponentsText().find("default=keep") != std::string::npos);
+  // D9: default options (no opt-in) with entries present -> no CSV.
+  mewpaw::BackupOptions def;
+  auto def_files = mewpaw::BuildBackup(lib, entries, def);
+  check(!def_files.count("passwords.csv"));
+  check(def_files["README.txt"].find("NOT exported") !=
+        std::string::npos);
+  // BackupOpen hostile headers (same caps as sync, D11 shape).
+  auto with_line = [](std::string b, int idx,
+                      const std::string& val) {
+    size_t p = 0;
+    for (int i = 0; i < idx; i++) p = b.find('\n', p) + 1;
+    size_t e = b.find('\n', p);
+    return b.replace(p, e - p, val);
+  };
+  check(!mewpaw::BackupOpen(with_line(blob, 2, "10"),
+                            "backup-passphrase", &opened, &why));
+  check(!mewpaw::BackupOpen(with_line(blob, 3, "1073741824"),
+                            "backup-passphrase", &opened, &why));
+  check(!mewpaw::BackupOpen(with_line(blob, 2, "3abc"),
+                            "backup-passphrase", &opened, &why));
+  check(!mewpaw::BackupOpen(with_line(blob, 3, "-1"),
+                            "backup-passphrase", &opened, &why));
+  check(!mewpaw::BackupOpen(
+      with_line(blob, 5, std::string(70 * 1024 * 1024, 'A')),
+      "backup-passphrase", &opened, &why));
+  check(!mewpaw::BackupOpen(blob + "extra\n", "backup-passphrase",
+                            &opened, &why));
   printf("uninstall tests %d/%d\n", n, n);
   return 0;
 }

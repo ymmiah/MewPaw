@@ -223,6 +223,21 @@ inline bool IsLocalHostExact(const std::string& raw_host) {
   if (host.size() > 9 &&
       host.compare(host.size() - 9, 9, ".internal") == 0)
     return true;
+  // D6 phase 1: intranet suffixes a public page must not probe.
+  // Suffix-exact only: example.lan.com / notlan.com stay public.
+  for (const char* suffix :
+       {".lan", ".home", ".corp", ".intranet", ".home.arpa"}) {
+    size_t n = std::string(suffix).size();
+    if (host.size() > n && host.compare(host.size() - n, n, suffix) == 0)
+      return true;
+  }
+  // Single-label hostnames (http://nas/) are intranet names, never
+  // public DNS names. All-numeric single labels are left to the IP
+  // parsers (integer IPv4 forms are judged by IsPrivateHost).
+  if (host.find('.') == std::string::npos &&
+      host.find(':') == std::string::npos &&
+      host.find_first_not_of("0123456789") != std::string::npos)
+    return true;
   uint32_t v;
   if (ParseIpv4(host, &v)) return IsPrivateIpv4(v);
   if (host.find(':') != std::string::npos) {  // IPv6 literal

@@ -2,7 +2,7 @@ name: Release installers
 permissions:
   contents: read
 
-# Tag v* (or manual dispatch) builds every desktop installer.
+# Tag v* (or manual dispatch) builds every OS installer/package.
 # Tag runs create a DRAFT release with SHA256SUMS.txt; publishing
 # is a human decision after artifact verification. The signed
 # update manifest is produced offline by the release owner
@@ -20,10 +20,14 @@ jobs:
     uses: ./.github/workflows/macos-build.yml
   linux:
     uses: ./.github/workflows/linux-build.yml
+  android:
+    uses: ./.github/workflows/android-build.yml
+  ios:
+    uses: ./.github/workflows/ios-build.yml
 
   draft-release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [windows, macos, linux]
+    needs: [windows, macos, linux, android, ios]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -33,16 +37,34 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          pattern: mewpaw-installers-*
+          pattern: mewpaw-*
           path: dist
           merge-multiple: true
       - name: Checksums
         run: |
-          cd dist && ls -l && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
+          VERSION="${GITHUB_REF_NAME#v}"
+          cd dist && ls -l
+          for f in app-debug.apk; do [ -f "$f" ] && mv "$f" "MewPaw-${VERSION}-Android-debug.apk"; done
+          for f in MewPaw-ios-simulator-unsigned.zip; do [ -f "$f" ] && mv "$f" "MewPaw-${VERSION}-iOS-simulator-unsigned.zip"; done
+          # download-artifact can leave directories in dist; checksum
+          # regular files only (sha256sum * failed on v0.2.0).
+          find . -maxdepth 1 -type f ! -name SHA256SUMS.txt -printf '%f\n' \
+            | LC_ALL=C sort \
+            | while IFS= read -r f; do sha256sum -- "$f"; done > SHA256SUMS.txt
+          ls -l && cat SHA256SUMS.txt && sha256sum -c SHA256SUMS.txt
       - name: Draft release (human publishes after verification)
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" dist/* \
-            --draft --title "MewPaw $GITHUB_REF_NAME" \
-            --notes-file docs/RELEASE-0.1.0.md
+          VERSION="${GITHUB_REF_NAME#v}"
+          mapfile -t ASSETS < <(find dist -maxdepth 1 -type f | LC_ALL=C sort)
+          NOTES="docs/RELEASE-${VERSION}.md"
+          if [ -f "$NOTES" ]; then
+            gh release create "$GITHUB_REF_NAME" "${ASSETS[@]}" \
+              --draft --title "MewPaw $GITHUB_REF_NAME" \
+              --notes-file "$NOTES"
+          else
+            gh release create "$GITHUB_REF_NAME" "${ASSETS[@]}" \
+              --draft --title "MewPaw $GITHUB_REF_NAME" \
+              --generate-notes
+          fi

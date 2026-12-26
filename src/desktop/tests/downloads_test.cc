@@ -1,6 +1,9 @@
 #include "../downloads.h"
 #include <cassert>
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <string>
 int main() {
   int n = 0;
   auto check = [&](bool ok) { assert(ok); n++; };
@@ -89,6 +92,35 @@ int main() {
   std::string init;
   auto urls = mewpaw::DashSegmentUrls(dash, "https://cdn.example.com/v/manifest.mpd", &init);
   check(urls.size() == 3 && init == "https://cdn.example.com/v/init.mp4");
+  // D21: unterminated tags terminate, repeats cannot overflow.
+  auto dash_unterm = mewpaw::ParseDash(
+      "<MPD><Representation bandwidth=\"1\"",
+      "https://cdn.example.com/manifest.mpd");
+  check(!dash_unterm.ok);
+  std::string dash_s_unterm =
+      "<MPD><SegmentTemplate media=\"seg-$Number$.m4s\" "
+      "initialization=\"init.mp4\" startNumber=\"1\">"
+      "<SegmentTimeline><S t=\"0\" d=\"6000\"";
+  check(mewpaw::DashSegmentUrls(
+            dash_s_unterm, "https://cdn.example.com/v/manifest.mpd",
+            &init).empty());
+  std::string dash_s_huge =
+      "<MPD><SegmentTemplate media=\"seg-$Number$.m4s\" "
+      "initialization=\"init.mp4\" startNumber=\"1\">"
+      "<SegmentTimeline><S t=\"0\" d=\"6000\" r=\"2000000000\"/>"
+      "</SegmentTimeline></SegmentTemplate></MPD>";
+  check(mewpaw::DashSegmentUrls(
+            dash_s_huge, "https://cdn.example.com/v/manifest.mpd",
+            &init).empty());
+  {
+    std::string many = "<MPD>";
+    for (int i = 0; i < 10001; i++)
+      many += "<Representation bandwidth=\"1\"/>";
+    many += "</MPD>";
+    auto bounded = mewpaw::ParseDash(
+        many, "https://cdn.example.com/manifest.mpd");
+    check(bounded.variants.size() <= 10000);
+  }
   check(mewpaw::LooksLikeStream("https://x/a.m3u8?token=1"));
   check(mewpaw::LooksLikeMediaFile("https://x/a.mp4"));
 
@@ -106,6 +138,63 @@ int main() {
   check(mewpaw::MirrorUrl("https://a/f",{"https://b/f"},5)=="https://b/f");
   check(mewpaw::BulkApplies("pause","downloading")&&!mewpaw::BulkApplies("pause","done"));
   check(mewpaw::BulkApplies("clear-done","done")&&!mewpaw::BulkApplies("cancel","quarantine"));
+
+  // D18: quarantine identity must be contained + carry a real hash.
+  check(mewpaw::QuarantineIdentityValid("/data/quarantine/a-dl1", "/data/quarantine",
+                                        std::string(64, 'a')));
+  check(!mewpaw::QuarantineIdentityValid("", "/data/quarantine", std::string(64, 'a')));
+  check(!mewpaw::QuarantineIdentityValid("/data/quarantine/a-dl1", "/data/quarantine", ""));
+  check(!mewpaw::QuarantineIdentityValid("/etc/passwd", "/data/quarantine",
+                                         std::string(64, 'a')));
+  check(!mewpaw::QuarantineIdentityValid("/data/quarantine/../state.txt",
+                                         "/data/quarantine", std::string(64, 'a')));
+  check(!mewpaw::QuarantineIdentityValid("/data/quarantine/sub/a", "/data/quarantine",
+                                         std::string(64, 'a')));
+  check(!mewpaw::QuarantineIdentityValid("/data/quarantine/a", "/data/quarantine",
+                                         std::string(64, 'A')));  // lowercase hex only
+
+  // D27: verified release - failure reported, source retained, no dest.
+  {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    fs::path dir = fs::temp_directory_path(ec) / "mewpaw-dl-test-E";
+    fs::remove_all(dir, ec);
+    fs::create_directories(dir, ec);
+    auto write_file = [](const fs::path& p, const std::string& body) {
+      std::ofstream out(p, std::ios::binary);
+      out << body;
+    };
+    std::string src = (dir / "src.bin").string();
+    std::string dest = (dir / "dest.bin").string();
+    write_file(src, "checked bytes");
+    std::string real_sha = mewpaw::dl::StreamSha256File(src);
+    check(real_sha.size() == 64);
+    check(!mewpaw::ReleaseQuarantineFile((dir / "nope").string(), dest,
+                                         std::string(64, 'a')));
+    check(!mewpaw::dl::PathExists(dest));
+    // Wrong expected hash: refused before touching anything.
+    check(!mewpaw::ReleaseQuarantineFile(src, dest, std::string(64, '0')));
+    check(mewpaw::dl::PathExists(src) && !mewpaw::dl::PathExists(dest));
+    // Dest in a missing directory (copy path): false, source retained.
+    check(!mewpaw::ReleaseQuarantineFile(
+        src, (dir / "missing" / "x").string(), real_sha, true));
+    check(mewpaw::dl::PathExists(src));
+    check(!mewpaw::dl::PathExists((dir / "missing" / "x.releasing").string()));
+    // Copy path (forced): verified dest, source removed, no partial left.
+    check(mewpaw::ReleaseQuarantineFile(src, dest, real_sha, true));
+    check(!mewpaw::dl::PathExists(src));
+    check(!mewpaw::dl::PathExists(dest + ".releasing"));
+    check(mewpaw::dl::StreamSha256File(dest) == real_sha);
+    // Rename path: same guarantees.
+    std::string src2 = (dir / "src2.bin").string();
+    std::string dest2 = (dir / "dest2.bin").string();
+    write_file(src2, "rename me");
+    std::string sha2 = mewpaw::dl::StreamSha256File(src2);
+    check(mewpaw::ReleaseQuarantineFile(src2, dest2, sha2));
+    check(!mewpaw::dl::PathExists(src2));
+    check(mewpaw::dl::StreamSha256File(dest2) == sha2);
+    fs::remove_all(dir, ec);
+  }
   printf("DOWNLOADS TESTS %d/%d passed\n", n, n);
   return 0;
 }

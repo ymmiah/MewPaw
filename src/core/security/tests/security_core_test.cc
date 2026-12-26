@@ -55,6 +55,21 @@ int main() {
   CHECK(IsLocalHostExact("printer.local"));
   CHECK(!IsLocalHostExact("notlocalhost.com"));
   CHECK(!IsLocalHostExact("example.local.com"));
+  // D6 phase 1: intranet suffixes + single-label names.
+  CHECK(IsLocalHostExact("printer.lan"));
+  CHECK(IsLocalHostExact("nas.home"));
+  CHECK(IsLocalHostExact("db.corp"));
+  CHECK(IsLocalHostExact("wiki.intranet"));
+  CHECK(IsLocalHostExact("router.home.arpa"));
+  CHECK(IsLocalHostExact("nas"));
+  CHECK(IsLocalHostExact("printer"));
+  CHECK(!IsLocalHostExact("example.lan.com"));
+  CHECK(!IsLocalHostExact("notlan.com"));
+  CHECK(!IsLocalHostExact("example.home.com"));
+  CHECK(!IsLocalHostExact("home.arpa.example.com"));
+  CHECK(!IsLocalHostExact("example.com"));
+  // All-numeric single label: IP parsers judge it, not the name rule.
+  CHECK(!IsLocalHostExact("2130706433"));
   CHECK(IsLocalHostExact("::1"));
   CHECK(IsLocalHostExact("fe80::1"));
   CHECK(IsLocalHostExact("fd00::1"));

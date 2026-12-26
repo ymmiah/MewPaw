@@ -1,4 +1,4 @@
-; MewPaw v0.1.0 Windows installer (NSIS, MUI2).
+; MewPaw v0.2.2 Windows installer (NSIS, MUI2).
 ; Branding: Midnight #0D1117 / Electric Violet #8B5CF6 / Cloud #F3F4F6,
 ; same paw-shield logo and sounds as the app. Per-user install, no
 ; admin rights needed. Unsigned unless CI signing secrets ran.
@@ -8,8 +8,8 @@ Unicode True
 !include "LogicLib.nsh"
 
 !define APPNAME "MewPaw"
-!define VERSION "0.1.0"
-!define PUBLISHER "Mewlith"
+!define VERSION "0.2.2"
+!define PUBLISHER "Yasin Mohammed Miah"
 
 Name "${APPNAME} ${VERSION}"
 OutFile "MewPaw-Setup-${VERSION}-Windows-x64.exe"
@@ -37,11 +37,13 @@ UninstPage custom un.ComponentsPage un.ComponentsPageLeave
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "English"
 
-VIProductVersion "0.1.0.0"
+VIProductVersion "0.2.2.0"
 VIAddVersionKey "ProductName" "MewPaw"
-VIAddVersionKey "CompanyName" "Mewlith"
+VIAddVersionKey "CompanyName" "Yasin Mohammed Miah"
 VIAddVersionKey "FileDescription" "MewPaw - privacy-first browser by Mewlith"
-VIAddVersionKey "FileVersion" "0.1.0.0"
+VIAddVersionKey "FileVersion" "0.2.2.0"
+VIAddVersionKey "LegalCopyright" "Copyright (c) 2026 Yasin Mohammed Miah"
+VIAddVersionKey "Comments" "https://github.com/ymmiah/MewPaw"
 
 Section "MewPaw" SecMain
   SetOutPath "$INSTDIR"
@@ -135,6 +137,9 @@ Function un.BackupPageLeave
   FileWrite $1 "dest=$DESKTOP\MewPaw-backup$\n"
   FileWrite $1 "pin=$UnPin$\npassphrase=$UnPass$\n"
   FileWrite $1 "vault_password=$UnVaultPw$\n"
+  ${If} $UnVaultPw != ""
+    FileWrite $1 "include_passwords=1$\n"
+  ${EndIf}
   FileClose $1
   ExecWait '"$INSTDIR\mewpaw.exe" --uninstall-prepare="$0"' $2
   Delete $0

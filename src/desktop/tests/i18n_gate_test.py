@@ -61,7 +61,7 @@ missing = sorted(k for k in used if k not in en_keys)
 check(not missing, f"every data-i18n key exists in en.json (missing: {missing[:12]})")
 
 i18n_js = (DESK / "i18n.js").read_text(encoding="utf-8")
-check("locales/" in i18n_js and "locale-get|" in i18n_js, "i18n.js loads bundled JSON and IPC fallback")
+check("locales/" in i18n_js and "locale-load|" in i18n_js, "i18n.js loads bundled JSON and IPC fallback")
 check("data-i18n-placeholder" in i18n_js and "data-i18n-title" in i18n_js
       and "data-i18n-aria-label" in i18n_js, "i18n.js applies placeholder/title/aria-label")
 check("_locales" not in (DESK / "ui.js").read_text(encoding="utf-8"),

@@ -4,8 +4,11 @@
 // unknown - an age is never invented.
 #pragma once
 #include <algorithm>
+#include <cstdint>
+#include <iterator>
 #include <map>
 #include <string>
+#include <utility>
 #include <vector>
 #include "filterlist.h"
 
@@ -185,4 +188,48 @@ inline PhishVerdict CheckPhishing(const std::string& url, int age_days = -1) {
                  "use old, well-known domains.";
   return v;
 }
+
+// D4: a Proceed click is honoured only against a native pending
+// verdict for that exact tab + URL, proven by a single-use token.
+// The interstitial page never supplies the target URL.
+struct PhishPendingStore {
+  struct Pending { std::string url, host, token; int64_t expires = 0; };
+  std::map<int, Pending> pending;                       // browser_id
+  std::map<std::pair<int, std::string>, int64_t> allowed;  // (browser_id,host)->expiry
+  void Show(int bid, std::string url, std::string host,
+            std::string token, int64_t now) {
+    pending[bid] = {std::move(url), std::move(host), std::move(token), now + 600};
+  }
+  // Consumes the pending record on success, expiry, or token
+  // mismatch (a forged guess kills the genuine prompt: fail closed).
+  bool Consume(int bid, const std::string& token, int64_t now,
+               std::string* url_out, std::string* host_out) {
+    auto it = pending.find(bid);
+    if (it == pending.end()) return false;
+    Pending p = it->second;
+    pending.erase(it);
+    if (now > p.expires || p.token.empty() ||
+        token.size() != p.token.size()) return false;
+    unsigned char diff = 0;  // constant-time compare
+    for (size_t i = 0; i < token.size(); i++)
+      diff |= (unsigned char)(token[i] ^ p.token[i]);
+    if (diff != 0) return false;
+    if (url_out) *url_out = p.url;
+    if (host_out) *host_out = p.host;
+    return true;
+  }
+  void Grant(int bid, const std::string& host, int64_t now) {
+    allowed[{bid, host}] = now + 900;  // 15 min, this tab only
+  }
+  bool Allowed(int bid, const std::string& host, int64_t now) const {
+    auto it = allowed.find({bid, host});
+    return it != allowed.end() && now <= it->second;
+  }
+  void ClearPending(int bid) { pending.erase(bid); }
+  void EraseTab(int bid) {
+    pending.erase(bid);
+    for (auto it = allowed.begin(); it != allowed.end();)
+      it = it->first.first == bid ? allowed.erase(it) : std::next(it);
+  }
+};
 }  // namespace mewpaw
