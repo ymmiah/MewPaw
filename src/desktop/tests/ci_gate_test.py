@@ -25,9 +25,13 @@ check(all(x in cmake for x in ["security_core","accessibility","student","docume
 check("add_test(NAME ${_t}" in cmake and "dl_core_http" in cmake,
       "ctest add_test loop + downloader HTTP E2E registered")
 
-for wf in ["windows-build", "macos-build", "linux-build", "android-build", "ios-build"]:
+for wf in ["windows-build", "macos-build", "linux-build", "android-build"]:
     s = read(f".github/workflows/{wf}.yml")
     check("pull_request:" in s, f"{wf} runs on pull_request")
+ios_wf = read(".github/workflows/ios-build.yml")
+check("workflow_call:" in ios_wf, "ios-build is callable from platform-ci")
+check("pull_request:" not in ios_wf,
+      "ios-build does not start a second macOS job on every pull_request")
 for wf in ["windows-build", "macos-build", "linux-build"]:
     s = read(f".github/workflows/{wf}.yml")
     check("ctest --test-dir build/desktop" in s and "--output-on-failure" in s,
@@ -167,6 +171,15 @@ check("verify-windows.ps1" in win_wf, "Windows build runs package verification")
 check("windows-latest" in win_wf, "Windows packages re-verified on windows-latest")
 check((ROOT / ".github/workflows/self-heal-packages.yml").exists(),
       "self-heal packaging workflow present")
+_heal = read(".github/workflows/self-heal-packages.yml")
+check("cancelled" in _heal and "timed_out" in _heal,
+      "self-heal retries cancelled and timed_out workflow runs")
+check("Superseded" in _heal or "superseded" in _heal,
+      "self-heal skips re-runs for superseded commits")
+check("max-parallel: 1" in read(".github/workflows/macos-build.yml"),
+      "macOS desktop matrix runs one arch at a time")
+check("cancel-in-progress:" in read(".github/workflows/platform-ci.yml"),
+      "platform-ci cancels superseded pull_request runs")
 check((ROOT / "scripts/verify_package.py").exists() and
       (ROOT / "scripts/repair_packaging.py").exists() and
       (ROOT / "packaging/VERSION").exists(),

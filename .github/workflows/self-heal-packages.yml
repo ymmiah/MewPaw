@@ -32,7 +32,9 @@ jobs:
   heal:
     if: >
       github.event_name != 'workflow_run' ||
-      (github.event.workflow_run.conclusion == 'failure' &&
+      ((github.event.workflow_run.conclusion == 'failure' ||
+        github.event.workflow_run.conclusion == 'cancelled' ||
+        github.event.workflow_run.conclusion == 'timed_out') &&
        github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -77,21 +79,42 @@ jobs:
           RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
           RUN_URL: ${{ github.event.workflow_run.html_url }}
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          CONCLUSION: ${{ github.event.workflow_run.conclusion }}
         run: |
           set -euo pipefail
           mkdir -p /tmp/heal
-          gh run view "$RUN_ID" --log-failed > /tmp/heal/failed.log || true
-          if [ ! -s /tmp/heal/failed.log ]; then
-            gh run view "$RUN_ID" --log > /tmp/heal/failed.log || true
-          fi
-          KIND=$(python3 scripts/self_heal_packages.py --log-file /tmp/heal/failed.log)
-          echo "classification=$KIND attempt=$RUN_ATTEMPT"
-          echo "$KIND" > /tmp/heal/kind
-
-          if [ "$KIND" = "TRANSIENT" ] && [ "${RUN_ATTEMPT:-1}" -lt 3 ]; then
-            echo "Retrying transient failure (attempt $RUN_ATTEMPT)"
-            gh run rerun "$RUN_ID" --failed
+          LATEST=$(gh api "repos/${GITHUB_REPOSITORY}/commits/${HEAD_BRANCH}" --jq .sha)
+          if [ "$LATEST" != "$HEAD_SHA" ]; then
+            echo "Superseded by $LATEST; not re-running $HEAD_SHA"
             exit 0
+          fi
+
+          if [ "$CONCLUSION" = "cancelled" ] || [ "$CONCLUSION" = "timed_out" ]; then
+            echo "classification=$CONCLUSION attempt=$RUN_ATTEMPT"
+            if [ "${RUN_ATTEMPT:-1}" -lt 3 ]; then
+              echo "Retrying non-superseded $CONCLUSION run (attempt $RUN_ATTEMPT)"
+              gh run rerun "$RUN_ID"
+              exit 0
+            fi
+            KIND=TRANSIENT
+            echo "$KIND" > /tmp/heal/kind
+            printf 'Run concluded %s after %s attempt(s); runner queue or timeout.\n' \
+              "$CONCLUSION" "$RUN_ATTEMPT" > /tmp/heal/failed.log
+          else
+            gh run view "$RUN_ID" --log-failed > /tmp/heal/failed.log || true
+            if [ ! -s /tmp/heal/failed.log ]; then
+              gh run view "$RUN_ID" --log > /tmp/heal/failed.log || true
+            fi
+            KIND=$(python3 scripts/self_heal_packages.py --log-file /tmp/heal/failed.log)
+            echo "classification=$KIND attempt=$RUN_ATTEMPT"
+            echo "$KIND" > /tmp/heal/kind
+
+            if [ "$KIND" = "TRANSIENT" ] && [ "${RUN_ATTEMPT:-1}" -lt 3 ]; then
+              echo "Retrying transient failure (attempt $RUN_ATTEMPT)"
+              gh run rerun "$RUN_ID" --failed
+              exit 0
+            fi
           fi
 
           python3 scripts/repair_packaging.py | tee /tmp/heal/repair.log
@@ -113,7 +136,7 @@ jobs:
             echo "Drift classified but tree already consistent"
           fi
 
-          if [ "$KIND" != "TRANSIENT" ]; then
+          if [ "$KIND" != "TRANSIENT" ] || [ "$CONCLUSION" = "cancelled" ] || [ "$CONCLUSION" = "timed_out" ]; then
             TITLE="Self-heal: ${RUN_NAME} failed (${HEAD_SHA:0:8})"
             MARKER="<!-- mewpaw-self-heal:${RUN_NAME} -->"
             BODY=$(cat <<EOF

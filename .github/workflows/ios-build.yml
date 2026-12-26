@@ -1,18 +1,19 @@
 name: iOS build (simulator, unsigned)
 permissions:
   contents: read
+# pull_request / push to main are owned by platform-ci.yml, which calls
+# this workflow. A second independent trigger built the same iOS target
+# twice and helped exhaust the free-plan cap of 5 concurrent macOS jobs.
 on:
   workflow_call:
-  pull_request:
-    paths: ["src/ios/**", "src/core/**", "src/desktop/locales/**", "src/design/**", ".github/workflows/ios-build.yml"]
-  push:
-    branches: [main]
-    paths: ["src/ios/**", "src/core/**", "src/desktop/locales/**", "src/design/**", ".github/workflows/ios-build.yml"]
   workflow_dispatch:
+concurrency:
+  group: ios-build-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   build:
     runs-on: macos-15
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }

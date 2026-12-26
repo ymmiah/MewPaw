@@ -27,6 +27,10 @@ on:
       - "packaging/**"
       - ".github/workflows/macos-build.yml"
 
+concurrency:
+  group: macos-build-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   CEF_VERSION: "158.0.7+g8900448+chromium-158.0.8127.108"
 
@@ -37,6 +41,10 @@ jobs:
     timeout-minutes: 60
     strategy:
       fail-fast: false
+      # One macOS desktop arch at a time so Platform CI shell tests and
+      # the single iOS build can still acquire runners under the
+      # free-plan cap of 5 concurrent macOS jobs.
+      max-parallel: 1
       matrix:
         include:
           - arch: arm64

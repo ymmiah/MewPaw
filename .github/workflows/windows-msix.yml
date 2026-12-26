@@ -17,6 +17,10 @@ on:
       - ".github/workflows/windows-msix.yml"
       - ".github/workflows/windows-build.yml"
 
+concurrency:
+  group: windows-msix-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   build:
     uses: ./.github/workflows/windows-build.yml

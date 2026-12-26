@@ -103,6 +103,15 @@ def verify_repo() -> None:
         check("force-push" not in sh.lower() or "never force-push" in sh.lower()
               or "Never force-push" in sh,
               "self-heal documents no force-push of main")
+        check("cancelled" in sh and "timed_out" in sh,
+              "self-heal handles cancelled and timed_out conclusions")
+        check("superseded" in sh.lower(),
+              "self-heal does not rerun superseded commits")
+    ios = (ROOT / ".github/workflows/ios-build.yml").read_text(encoding="utf-8")
+    check("pull_request:" not in ios, "iOS workflow is not double-triggered on PRs")
+    plat = (ROOT / ".github/workflows/platform-ci.yml").read_text(encoding="utf-8")
+    check("ios-build.yml" in plat, "platform-ci still builds iOS on every PR")
+    check("cancel-in-progress:" in plat, "platform-ci cancels superseded PR runs")
 
 
 def verify_windows_installer(path: Path) -> None:

@@ -21,6 +21,10 @@ on:
       - "packaging/**"
       - ".github/workflows/linux-build.yml"
 
+concurrency:
+  group: linux-build-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   CEF_VERSION: "158.0.7+g8900448+chromium-158.0.8127.108"
   # Pinned archive identity: never trust the remote index for what

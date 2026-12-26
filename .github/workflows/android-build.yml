@@ -9,6 +9,9 @@ on:
     branches: [main]
     paths: ["src/android/**", "src/core/downloader/**", "src/design/**", ".github/workflows/android-build.yml"]
   workflow_dispatch:
+concurrency:
+  group: android-build-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   build:
     runs-on: ubuntu-latest
