@@ -49,9 +49,20 @@ jobs:
           # download-artifact can leave directories in dist; checksum
           # regular files only (sha256sum * failed on v0.2.0).
           find . -maxdepth 1 -type f ! -name SHA256SUMS.txt -printf '%f\n' \
-            | LC_ALL=C sort \
-            | while IFS= read -r f; do sha256sum -- "$f"; done > SHA256SUMS.txt
+            | LC_ALL=C sort > /tmp/mewpaw-release-files.txt
+          : > SHA256SUMS.txt
+          while IFS= read -r f; do sha256sum -- "$f"; done < /tmp/mewpaw-release-files.txt > SHA256SUMS.txt
           ls -l && cat SHA256SUMS.txt && sha256sum -c SHA256SUMS.txt
+          python3 ../scripts/verify_package.py repo
+          python3 ../scripts/verify_package.py sha256sums SHA256SUMS.txt
+          python3 ../scripts/verify_package.py windows-installer "MewPaw-Setup-${VERSION}-Windows-x64.exe"
+          python3 ../scripts/verify_package.py windows-portable "MewPaw-${VERSION}-Windows-x64-portable.zip"
+          python3 ../scripts/verify_package.py linux-deb "MewPaw-${VERSION}-Linux-amd64.deb"
+          python3 ../scripts/verify_package.py linux-tar "MewPaw-${VERSION}-Linux-amd64.tar.gz"
+          python3 ../scripts/verify_package.py macos-dmg "MewPaw-${VERSION}-macOS-arm64.dmg"
+          python3 ../scripts/verify_package.py macos-dmg "MewPaw-${VERSION}-macOS-x64.dmg"
+          python3 ../scripts/verify_package.py android-apk "MewPaw-${VERSION}-Android-debug.apk"
+          python3 ../scripts/verify_package.py ios-zip "MewPaw-${VERSION}-iOS-simulator-unsigned.zip"
       - name: Draft release (human publishes after verification)
         env:
           GH_TOKEN: ${{ github.token }}

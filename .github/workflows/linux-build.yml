@@ -21,6 +21,10 @@ on:
       - "packaging/**"
       - ".github/workflows/linux-build.yml"
 
+concurrency:
+  group: linux-build-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   CEF_VERSION: "158.0.7+g8900448+chromium-158.0.8127.108"
   # Pinned archive identity: never trust the remote index for what
@@ -105,6 +109,23 @@ jobs:
       - name: Package deb + tar.gz
         run: |
           sh packaging/linux/build-packages.sh stage dist amd64
+
+      - name: Verify Linux packages
+        run: |
+          VERSION="$(tr -d '[:space:]' < packaging/VERSION)"
+          python3 scripts/verify_package.py repo
+          python3 scripts/verify_package.py linux-deb "dist/MewPaw-${VERSION}-Linux-amd64.deb"
+          python3 scripts/verify_package.py linux-tar "dist/MewPaw-${VERSION}-Linux-amd64.tar.gz"
+          rm -rf /tmp/mewpaw-deb /tmp/mewpaw-tar
+          dpkg-deb -x "dist/MewPaw-${VERSION}-Linux-amd64.deb" /tmp/mewpaw-deb
+          test -x /tmp/mewpaw-deb/opt/mewpaw/mewpaw
+          /tmp/mewpaw-deb/opt/mewpaw/mewpaw --startup-check
+          mkdir -p /tmp/mewpaw-tar
+          tar -xzf "dist/MewPaw-${VERSION}-Linux-amd64.tar.gz" -C /tmp/mewpaw-tar
+          test -x "/tmp/mewpaw-tar/mewpaw-${VERSION}/mewpaw"
+          "/tmp/mewpaw-tar/mewpaw-${VERSION}/mewpaw" --startup-check
+          (cd dist && sha256sum "MewPaw-${VERSION}-Linux-amd64.deb" "MewPaw-${VERSION}-Linux-amd64.tar.gz" > SHA256SUMS.txt)
+          python3 scripts/verify_package.py sha256sums dist/SHA256SUMS.txt
 
       - uses: actions/upload-artifact@v4
         with:

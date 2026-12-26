@@ -17,13 +17,19 @@ on:
       - "src/desktop/**"
       - "src/core/downloader/**"
       - "src/core/security/**"
+      - "packaging/**"
       - ".github/workflows/macos-build.yml"
   pull_request:
     paths:
       - "src/desktop/**"
       - "src/core/downloader/**"
       - "src/core/security/**"
+      - "packaging/**"
       - ".github/workflows/macos-build.yml"
+
+concurrency:
+  group: macos-build-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CEF_VERSION: "158.0.7+g8900448+chromium-158.0.8127.108"
@@ -35,6 +41,10 @@ jobs:
     timeout-minutes: 60
     strategy:
       fail-fast: false
+      # One macOS desktop arch at a time so Platform CI shell tests and
+      # the single iOS build can still acquire runners under the
+      # free-plan cap of 5 concurrent macOS jobs.
+      max-parallel: 1
       matrix:
         include:
           - arch: arm64
@@ -93,7 +103,7 @@ jobs:
         run: |
           time tar -xjf cef.tar.bz2
           rm cef.tar.bz2
-          dir=$(ls -d cef_binary_* | head -1)
+          dir=$(find . -maxdepth 1 -type d -name 'cef_binary_*' | head -1)
           test -n "$dir"
           mv "$dir" cef-spike/cef
 
@@ -219,7 +229,7 @@ jobs:
             -P "$CERT_PW" -T /usr/bin/codesign
           security list-keychains -d user -s "$KEYCHAIN" login.keychain-db
           rm "$RUNNER_TEMP/cert.p12"
-          for helper in "$APP"/Contents/Frameworks/"MewPaw Helper"*.app; do
+          for helper in "$APP"/Contents/Frameworks/MewPaw\ Helper*.app; do
             codesign --force --options runtime --timestamp \
               --entitlements src/desktop/macos/mewpaw-helper.entitlements \
               --sign "$IDENTITY" "$helper"
@@ -254,6 +264,23 @@ jobs:
       - name: Package DMG
         run: |
           sh packaging/macos/make-dmg.sh stage "${{ matrix.arch }}" dist
+
+      - name: Verify macOS DMG
+        run: |
+          VERSION="$(tr -d '[:space:]' < packaging/VERSION)"
+          DMG="dist/MewPaw-${VERSION}-macOS-${{ matrix.arch }}.dmg"
+          python3 scripts/verify_package.py repo
+          python3 scripts/verify_package.py macos-dmg "$DMG"
+          hdiutil verify "$DMG"
+          MOUNT="$(mktemp -d)"
+          hdiutil attach "$DMG" -mountpoint "$MOUNT" -nobrowse
+          test -x "$MOUNT/MewPaw.app/Contents/MacOS/mewpaw"
+          "$MOUNT/MewPaw.app/Contents/MacOS/mewpaw" --startup-check
+          codesign --verify --deep "$MOUNT/MewPaw.app" || \
+            echo "::warning::ad-hoc codesign verify failed (labelled unsigned/not notarised)"
+          hdiutil detach "$MOUNT"
+          (cd dist && shasum -a 256 "MewPaw-${VERSION}-macOS-${{ matrix.arch }}.dmg" > SHA256SUMS.txt)
+          python3 scripts/verify_package.py sha256sums dist/SHA256SUMS.txt
 
       - uses: actions/upload-artifact@v4
         with:

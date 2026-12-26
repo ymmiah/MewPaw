@@ -1,13 +1,11 @@
 name: Android build (APK)
 permissions:
   contents: read
+# pull_request / push to main are owned by platform-ci.yml. A second
+# trigger plus a shared concurrency group cancelled the standalone run
+# with "higher priority waiting request for android-build-42".
 on:
   workflow_call:
-  pull_request:
-    paths: ["src/android/**", "src/core/downloader/**", "src/design/**", ".github/workflows/android-build.yml"]
-  push:
-    branches: [main]
-    paths: ["src/android/**", "src/core/downloader/**", "src/design/**", ".github/workflows/android-build.yml"]
   workflow_dispatch:
 jobs:
   build:
@@ -29,11 +27,14 @@ jobs:
         run: gradle testDebugUnitTest assembleDebug --stacktrace
       - name: Packaged APK launch-surface check
         run: |
-          APK=$(ls src/android/app/build/outputs/apk/debug/*.apk | head -1)
-          AAPT=$(ls "$ANDROID_HOME"/build-tools/*/aapt2 | sort | tail -1)
+          APK=$(find src/android/app/build/outputs/apk/debug -name '*.apk' | head -1)
+          AAPT=$(find "$ANDROID_HOME/build-tools" -name aapt2 | sort | tail -1)
           "$AAPT" dump badging "$APK" | tee /tmp/badging.txt
           grep -q "versionName='0.2.2'" /tmp/badging.txt
           grep -q "launchable-activity" /tmp/badging.txt
+          python3 scripts/verify_package.py repo
+          python3 scripts/verify_package.py android-apk "$APK"
+          sha256sum "$APK"
       - uses: actions/upload-artifact@v4
         with:
           name: mewpaw-android-debug-apk

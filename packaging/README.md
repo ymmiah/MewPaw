@@ -27,8 +27,17 @@ to MewPaw's AGPL-3.0-only + commercial dual licensing.
 
 ## Files
 
+- `VERSION` — single source of truth for the app version. Repair
+  with `python3 scripts/repair_packaging.py`.
 - `windows/mewpaw.nsi` — NSIS script (Midnight/Electric Violet
-  branding, logo, sounds ship inside the payload).
+  branding, logo, sounds ship inside the payload). zlib compressor,
+  per-user `asInvoker`, VersionInfo including OriginalFilename.
+- `windows/stamp-version.ps1` — writes MewPaw VersionInfo onto the
+  renamed CEF bootstrap (`mewpaw.exe`). The stock bootstrap still
+  says ProductName `CEF Bootstrap Application` / OriginalFilename
+  `bootstrap.exe` until this stamp runs.
+- `windows/verify-windows.ps1` — PE/identity/SHA-256, silent install
+  + `--startup-check`, and `MpCmdRun.exe` Defender scan.
 - `macos/make-dmg.sh` — DMG from the staged `MewPaw.app`.
 - `linux/build-packages.sh` — .deb + tar.gz from a staged tree,
   with `mewpaw.desktop` launcher.

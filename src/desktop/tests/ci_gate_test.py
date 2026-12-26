@@ -25,9 +25,17 @@ check(all(x in cmake for x in ["security_core","accessibility","student","docume
 check("add_test(NAME ${_t}" in cmake and "dl_core_http" in cmake,
       "ctest add_test loop + downloader HTTP E2E registered")
 
-for wf in ["windows-build", "macos-build", "linux-build", "android-build", "ios-build"]:
+for wf in ["windows-build", "macos-build", "linux-build"]:
     s = read(f".github/workflows/{wf}.yml")
     check("pull_request:" in s, f"{wf} runs on pull_request")
+ios_wf = read(".github/workflows/ios-build.yml")
+android_wf = read(".github/workflows/android-build.yml")
+check("workflow_call:" in ios_wf, "ios-build is callable from platform-ci")
+check("pull_request:" not in ios_wf,
+      "ios-build does not start a second macOS job on every pull_request")
+check("workflow_call:" in android_wf, "android-build is callable from platform-ci")
+check("pull_request:" not in android_wf,
+      "android-build does not start a duplicate job on every pull_request")
 for wf in ["windows-build", "macos-build", "linux-build"]:
     s = read(f".github/workflows/{wf}.yml")
     check("ctest --test-dir build/desktop" in s and "--output-on-failure" in s,
@@ -160,5 +168,28 @@ check("backupPwCsv" in ui_html and "backupPlain" in ui_js,
       "passwords.csv explicit opt-in checkbox wired")
 check("bool pw = g_vault.unlocked" not in main,
       "unlocked alone never implies passwords.csv")
+# Packaging / self-heal gates: identity stamp, Defender scan, all-OS verify.
+win_wf = read(".github/workflows/windows-build.yml")
+check("stamp-version.ps1" in win_wf, "Windows build stamps mewpaw.exe VersionInfo")
+check("verify-windows.ps1" in win_wf, "Windows build runs package verification")
+check("windows-latest" in win_wf, "Windows packages re-verified on windows-latest")
+check((ROOT / ".github/workflows/self-heal-packages.yml").exists(),
+      "self-heal packaging workflow present")
+_heal = read(".github/workflows/self-heal-packages.yml")
+check("cancelled" in _heal and "timed_out" in _heal,
+      "self-heal retries cancelled and timed_out workflow runs")
+check("Superseded" in _heal or "superseded" in _heal,
+      "self-heal skips re-runs for superseded commits")
+check("max-parallel: 1" in read(".github/workflows/macos-build.yml"),
+      "macOS desktop matrix runs one arch at a time")
+check("cancel-in-progress:" in read(".github/workflows/platform-ci.yml"),
+      "platform-ci cancels superseded pull_request runs")
+check("needs: ios" in read(".github/workflows/platform-ci.yml") and
+      "Shell tests (macos-15)" in read(".github/workflows/platform-ci.yml"),
+      "macOS shell tests wait for the iOS job to free a macos-15 runner")
+check((ROOT / "scripts/verify_package.py").exists() and
+      (ROOT / "scripts/repair_packaging.py").exists() and
+      (ROOT / "packaging/VERSION").exists(),
+      "packaging version source of truth + verify/repair scripts")
 print(f"\nci_gate: {len(fails)} failures")
 sys.exit(1 if fails else 0)
