@@ -95,7 +95,7 @@ jobs:
         run: |
           time tar -xjf cef.tar.bz2
           rm cef.tar.bz2
-          dir=$(ls -d cef_binary_* | head -1)
+          dir=$(find . -maxdepth 1 -type d -name 'cef_binary_*' | head -1)
           test -n "$dir"
           mv "$dir" cef-spike/cef
 
@@ -221,7 +221,7 @@ jobs:
             -P "$CERT_PW" -T /usr/bin/codesign
           security list-keychains -d user -s "$KEYCHAIN" login.keychain-db
           rm "$RUNNER_TEMP/cert.p12"
-          for helper in "$APP"/Contents/Frameworks/"MewPaw Helper"*.app; do
+          for helper in "$APP"/Contents/Frameworks/MewPaw\ Helper*.app; do
             codesign --force --options runtime --timestamp \
               --entitlements src/desktop/macos/mewpaw-helper.entitlements \
               --sign "$IDENTITY" "$helper"

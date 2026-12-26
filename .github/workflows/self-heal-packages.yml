@@ -133,11 +133,11 @@ jobs:
 
           ## Failed log (tail)
           \`\`\`
-          $(tail -n 120 /tmp/heal/failed.log | sed 's/```/`''`/g')
+          $(tail -n 120 /tmp/heal/failed.log | python3 -c "import sys; print(sys.stdin.read().replace(chr(96)*3, chr(39)*3))")
           \`\`\`
           EOF
             )
-            EXISTING=$(gh issue list --state open --search "Self-heal: ${RUN_NAME} failed" --json number,title,body --jq ".[] | select(.body | contains(\"${MARKER}\")) | .number" | head -1)
+            EXISTING=$(gh issue list --state open --search "Self-heal: ${RUN_NAME} failed" --json number,body | MARKER="$MARKER" python3 -c 'import json,os,sys; marker=os.environ["MARKER"]; items=json.load(sys.stdin); print(next((str(i["number"]) for i in items if marker in (i.get("body") or "")), ""))')
             if [ -n "$EXISTING" ]; then
               gh issue comment "$EXISTING" --body "$BODY"
             else

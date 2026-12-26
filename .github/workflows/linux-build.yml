@@ -120,7 +120,7 @@ jobs:
           tar -xzf "dist/MewPaw-${VERSION}-Linux-amd64.tar.gz" -C /tmp/mewpaw-tar
           test -x "/tmp/mewpaw-tar/mewpaw-${VERSION}/mewpaw"
           "/tmp/mewpaw-tar/mewpaw-${VERSION}/mewpaw" --startup-check
-          (cd dist && sha256sum MewPaw-${VERSION}-Linux-amd64.deb MewPaw-${VERSION}-Linux-amd64.tar.gz > SHA256SUMS.txt)
+          (cd dist && sha256sum "MewPaw-${VERSION}-Linux-amd64.deb" "MewPaw-${VERSION}-Linux-amd64.tar.gz" > SHA256SUMS.txt)
           python3 scripts/verify_package.py sha256sums dist/SHA256SUMS.txt
 
       - uses: actions/upload-artifact@v4
