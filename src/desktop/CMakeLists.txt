@@ -173,6 +173,9 @@ add_custom_command(TARGET mewpaw POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_if_different
     ${CMAKE_CURRENT_SOURCE_DIR}/ui.html
     ${CMAKE_CURRENT_SOURCE_DIR}/ui.js
+    ${CMAKE_CURRENT_SOURCE_DIR}/i18n.js
+    ${CMAKE_CURRENT_SOURCE_DIR}/settings.html
+    ${CMAKE_CURRENT_SOURCE_DIR}/settings.js
     ${CMAKE_CURRENT_SOURCE_DIR}/start.html
     ${CMAKE_CURRENT_SOURCE_DIR}/interstitial.html
     ${CMAKE_CURRENT_SOURCE_DIR}/agent-demo.html
@@ -302,6 +305,10 @@ add_test(NAME paw14 COMMAND paw14_test ${CMAKE_CURRENT_BINARY_DIR})
 # extracted shell codec / asset-path helpers.
 add_executable(paw15_test tests/paw15_test.cc)
 add_test(NAME paw15 COMMAND paw15_test)
+
+# PAW-16 Phase 4A: mewpaw://settings routing and bundled locale files.
+add_executable(paw16_test tests/paw16_test.cc)
+add_test(NAME paw16 COMMAND paw16_test)
 
 # PAW-09 accessibility + Smart Listen core tests in ctest
 # (20-point prefs/presets, WCAG contrast, flash guard, exclude

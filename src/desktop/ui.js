@@ -257,7 +257,8 @@ function hideUpdate(){document.getElementById('update').classList.remove('on')}
 window.mewpawUpdate=()=>{const v=document.getElementById('updateVideo');if(v&&!v.getAttribute('src')&&v.dataset.src){v.src=v.dataset.src;v.play().catch(()=>{});}document.getElementById('update').classList.add('on')};
 const _themeNames={'obsidian-gold':'Obsidian Gold','brushed-titanium':'Brushed Titanium','porcelain-pearl':'Porcelain Pearl','emerald-vault':'Emerald Vault'};
 const _layoutNames={horizontal:'Horizontal',vertical:'Vertical Only',hybrid:'Hybrid'};
-function isInternalUrl(u){if(!u)return true;const x=String(u).trim();return x==='about:blank'||x.startsWith('mewpaw://')||(x.startsWith('file://')&&/\/(start|ui|interstitial|agent-demo|fingerprint-test|leak-test|demo)\.html([?#]|$)/i.test(x));}
+function isSettingsUrl(u){if(!u)return false;const x=String(u).trim();return x==='mewpaw://settings'||x.startsWith('mewpaw://settings?')||x.startsWith('mewpaw://settings#')||(x.startsWith('file://')&&/\/settings\.html([?#]|$)/i.test(x));}
+function isInternalUrl(u){if(!u)return true;const x=String(u).trim();return x==='about:blank'||x.startsWith('mewpaw://')||(x.startsWith('file://')&&/\/(start|ui|settings|interstitial|agent-demo|fingerprint-test|leak-test|demo)\.html([?#]|$)/i.test(x));}
 function renderTabs(s){
  const list=s.tabs||[];
  const tabs=document.getElementById('tabs');
@@ -280,10 +281,12 @@ window.mewpawState=s=>{
  document.documentElement.dataset.theme=theme;
  document.querySelectorAll('.dots button').forEach(b=>b.classList.toggle('on',b.dataset.t===theme));
  const rawUrl=s.url||'';
+ const settingsPage=isSettingsUrl(rawUrl);
  const internal=isInternalUrl(rawUrl);
  const ib=document.getElementById('internalBadge');
  if(ib)ib.style.display=internal?'inline-flex':'none';
- if(document.activeElement!==urlEl)urlEl.value=internal?'':rawUrl;
+ if(document.activeElement!==urlEl)urlEl.value=settingsPage?'mewpaw://settings':(internal?'':rawUrl);
+ if(s.locale&&window.applyLocale&&window._mpLocaleApplied!==s.locale){window._mpLocaleApplied=s.locale;window.applyLocale(s.locale);}
  document.getElementById('pillScore').textContent=s.score;
  renderTabs(s);
  const stShield=document.getElementById('statusShield');
@@ -296,7 +299,7 @@ window.mewpawState=s=>{
  const mb=document.getElementById('meteredBtn');if(mb)mb.textContent='Metered: '+(pf.metered?'on':'off');
  const pm=document.getElementById('perfMsg');if(pm)pm.textContent=pf.msg||'';
  const stUrl=document.getElementById('statusUrl');
- if(stUrl)stUrl.textContent=internal?'MewPaw Start Page':rawUrl;
+ if(stUrl)stUrl.textContent=settingsPage?'mewpaw://settings':(internal?(window.mewpawI18n?window.mewpawI18n.t('chrome.startPage'):'MewPaw Start Page'):rawUrl);
  const stTheme=document.getElementById('statusTheme');
  if(stTheme)stTheme.textContent=_themeNames[theme]||'Obsidian Gold';
  document.getElementById('host').textContent=s.host||'—';
@@ -747,17 +750,16 @@ if(q.get('demo')==='1'){
  if(q.get('section')==='security'){const dc=document.getElementById('dohCustom');if(dc)dc.placeholder='https://example.com/dns-query{?dns}';const ds=document.getElementById('dohStatus');if(ds)ds.textContent='Encrypted DNS: quad9 (automatic DNS-over-HTTPS). Restart MewPaw after changing this.';document.querySelectorAll('[data-doh-pick]').forEach(b=>b.setAttribute('aria-selected',b.dataset.dohPick==='quad9'?'true':'false'));const dst=document.getElementById('dohStrictToggle');if(dst)dst.setAttribute('aria-checked','false')}
 }
 
-const _pal=[['New tab','newtab','Ctrl+T'],['New private tab','newprivate','Ctrl+Shift+N'],['New sandbox tab','newsandbox','Ctrl+Shift+S'],['History and bookmarks','library-open','Ctrl+H'],['Download Vault','downloads-open','Ctrl+J'],['Student Suite','study-open','Ctrl+Shift+K'],['Document Studio','doc-open',''],['Print Studio','print-open','Ctrl+P'],['Smart Listen','listen-open','Alt+R'],['Developer Suite','dev-open','Ctrl+Shift+I'],['Doctor','doctor-open',''],['Extensions','extensions-open',''],['Containers','containers-open',''],['Settings','settings-open','Ctrl+,'],['PawShield','shield-open',''],['Quit MewPaw','quit','Ctrl+Q']];
-function renderPalette(q){const list=document.getElementById('paletteList');if(!list)return;list.textContent='';_pal.filter(c=>c[0].toLowerCase().includes((q||'').toLowerCase())).forEach(c=>{const b=document.createElement('button');b.className='palItem';b.dataset.send=c[1];const s=document.createElement('span');s.textContent=c[0];b.appendChild(s);const k=document.createElement('kbd');k.textContent=c[2];b.appendChild(k);list.appendChild(b);});}
+const _pal=[['palette.newTab','newtab','Ctrl+T'],['palette.private','newprivate','Ctrl+Shift+N'],['palette.sandbox','newsandbox','Ctrl+Shift+S'],['palette.history','library-open','Ctrl+H'],['palette.downloads','downloads-open','Ctrl+J'],['palette.study','study-open','Ctrl+Shift+K'],['palette.docs','doc-open',''],['palette.print','print-open','Ctrl+P'],['palette.listen','listen-open','Alt+R'],['palette.dev','dev-open','Ctrl+Shift+I'],['palette.doctor','doctor-open',''],['palette.extensions','extensions-open',''],['palette.containers','containers-open',''],['palette.settings','settings-open','Ctrl+,'],['palette.shield','shield-open',''],['palette.quit','quit','Ctrl+Q']];
+function palLabel(key){return (window.mewpawI18n&&window.mewpawI18n.t(key))||key;}
+function renderPalette(q){const list=document.getElementById('paletteList');if(!list)return;list.textContent='';const needle=(q||'').toLowerCase();_pal.filter(c=>palLabel(c[0]).toLowerCase().includes(needle)||c[0].toLowerCase().includes(needle)).forEach(c=>{const b=document.createElement('button');b.className='palItem';b.dataset.send=c[1];const s=document.createElement('span');s.textContent=palLabel(c[0]);b.appendChild(s);const k=document.createElement('kbd');k.textContent=c[2];b.appendChild(k);list.appendChild(b);});}
 document.getElementById('paletteInput')?.addEventListener('input',e=>renderPalette(e.target.value));
 renderPalette('');
 document.getElementById('listenSelection')?.addEventListener('click',()=>{const t=(window.getSelection()?.toString()||'').trim();const box=document.getElementById('listenText');if(box&&t){box.value=t;}const now=document.getElementById('listenNow');if(now)now.textContent=t?'Selection loaded — press Read.':'Select text in the panel first.';});
 
-const _locales={en:{dir:'ltr',strings:{'palette.title':'Command palette','palette.placeholder':'Type a command','menu.settings':'Settings','menu.downloads':'Download Vault','menu.history':'History & bookmarks','shield.protected':'Protected','settings.title':'Settings'}},
-ur:{dir:'rtl',strings:{'palette.title':'کمانڈ پیلیٹ','palette.placeholder':'کمانڈ لکھیں','menu.settings':'ترتیبات','menu.downloads':'ڈاؤن لوڈ والٹ','menu.history':'تاریخ اور بک مارکس','shield.protected':'محفوظ','settings.title':'ترتیبات'}},
-bn:{dir:'ltr',strings:{'palette.title':'কমান্ড প্যালেট','palette.placeholder':'কমান্ড লিখুন','menu.settings':'সেটিংস','menu.downloads':'ডাউনলোড ভল্ট','menu.history':'ইতিহাস ও বুকমার্ক','shield.protected':'সুরক্ষিত','settings.title':'সেটিংস'}}};
-function applyLocale(code){const loc=_locales[code]||_locales.en;document.documentElement.lang=code;document.documentElement.dir=loc.dir;document.querySelectorAll('[data-i18n]').forEach(el=>{const v=loc.strings[el.dataset.i18n];if(v)el.textContent=v;});document.querySelectorAll('[data-i18n-ph]').forEach(el=>{const v=loc.strings[el.dataset.i18nPh];if(v)el.placeholder=v;});try{localStorage.setItem('mp-locale',code)}catch(e){}const sel=document.getElementById('localePick');if(sel)sel.value=code;}
-document.getElementById('localePick')?.addEventListener('change',e=>applyLocale(e.target.value));
+function applyLocale(code){if(window.mewpawI18n)return window.mewpawI18n.applyLocale(code).then(()=>{renderPalette(document.getElementById('paletteInput')?.value||'');});return Promise.resolve();}
+window.applyLocale=applyLocale;
+document.getElementById('localePick')?.addEventListener('change',e=>{applyLocale(e.target.value);send('locale-set|'+e.target.value);});
 try{applyLocale(localStorage.getItem('mp-locale')||'en')}catch(e){applyLocale('en')}
 
 function bindShellInputs(){

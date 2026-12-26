@@ -79,9 +79,12 @@ jobs:
           rm -f stage/*.a
           cp cef-spike/cef/Resources/*.pak cef-spike/cef/Resources/icudtl.dat stage/
           cp -R cef-spike/cef/Resources/locales stage/
-          cp src/desktop/ui.html src/desktop/ui.js src/desktop/start.html \
+          cp src/desktop/ui.html src/desktop/ui.js src/desktop/i18n.js \
+             src/desktop/settings.html src/desktop/settings.js src/desktop/start.html \
              src/desktop/interstitial.html src/desktop/agent-demo.html src/desktop/fingerprint-test.html src/desktop/leak-test.html \
              src/desktop/demo.html src/desktop/logo.png stage/
+          mkdir -p stage/locales
+          cp src/desktop/locales/en.json src/desktop/locales/ur.json src/desktop/locales/bn.json stage/locales/
           cp app/assets/mewpaw-launch.wav app/assets/mewpaw-launch-long.wav \
              app/assets/mewpaw-security-alert.wav \
              app/assets/mewpaw-update-ready.wav app/assets/update.webm stage/

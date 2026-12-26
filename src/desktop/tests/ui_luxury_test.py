@@ -5,7 +5,10 @@ import sys
 R = pathlib.Path(__file__).resolve().parent.parent
 ui_html = (R / "ui.html").read_text(encoding="utf-8")
 ui_js = (R / "ui.js").read_text(encoding="utf-8") if (R / "ui.js").exists() else ""
-ui = ui_html + "\n" + ui_js
+settings_html = (R / "settings.html").read_text(encoding="utf-8") if (R / "settings.html").exists() else ""
+settings_js = (R / "settings.js").read_text(encoding="utf-8") if (R / "settings.js").exists() else ""
+i18n_js = (R / "i18n.js").read_text(encoding="utf-8") if (R / "i18n.js").exists() else ""
+ui = ui_html + "\n" + ui_js + "\n" + settings_html + "\n" + settings_js + "\n" + i18n_js
 start = (R / "start.html").read_text(encoding="utf-8")
 main_cc = (R / "main.cc").read_text(encoding="utf-8")
 cmake = (R / "CMakeLists.txt").read_text(encoding="utf-8")
@@ -63,7 +66,7 @@ for name, s in [("ui", ui), ("start", start)]:
         fails.append(f"{name} contains emoji")
 
 # 2. CSS brace & parenthesis balance in ui.html, start.html, and themes/*.css
-for name, s in [("ui.html", ui_html), ("start.html", start)]:
+for name, s in [("ui.html", ui_html), ("start.html", start), ("settings.html", settings_html)]:
     styles = re.findall(r"<style[^>]*>(.*?)</style>", s, flags=re.S)
     if not styles:
         fails.append(f"{name} missing <style>")
@@ -109,12 +112,20 @@ for req in [
     if req not in ui:
         fails.append(f"ui.html missing required feature '{req}'")
 
-if "<script>" in ui_html.replace('<script src="ui.js">', ""):
+if "<script>" in ui_html.replace('<script src="i18n.js">', "").replace('<script src="ui.js">', ""):
     fails.append("ui.html still has an inline <script> block")
 if "script-src 'unsafe-inline'" in ui_html:
     fails.append("ui.html CSP still allows script unsafe-inline")
 if 'src="ui.js"' not in ui_html or not ui_js:
     fails.append("ui.html does not load bundled ui.js")
+if 'src="i18n.js"' not in ui_html or not i18n_js:
+    fails.append("ui.html does not load bundled i18n.js")
+if not settings_html or not settings_js:
+    fails.append("full-tab settings.html / settings.js missing")
+if "script-src 'unsafe-inline'" in settings_html:
+    fails.append("settings.html CSP still allows script unsafe-inline")
+if "<script>" in settings_html.replace('<script src="i18n.js">', "").replace('<script src="settings.js">', ""):
+    fails.append("settings.html still has an inline <script> block")
 if re.search(r'onclick="[^"]*\$\{', ui_js):
     fails.append("ui.js still has interpolated inline onclick handlers")
 if re.search(r"\son(click|input|change|load|error|submit)=", ui_html):
@@ -146,7 +157,7 @@ for bad in ['g_dock_view','g_sidebar_view','ToggleDock','panel=dock','panel=side
     if bad in main_cc:
         fails.append(f"PAW-02 main.cc still contains removed '{bad}'")
 for req in ['OpenPanel("downloads", 600)','OpenPanel("shield", 360)',
-            'OpenPanel("settings", 1100)','?panel=panel','g_panel_width',
+            'mewpaw://settings','SettingsPageUrl','?panel=panel','g_panel_width',
             'g_top_height','d->etag','rangeOk']:
     if req not in main_cc:
         fails.append(f"PAW-02 main.cc missing '{req}'")
@@ -453,6 +464,12 @@ if "/fingerprint-test.html\") != std::string::npos" in main_cc:
     fails.append("fingerprint-test.html still uses a suffix match")
 for req in ['id="palettePanel"','palette-open','Ctrl+Shift+K','localePick','applyLocale','data-i18n','themes/themes.css']:
     if req not in ui: fails.append(f"audit-fix ui missing '{req}'")
+if "mewpaw://settings" not in main_cc or "IsExactSettingsUrl" not in (R/"shell_url.h").read_text(encoding="utf-8"):
+    fails.append("full-tab mewpaw://settings routing missing")
+if "_locales" in ui_js:
+    fails.append("ui.js still hard-codes locale maps")
+if ui.count("data-i18n") < 80:
+    fails.append(f"data-i18n coverage too small ({ui.count('data-i18n')})")
 if "themes/themes.css" not in start: fails.append("start.html themes.css not live")
 for icon in ["mp-icon-folder","mp-icon-home","mp-icon-retry","mp-icon-webrtc","mp-icon-eye"]:
     if ui.count("#"+icon)<1: fails.append(f"icon {icon} unwired")

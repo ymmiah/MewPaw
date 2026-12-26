@@ -21,7 +21,8 @@ html{scrollbar-width:thin;scrollbar-color:var(--mp-accent) var(--mp-surface-1)}
 <div class="row"><a class="btn primary" id="real" href="#" data-i18n="interstitial.real">Go to the real site</a>
 <a class="btn" href="mewpaw://back" data-i18n="interstitial.back">Go back safely</a>
 <a class="btn danger" id="proceed" href="#" data-i18n="interstitial.proceed">I understand, proceed anyway</a></div>
-<p class="muted" style="margin-top:16px">Browse safe. Stay private.</p></div><script>
+<p class="muted" style="margin-top:16px">Browse safe. Stay private.</p></div><script src="i18n.js"></script><script>
+try{if(window.applyLocale)applyLocale(localStorage.getItem('mp-locale')||'en')}catch(e){}
 const q=new URLSearchParams(location.search);
 const themes=['obsidian-gold','brushed-titanium','porcelain-pearl','emerald-vault'];
 document.documentElement.dataset.theme=themes.includes(q.get('theme'))?q.get('theme'):'obsidian-gold';

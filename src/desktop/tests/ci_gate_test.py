@@ -21,7 +21,7 @@ cmake = read("src/desktop/CMakeLists.txt")
 for t in SUITES:
     check((ROOT / f"src/desktop/tests/{t}_test.cc").exists() and t in cmake,
           f"ctest registers {t}_test")
-check(all(x in cmake for x in ["security_core","accessibility","student","document","developer","map_test","map_session_test","paw13","paw14","paw15"]), "ctest registers core+map suites")
+check(all(x in cmake for x in ["security_core","accessibility","student","document","developer","map_test","map_session_test","paw13","paw14","paw15","paw16"]), "ctest registers core+map suites")
 check("add_test(NAME ${_t}" in cmake and "dl_core_http" in cmake,
       "ctest add_test loop + downloader HTTP E2E registered")
 
@@ -98,15 +98,20 @@ _inter = read("src/desktop/interstitial.html")
 check("logo.webp" not in _inter and "#8B5CF6" not in _inter and "gradient" not in _inter and "mewpaw-vault-paw" in _inter or "Vault-Paw" in _inter, "interstitial luxury + exact emblem, no purple/gradient/old logo")
 check("onclick=" not in ui_html, "ui.html zero inline onclick (delegated data-*)")
 check("script-src 'unsafe-inline'" not in ui_html, "ui.html CSP drops script unsafe-inline")
-check("<script src=\"ui.js\">" in ui_html and "<script>" not in ui_html.replace("<script src=\"ui.js\">", ""),
-      "ui.html loads bundled ui.js with no inline script blocks")
+check("<script src=\"i18n.js\">" in ui_html and "<script src=\"ui.js\">" in ui_html
+      and "<script>" not in ui_html.replace("<script src=\"i18n.js\">", "").replace("<script src=\"ui.js\">", ""),
+      "ui.html loads bundled i18n.js + ui.js with no inline script blocks")
 check("oninput=" not in ui_html and "onchange=" not in ui_html,
       "ui.html has no inline input/change handlers")
 for wf in ["linux-build", "macos-build", "windows-build"]:
     s = read(f".github/workflows/{wf}.yml")
     check("logo.webp" not in s, f"{wf} no longer copies stale logo.webp")
     check("ui.js" in s, f"{wf} stages bundled ui.js")
+    check("settings.html" in s and "i18n.js" in s, f"{wf} stages settings.html and i18n.js")
+    check("locales/en.json" in s or "src/desktop/locales" in s, f"{wf} stages MewPaw locale JSON")
 check("ui.js" in cmake, "CMake copies ui.js beside the executable")
+check("settings.html" in cmake and "i18n.js" in cmake and "settings.js" in cmake,
+      "CMake copies settings.html, settings.js and i18n.js")
 check("IsExactFingerprintTestUrl" in main, "fingerprint-test.html matched by exact bundled path")
 check("dns-doh-mode" in main and "g_doh_mode" in main, "strict DoH mode wired through settings")
 check('id="palettePanel"' in ui and "palette-open" in main, "Ctrl+K command palette wired")
@@ -115,6 +120,19 @@ _locs = {c: _j.loads(read(f"src/desktop/locales/{c}.json")) for c in ["en","ur",
 _keys = set(_locs["en"]) - {"_meta"}
 check(all(set(v)-{"_meta"} == _keys for v in _locs.values()), "locale key parity en/ur/bn")
 check(_locs["ur"]["_meta"]["dir"] == "rtl" and "applyLocale" in ui and "data-i18n" in ui, "i18n/RTL foundation wired")
+check("_locales=" not in ui_js and "locales/" in read("src/desktop/i18n.js"),
+      "locales load dynamically from bundled JSON, not a hard-coded JS map")
+check("mewpaw://settings" in main and "settings.html" in main and "IsMewpawSettingsUrl" in main,
+      "full-tab mewpaw://settings routing wired")
+settings_html = read("src/desktop/settings.html")
+check("script-src 'unsafe-inline'" not in settings_html, "settings.html CSP drops script unsafe-inline")
+check("<script src=\"i18n.js\">" in settings_html and "<script src=\"settings.js\">" in settings_html
+      and "<script>" not in settings_html.replace("<script src=\"i18n.js\">", "").replace("<script src=\"settings.js\">", ""),
+      "settings.html loads bundled scripts only")
+check("dohStrictToggle" in settings_html and "localePick" in settings_html and "clear-site-data" in settings_html,
+      "settings.html wires Strict DNS, language and clear site data")
+ui_i18n = ui_html.count("data-i18n") + settings_html.count("data-i18n")
+check(ui_i18n >= 80, f"broad data-i18n coverage ({ui_i18n} attributes)")
 check("themes/themes.css" in ui and "themes/themes.css" in read("src/desktop/start.html"), "themes.css is live token source")
 print(f"\nci_gate: {len(fails)} failures")
 sys.exit(1 if fails else 0)

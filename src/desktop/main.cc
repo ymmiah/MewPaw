@@ -281,7 +281,9 @@ static int g_agent_tab = -1;
 // Renderer C++ sends CefProcessMessage traffic the page cannot forge.
 static CefRefPtr<CefBrowser> g_dl_browser;
 static std::string g_shell_ui_path;
+static std::string g_settings_html_path;
 static std::string g_bundled_dir;
+static std::string g_locale = "en";
 static bool g_selftest_dl = false;
 static void SendProbe(CefRefPtr<CefBrowser> b, const std::string& kind,
                       const std::string& extra = "");
@@ -440,7 +442,8 @@ static void SaveSettings() {
   for (auto* v : {&g_filter_url,&g_update_url,&g_agent_endpoint,&g_skipped_version,&g_theme})
     for (auto& c : *v) if (c=='\n'||c=='\r') c='_';
   std::ofstream f(SettingsPath());
-  f << "theme=" << g_theme << "\nmuted=" << (g_muted ? 1 : 0)
+  f << "theme=" << g_theme << "\nlocale=" << g_locale
+    << "\nmuted=" << (g_muted ? 1 : 0)
     << "\ndoh=" << (g_doh_enabled ? "on" : "off")
     << "\ndoh_provider=" << g_doh_provider
     << "\ndoh_custom=" << EncodeBlob(g_doh_custom)
@@ -495,6 +498,10 @@ static void LoadSettings() {
   std::string line;
   while (std::getline(f, line)) {
     if (line.rfind("theme=", 0) == 0) g_theme = line.substr(6);
+    if (line.rfind("locale=", 0) == 0) {
+      std::string loc = line.substr(7);
+      g_locale = mewpaw::shell::IsSafeLocaleCode(loc) ? loc : "en";
+    }
     if (line.rfind("muted=", 0) == 0) g_muted = line.substr(6) == "1";
     if (line.rfind("doh_provider=", 0) == 0) {
       g_doh_provider = line.substr(13);
@@ -572,6 +579,32 @@ static bool IsShellUrl(const std::string& u){
   if (const char* ui = getenv("MEWPAW_UI_PATH"))
     return mewpaw::shell::IsExactShellUrl(u, ui);
   return false;
+}
+static bool IsSettingsUrl(const std::string& u) {
+  if (!g_settings_html_path.empty())
+    return mewpaw::shell::IsExactSettingsUrl(u, g_settings_html_path);
+  if (const char* p = getenv("MEWPAW_SETTINGS_PATH"))
+    return mewpaw::shell::IsExactSettingsUrl(u, p);
+  return false;
+}
+static std::string SettingsPageUrl(const std::string& section) {
+  std::string s = mewpaw::shell::IsSafeSettingsSection(section) ? section
+                                                               : "appearance";
+  return FileUrl(FindAsset("settings.html")) + "?section=" + s +
+         "&theme=" + NormalizeTheme(g_theme);
+}
+static std::string DisplayTabUrl(const std::string& url) {
+  if (IsSettingsUrl(url) || mewpaw::shell::IsMewpawSettingsUrl(url))
+    return "mewpaw://settings";
+  return url;
+}
+static std::string ReadFile(const std::string& path);
+static std::string ReadLocaleJson(const std::string& code) {
+  std::string c = mewpaw::shell::IsSafeLocaleCode(code) ? code : "en";
+  std::string path = FindAsset("locales/" + c + ".json");
+  std::string body = ReadFile(path);
+  if (body.empty() && c != "en") body = ReadFile(FindAsset("locales/en.json"));
+  return body;
 }
 static bool AllowContentFileUrl(const std::string& u) {
   return mewpaw::shell::AllowContentFileUrl(u, g_bundled_dir, ExtDir());
@@ -1163,8 +1196,9 @@ static void EraseTabSecurity(int browser_id) {
 static void Broadcast() {
   std::ostringstream js;
   auto b = ActiveBrowser();
-  std::string url = b ? b->GetMainFrame()->GetURL().ToString() : "";
+  std::string url = b ? DisplayTabUrl(b->GetMainFrame()->GetURL().ToString()) : "";
   js << "window.mewpawState&&window.mewpawState({theme:" << JsString(g_theme)
+     << ",locale:" << JsString(g_locale)
      << ",url:\"" << JsonEscape(url) << "\",host:\"" << JsonEscape(ActiveHost())
      << "\",score:" << Score() << ",blocked:" << ActiveTabNet().blocked
      << ",allowed:" << ActiveTabNet().allowed
@@ -1508,6 +1542,13 @@ static void Broadcast() {
   if (getenv("MEWPAW_SEARCH_DEMO")) js << "document.getElementById(\"searchBox\")?.scrollIntoView();";
   for (auto& sb : g_shell_browsers)
     if (sb) sb->GetMainFrame()->ExecuteJavaScript(js.str(), sb->GetMainFrame()->GetURL(), 0);
+  for (auto& t : g_tabs) {
+    if (!t.view || !t.view->GetBrowser() || !t.view->GetBrowser()->GetMainFrame())
+      continue;
+    auto* frame = t.view->GetBrowser()->GetMainFrame();
+    if (IsSettingsUrl(frame->GetURL().ToString()))
+      frame->ExecuteJavaScript(js.str(), frame->GetURL(), 0);
+  }
 }
 static void RestoreTab(int idx);
 void AddTab(const std::string& url);
@@ -1786,11 +1827,39 @@ static void ClosePanel() {
 }
 
 // ---- Panel tools (real, labelled where partial) ----
+static int FindSettingsTab() {
+  for (int i = 0; i < (int)g_tabs.size(); i++) {
+    std::string u = g_tabs[i].url;
+    if (g_tabs[i].view && g_tabs[i].view->GetBrowser() &&
+        g_tabs[i].view->GetBrowser()->GetMainFrame())
+      u = g_tabs[i].view->GetBrowser()->GetMainFrame()->GetURL().ToString();
+    if (IsSettingsUrl(u) || mewpaw::shell::IsMewpawSettingsUrl(u)) return i;
+  }
+  return -1;
+}
 static void OpenSettingsSection(const std::string& section,
                                 const std::string& scroll_id) {
-  g_settings_section = section.empty() ? "appearance" : section;
-  OpenPanel("settings", 1100);
+  g_settings_section = mewpaw::shell::IsSafeSettingsSection(section)
+                           ? section
+                           : "appearance";
+  if (g_panel_mode == "settings") ClosePanel();
   if (!scroll_id.empty()) g_scroll_to = scroll_id;
+  std::string url = SettingsPageUrl(g_settings_section);
+  int idx = FindSettingsTab();
+  if (idx >= 0) {
+    ShowTab(idx);
+    auto* browser = g_tabs[idx].view ? g_tabs[idx].view->GetBrowser() : nullptr;
+    if (browser && browser->GetMainFrame())
+      browser->GetMainFrame()->LoadURL(url);
+    g_tabs[idx].url = "mewpaw://settings";
+    g_tabs[idx].title = "Settings";
+    return;
+  }
+  AddTab(url);
+  if (g_active >= 0 && g_active < (int)g_tabs.size()) {
+    g_tabs[g_active].url = "mewpaw://settings";
+    g_tabs[g_active].title = "Settings";
+  }
 }
 static void OpenToolsView(const std::string& view, const std::string& scroll_id) {
   g_tools_view = view;
@@ -4698,6 +4767,11 @@ static void HandleNavigate(const std::string& arg,
     Broadcast();
     return;
   }
+  if (mewpaw::shell::IsMewpawSettingsUrl(arg)) {
+    OpenSettingsSection(mewpaw::shell::SettingsSectionFromUrl(arg), "");
+    Broadcast();
+    return;
+  }
   auto in = mewpaw::ClassifyInput(arg);
   g_suggestions.clear();
   g_suggest_seq++;  // cancel any pending suggestion fetch
@@ -4992,13 +5066,27 @@ class ShellHandler : public CefMessageRouterBrowserSide::Handler {
   bool OnQuery(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame,
                int64_t, const CefString& request, bool,
                CefRefPtr<Callback> callback) override {
-    if (!browser || !g_shell_ids.count(browser->GetIdentifier()) ||
-        !frame || !IsShellUrl(frame->GetURL().ToString())) {
+    bool shell_ok = browser && g_shell_ids.count(browser->GetIdentifier()) &&
+                    frame && IsShellUrl(frame->GetURL().ToString());
+    bool settings_ok = browser && frame &&
+                       IsSettingsUrl(frame->GetURL().ToString());
+    if (!shell_ok && !settings_ok) {
       callback->Failure(403, "shell only"); return true; }
     std::string req = request.ToString();
     std::string action = req, arg;
     auto p = req.find('|');
     if (p != std::string::npos) { action = req.substr(0, p); arg = req.substr(p + 1); }
+    if (action == "locale-get") {
+      callback->Success(ReadLocaleJson(arg));
+      return true;
+    }
+    if (action == "locale-set") {
+      g_locale = mewpaw::shell::IsSafeLocaleCode(arg) ? arg : "en";
+      SaveSettings();
+      Broadcast();
+      callback->Success("ok");
+      return true;
+    }
     auto b = ActiveBrowser();
     if (action == "navigate" && b) HandleNavigate(arg, b);
     else if (action == "back" && b && b->CanGoBack()) b->GoBack();
@@ -6196,6 +6284,11 @@ class Client : public CefClient, public CefLifeSpanHandler,
       else browser->GetMainFrame()->LoadURL(StartPageUrl());
       return true;
     }
+    if (mewpaw::shell::IsMewpawSettingsUrl(url)) {
+      g_settings_section = mewpaw::shell::SettingsSectionFromUrl(url);
+      frame->LoadURL(SettingsPageUrl(g_settings_section));
+      return true;
+    }
     if (url.rfind("http://", 0) != 0 && url.rfind("https://", 0) != 0) {
       // PAW-13 S2: only allowlisted bundled/extension file:// pages
       // may load in content tabs. Arbitrary local files are refused.
@@ -6324,6 +6417,8 @@ class Client : public CefClient, public CefLifeSpanHandler,
       CefRefPtr<CefBrowser> b, CefRefPtr<CefFrame>, CefRefPtr<CefRequest>,
       bool, bool, const CefString&, bool&) override {
     if (g_shell_ids.count(b->GetIdentifier())) return nullptr;
+    if (b->GetMainFrame() && IsSettingsUrl(b->GetMainFrame()->GetURL().ToString()))
+      return nullptr;
     return new ResourceHandler(mewpaw::HostOf(b->GetMainFrame()->GetURL().ToString()));
   }
   void OnAddressChange(CefRefPtr<CefBrowser> b, CefRefPtr<CefFrame> f,
@@ -6332,7 +6427,7 @@ class Client : public CefClient, public CefLifeSpanHandler,
     for (auto& t : g_tabs)
       if (t.view && t.view->GetBrowser() &&
           t.view->GetBrowser()->GetIdentifier() == b->GetIdentifier())
-        t.url = url.ToString();
+        t.url = DisplayTabUrl(url.ToString());
     Broadcast();
   }
   void OnTitleChange(CefRefPtr<CefBrowser> b, const CefString& title) override {
@@ -6393,6 +6488,7 @@ class Client : public CefClient, public CefLifeSpanHandler,
   void OnLoadStart(CefRefPtr<CefBrowser> b, CefRefPtr<CefFrame> f,
                    cef_transition_type_t) override {
     if (g_shell_ids.count(b->GetIdentifier())) return;
+    if (f && IsSettingsUrl(f->GetURL().ToString())) return;
     if (f && f->IsMain()) {
       // Navigation drops this tab's interstitial only. Keep an HTTPS
       // prompt if this start belongs to the same failed URL.
@@ -6411,6 +6507,7 @@ class Client : public CefClient, public CefLifeSpanHandler,
   void OnLoadEnd(CefRefPtr<CefBrowser> b, CefRefPtr<CefFrame> f, int) override {
     if (!f->IsMain()) return;
     if (g_shell_ids.count(b->GetIdentifier())) { Broadcast(); return; }
+    if (IsSettingsUrl(f->GetURL().ToString())) { Broadcast(); return; }
     {  // Re-assert after load (guard makes it idempotent).
       std::string host = mewpaw::HostOf(f->GetURL().ToString());
       std::string js = mewpaw::FpInjectJs(
@@ -7377,10 +7474,13 @@ class App : public CefApp, public CefBrowserProcessHandler,
       g_shell_ui_path = ui;
       auto slash = ui.find_last_of("/\\");
       g_bundled_dir = slash == std::string::npos ? "." : ui.substr(0, slash);
+      g_settings_html_path = FindAsset("settings.html");
 #ifdef _WIN32
       _putenv_s("MEWPAW_UI_PATH", g_shell_ui_path.c_str());
+      _putenv_s("MEWPAW_SETTINGS_PATH", g_settings_html_path.c_str());
 #else
       setenv("MEWPAW_UI_PATH", g_shell_ui_path.c_str(), 1);
+      setenv("MEWPAW_SETTINGS_PATH", g_settings_html_path.c_str(), 1);
 #endif
     }
     EnsureDownloadBrowser();
@@ -7486,6 +7586,7 @@ class App : public CefApp, public CefBrowserProcessHandler,
   void OnContextCreated(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame,
                         CefRefPtr<CefV8Context> context) override {
     if (IsShellUrl(frame->GetURL().ToString()) ||
+        IsSettingsUrl(frame->GetURL().ToString()) ||
         mewpaw::ipc::RendererIsShellUrl(frame->GetURL().ToString())) {
       renderer_router_->OnContextCreated(browser, frame, context);
       return;
@@ -7795,17 +7896,23 @@ int main(int argc, char* argv[]) {
       if (FileExists(p)) {
         g_shell_ui_path = p;
         g_bundled_dir = d;
+        g_settings_html_path = d + "/settings.html";
         break;
       }
     }
     if (g_shell_ui_path.empty()) {
       g_shell_ui_path = exe + "/ui.html";
       g_bundled_dir = exe;
+      g_settings_html_path = exe + "/settings.html";
     }
+    if (g_settings_html_path.empty())
+      g_settings_html_path = g_bundled_dir + "/settings.html";
 #ifdef _WIN32
     _putenv_s("MEWPAW_UI_PATH", g_shell_ui_path.c_str());
+    _putenv_s("MEWPAW_SETTINGS_PATH", g_settings_html_path.c_str());
 #else
     setenv("MEWPAW_UI_PATH", g_shell_ui_path.c_str(), 1);
+    setenv("MEWPAW_SETTINGS_PATH", g_settings_html_path.c_str(), 1);
 #endif
   }
   g_fp_salt = (uint32_t)time(nullptr) ^ (uint32_t)std::random_device{}();

@@ -143,12 +143,15 @@ jobs:
           Copy-Item cef-spike/cef/Resources/* stage/ -Recurse
           Copy-Item cef-spike/demo.html stage/
           # Required shell pages: fail loudly if missing.
-          foreach ($p in @("src/desktop/ui.html", "src/desktop/ui.js", "src/desktop/start.html",
+          foreach ($p in @("src/desktop/ui.html", "src/desktop/ui.js", "src/desktop/i18n.js",
+                           "src/desktop/settings.html", "src/desktop/settings.js", "src/desktop/start.html",
                            "src/desktop/interstitial.html", "src/desktop/agent-demo.html", "src/desktop/fingerprint-test.html", "src/desktop/leak-test.html",
                            "src/desktop/demo.html")) {
             if (-not (Test-Path $p)) { throw "Required file missing: $p" }
             Copy-Item $p stage/
           }
+          New-Item -ItemType Directory -Force stage/locales | Out-Null
+          Copy-Item src/desktop/locales/en.json,src/desktop/locales/ur.json,src/desktop/locales/bn.json stage/locales/
           New-Item -ItemType Directory -Force stage/lists | Out-Null
           Copy-Item src/desktop/lists/pawshield-list.txt,src/desktop/lists/pawshield-starter.txt stage/lists/
           Copy-Item src/desktop/icons stage/icons -Recurse -Force

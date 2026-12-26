@@ -145,9 +145,13 @@ jobs:
           test -x "$APP/Contents/Frameworks/MewPaw Helper.app/Contents/MacOS/MewPaw Helper"
           cp -R "cef-spike/cef/Release/Chromium Embedded Framework.framework" \
             "$APP/Contents/Frameworks/"
-          cp src/desktop/ui.html src/desktop/ui.js src/desktop/start.html \
+          cp src/desktop/ui.html src/desktop/ui.js src/desktop/i18n.js \
+             src/desktop/settings.html src/desktop/settings.js src/desktop/start.html \
              src/desktop/interstitial.html src/desktop/agent-demo.html src/desktop/fingerprint-test.html src/desktop/leak-test.html src/desktop/demo.html \
              "$APP/Contents/Resources/"
+          mkdir -p "$APP/Contents/Resources/locales"
+          cp src/desktop/locales/en.json src/desktop/locales/ur.json src/desktop/locales/bn.json \
+             "$APP/Contents/Resources/locales/"
           cp src/desktop/lists/pawshield-list.txt src/desktop/lists/pawshield-starter.txt \
              "$APP/Contents/Resources/lists/"
           cp -R src/desktop/icons "$APP/Contents/Resources/icons"
