@@ -29,10 +29,6 @@ on:
       - "scripts/repair_packaging.py"
       - ".github/workflows/windows-build.yml"
 
-concurrency:
-  group: windows-build-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
 env:
   # Pinned CEF version proven in cef-spike/SPIKE-REPORT.md.
   CEF_VERSION: "158.0.7+g8900448+chromium-158.0.8127.108"

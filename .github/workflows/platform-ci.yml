@@ -24,7 +24,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -100,6 +100,58 @@ jobs:
           if [[ "$RUNNER_OS" == "Windows" ]]; then exe=dl_core_unit.exe; extra=(-lws2_32); fi
           "$CXX" -std=c++17 -O1 -o "$exe" src/core/downloader/tests/dl_core_test.cc "${extra[@]}"
           "./$exe" --unit .
+
+  # Run macOS shell tests after the iOS job releases its macos-15 runner.
+  # Starting macos-latest in parallel with iOS + desktop DMG builds left
+  # this job queued until GitHub cancelled it as "not acquired".
+  desktop-shell-tests-macos:
+    name: Shell tests (macos-15)
+    needs: ios
+    if: always()
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Shell v1 node tests
+        run: node app/tests/v1.test.js
+      - name: Shell smoke tests
+        run: python3 app/tests/smoke_test.py
+      - name: Desktop luxury UI tests
+        run: python3 src/desktop/tests/ui_luxury_test.py
+      - name: Security core tests (PAW-05)
+        run: |
+          c++ -std=c++17 -O1 -o security_core_test src/core/security/tests/security_core_test.cc
+          ./security_core_test
+      - name: PAW-13 Phase 1 security tests
+        run: |
+          c++ -std=c++17 -O1 -o paw13_test src/desktop/tests/paw13_test.cc
+          ./paw13_test
+      - name: PAW-14 Phase 2 concurrency tests
+        run: |
+          c++ -std=c++17 -O1 -o paw14_test src/desktop/tests/paw14_test.cc
+          ./paw14_test .
+      - name: PAW-15 Phase 3 security and packaging tests
+        run: |
+          c++ -std=c++17 -O1 -o paw15_test src/desktop/tests/paw15_test.cc
+          ./paw15_test
+      - name: PAW-06 CI gates (telemetry/perf/update/ghost)
+        run: python3 src/desktop/tests/ci_gate_test.py
+      - name: Packaging identity and workflow gates
+        run: python3 src/desktop/tests/packaging_gate_test.py
+      - name: Download core HTTP tests (PAW-03)
+        run: python3 src/core/downloader/tests/dl_core_http_test.py
+      - name: Download core unit tests
+        run: |
+          c++ -std=c++17 -O1 -o dl_core_unit src/core/downloader/tests/dl_core_test.cc
+          ./dl_core_unit --unit .
 
   android:
     name: Android native build

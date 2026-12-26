@@ -7,9 +7,6 @@ permissions:
 on:
   workflow_call:
   workflow_dispatch:
-concurrency:
-  group: ios-build-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   build:
     runs-on: macos-15

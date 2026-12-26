@@ -1,17 +1,12 @@
 name: Android build (APK)
 permissions:
   contents: read
+# pull_request / push to main are owned by platform-ci.yml. A second
+# trigger plus a shared concurrency group cancelled the standalone run
+# with "higher priority waiting request for android-build-42".
 on:
   workflow_call:
-  pull_request:
-    paths: ["src/android/**", "src/core/downloader/**", "src/design/**", ".github/workflows/android-build.yml"]
-  push:
-    branches: [main]
-    paths: ["src/android/**", "src/core/downloader/**", "src/design/**", ".github/workflows/android-build.yml"]
   workflow_dispatch:
-concurrency:
-  group: android-build-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   build:
     runs-on: ubuntu-latest

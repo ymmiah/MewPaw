@@ -111,7 +111,11 @@ def verify_repo() -> None:
     check("pull_request:" not in ios, "iOS workflow is not double-triggered on PRs")
     plat = (ROOT / ".github/workflows/platform-ci.yml").read_text(encoding="utf-8")
     check("ios-build.yml" in plat, "platform-ci still builds iOS on every PR")
+    check("android-build.yml" in plat, "platform-ci still builds Android on every PR")
     check("cancel-in-progress:" in plat, "platform-ci cancels superseded PR runs")
+    check("needs: ios" in plat, "macOS shell tests wait for iOS")
+    android = (ROOT / ".github/workflows/android-build.yml").read_text(encoding="utf-8")
+    check("pull_request:" not in android, "Android workflow is not double-triggered on PRs")
 
 
 def verify_windows_installer(path: Path) -> None:
