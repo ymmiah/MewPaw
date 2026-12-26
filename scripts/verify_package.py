@@ -80,8 +80,10 @@ def verify_repo() -> None:
     check("verify-windows.ps1" in win or "verify_package.py" in win,
           "Windows build verifies packages")
     check("packaging/**" in win, "Windows build triggers on packaging changes")
-    check("MpCmdRun.exe" in (ROOT / "packaging/windows/verify-windows.ps1").read_text(encoding="utf-8"),
+    check("MpCmdRun.exe" in (ROOT / "packaging/windows/defender-scan.ps1").read_text(encoding="utf-8"),
           "Windows verify runs Defender MpCmdRun scan")
+    check("defender-scan.ps1" in (ROOT / "packaging/windows/verify-windows.ps1").read_text(encoding="utf-8"),
+          "Windows verify invokes defender-scan.ps1")
     self_heal = ROOT / ".github/workflows/self-heal-packages.yml"
     check(self_heal.exists(), "self-heal workflow exists")
     if self_heal.exists():

@@ -90,16 +90,9 @@ jobs:
         shell: pwsh
         run: |
           $ver = (Get-Content packaging/VERSION -Raw).Trim()
-          $mp = Get-ChildItem "$env:ProgramData\Microsoft\Windows Defender\Platform" -Recurse -Filter MpCmdRun.exe -ErrorAction SilentlyContinue |
-            Sort-Object FullName -Descending | Select-Object -First 1
-          if (-not $mp) {
-            $legacy = "${env:ProgramFiles}\Windows Defender\MpCmdRun.exe"
-            if (Test-Path $legacy) { $mp = Get-Item $legacy }
-          }
-          if (-not $mp) { throw "MpCmdRun.exe not found" }
           foreach ($target in @("dist/MewPaw-$ver-Windows-x64.msix", "stage/mewpaw.exe")) {
-            & $mp.FullName -Scan -ScanType 3 -File $target
-            if ($LASTEXITCODE -ne 0) { throw "Defender detection or scan failure on $target (exit $LASTEXITCODE)" }
+            powershell -NoProfile -ExecutionPolicy Bypass -File packaging/windows/defender-scan.ps1 -Path $target
+            if ($LASTEXITCODE -ne 0) { throw "Defender detection or scan failure on $target" }
           }
 
       # Packaged smoke: sign a throwaway copy with a self-signed cert

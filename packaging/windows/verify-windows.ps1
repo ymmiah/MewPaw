@@ -61,32 +61,17 @@ Get-Content $sums | ForEach-Object {
   if ($got -ne $digest) { throw "checksum mismatch $name" }
 }
 
-function Find-MpCmdRun {
-  $candidates = @()
-  $platform = Join-Path $env:ProgramData "Microsoft\Windows Defender\Platform"
-  if (Test-Path $platform) {
-    $candidates += Get-ChildItem $platform -Recurse -Filter MpCmdRun.exe -ErrorAction SilentlyContinue
-  }
-  $legacy = Join-Path ${env:ProgramFiles} "Windows Defender\MpCmdRun.exe"
-  if (Test-Path $legacy) { $candidates += Get-Item $legacy }
-  return $candidates | Sort-Object FullName -Descending | Select-Object -First 1
-}
-
 Write-Host "=== Windows Defender CLI scan ==="
-$mp = Find-MpCmdRun
-if (-not $mp) { throw "MpCmdRun.exe not found - Defender scan gate cannot run" }
 $scanTargets = @($setup, $portable)
 if (Test-Path (Join-Path $Stage "mewpaw.exe")) {
   $scanTargets += (Join-Path $Stage "mewpaw.exe")
 }
 if ($Msix -and (Test-Path $Msix)) { $scanTargets += $Msix }
+$scanScript = Join-Path $PSScriptRoot "defender-scan.ps1"
 foreach ($target in $scanTargets) {
-  Write-Host "MpCmdRun scan $target"
-  & $mp.FullName -Scan -ScanType 3 -File $target
-  $code = $LASTEXITCODE
-  Write-Host "MpCmdRun exit $code for $target"
-  if ($code -ne 0) {
-    throw "Windows Defender detection or scan failure (exit $code) on $target"
+  powershell -NoProfile -ExecutionPolicy Bypass -File $scanScript -Path $target
+  if ($LASTEXITCODE -ne 0) {
+    throw "Windows Defender detection or scan failure on $target"
   }
 }
 
