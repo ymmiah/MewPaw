@@ -29,6 +29,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
 
       - name: Manifest gate
         shell: pwsh
@@ -60,6 +63,9 @@ jobs:
         shell: pwsh
         timeout-minutes: 10
         run: |
+          $ver = (Get-Content packaging/VERSION -Raw).Trim()
+          python scripts/verify_package.py windows-stage stage
+          if ($LASTEXITCODE -ne 0) { throw "MSIX payload identity failed" }
           Copy-Item packaging/windows-msix/AppxManifest.xml stage/AppxManifest.xml
           & packaging/windows-msix/make-assets.ps1 -Source stage/logo.png -OutDir stage/Assets
           $makeappx = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Recurse -Filter makeappx.exe |
@@ -69,11 +75,32 @@ jobs:
           # Single .msix, not a bundle: later submissions stay free to
           # ship a single package. Unsigned is correct for Partner
           # Center; the Store re-signs after certification.
-          & $makeappx.FullName pack /d stage /p dist/MewPaw-0.2.2-Windows-x64.msix /o
+          $msix = "dist/MewPaw-$ver-Windows-x64.msix"
+          & $makeappx.FullName pack /d stage /p $msix /o
           if ($LASTEXITCODE -ne 0) { throw "makeappx pack failed ($LASTEXITCODE)" }
-          $hash = (Get-FileHash dist/MewPaw-0.2.2-Windows-x64.msix -Algorithm SHA256).Hash.ToLower()
-          "$hash  MewPaw-0.2.2-Windows-x64.msix" | Set-Content dist/SHA256SUMS.txt
+          python scripts/verify_package.py windows-msix $msix
+          if ($LASTEXITCODE -ne 0) { throw "MSIX package verification failed" }
+          $hash = (Get-FileHash $msix -Algorithm SHA256).Hash.ToLower()
+          "$hash  MewPaw-$ver-Windows-x64.msix" | Set-Content dist/SHA256SUMS.txt
+          python scripts/verify_package.py sha256sums dist/SHA256SUMS.txt
+          if ($LASTEXITCODE -ne 0) { throw "MSIX checksum verification failed" }
           Get-ChildItem dist | ForEach-Object { Write-Host "$($_.Name) $($_.Length)" }
+
+      - name: Defender scan MSIX + payload
+        shell: pwsh
+        run: |
+          $ver = (Get-Content packaging/VERSION -Raw).Trim()
+          $mp = Get-ChildItem "$env:ProgramData\Microsoft\Windows Defender\Platform" -Recurse -Filter MpCmdRun.exe -ErrorAction SilentlyContinue |
+            Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $mp) {
+            $legacy = "${env:ProgramFiles}\Windows Defender\MpCmdRun.exe"
+            if (Test-Path $legacy) { $mp = Get-Item $legacy }
+          }
+          if (-not $mp) { throw "MpCmdRun.exe not found" }
+          foreach ($target in @("dist/MewPaw-$ver-Windows-x64.msix", "stage/mewpaw.exe")) {
+            & $mp.FullName -Scan -ScanType 3 -File $target
+            if ($LASTEXITCODE -ne 0) { throw "Defender detection or scan failure on $target (exit $LASTEXITCODE)" }
+          }
 
       # Packaged smoke: sign a throwaway copy with a self-signed cert
       # whose subject matches the manifest Publisher (the only way
@@ -93,7 +120,8 @@ jobs:
           Export-PfxCertificate -Cert $cert -FilePath test-cert.pfx -Password $pw | Out-Null
           Import-PfxCertificate -FilePath test-cert.pfx `
             -CertStoreLocation "Cert:\LocalMachine\TrustedPeople" -Password $pw | Out-Null
-          Copy-Item dist/MewPaw-0.2.2-Windows-x64.msix test.msix
+          $ver = (Get-Content packaging/VERSION -Raw).Trim()
+          Copy-Item "dist/MewPaw-$ver-Windows-x64.msix" test.msix
           $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Recurse -Filter signtool.exe |
             Where-Object FullName -Match 'x64' | Sort-Object FullName -Descending | Select-Object -First 1
           & $signtool.FullName sign /fd SHA256 /a /f test-cert.pfx /p ci-test-only test.msix

@@ -160,5 +160,16 @@ check("backupPwCsv" in ui_html and "backupPlain" in ui_js,
       "passwords.csv explicit opt-in checkbox wired")
 check("bool pw = g_vault.unlocked" not in main,
       "unlocked alone never implies passwords.csv")
+# Packaging / self-heal gates: identity stamp, Defender scan, all-OS verify.
+win_wf = read(".github/workflows/windows-build.yml")
+check("stamp-version.ps1" in win_wf, "Windows build stamps mewpaw.exe VersionInfo")
+check("verify-windows.ps1" in win_wf, "Windows build runs package verification")
+check("windows-latest" in win_wf, "Windows packages re-verified on windows-latest")
+check((ROOT / ".github/workflows/self-heal-packages.yml").exists(),
+      "self-heal packaging workflow present")
+check((ROOT / "scripts/verify_package.py").exists() and
+      (ROOT / "scripts/repair_packaging.py").exists() and
+      (ROOT / "packaging/VERSION").exists(),
+      "packaging version source of truth + verify/repair scripts")
 print(f"\nci_gate: {len(fails)} failures")
 sys.exit(1 if fails else 0)

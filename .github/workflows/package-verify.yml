@@ -1,0 +1,31 @@
+name: Package verification
+permissions:
+  contents: read
+
+# Cross-platform source/identity gates. Full Windows install + Defender
+# scans run in windows-build.yml / windows-msix.yml on Windows runners.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  source-gates:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Packaging identity, version sync, workflow wiring
+        run: python3 src/desktop/tests/packaging_gate_test.py
+      - name: actionlint workflows
+        run: |
+          curl -fsSL -o /tmp/actionlint.tgz \
+            https://github.com/rhysd/actionlint/releases/download/v1.7.7/actionlint_1.7.7_linux_amd64.tar.gz
+          tar -xzf /tmp/actionlint.tgz -C /tmp actionlint
+          /tmp/actionlint -color

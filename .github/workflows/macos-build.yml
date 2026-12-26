@@ -17,12 +17,14 @@ on:
       - "src/desktop/**"
       - "src/core/downloader/**"
       - "src/core/security/**"
+      - "packaging/**"
       - ".github/workflows/macos-build.yml"
   pull_request:
     paths:
       - "src/desktop/**"
       - "src/core/downloader/**"
       - "src/core/security/**"
+      - "packaging/**"
       - ".github/workflows/macos-build.yml"
 
 env:
@@ -254,6 +256,23 @@ jobs:
       - name: Package DMG
         run: |
           sh packaging/macos/make-dmg.sh stage "${{ matrix.arch }}" dist
+
+      - name: Verify macOS DMG
+        run: |
+          VERSION="$(tr -d '[:space:]' < packaging/VERSION)"
+          DMG="dist/MewPaw-${VERSION}-macOS-${{ matrix.arch }}.dmg"
+          python3 scripts/verify_package.py repo
+          python3 scripts/verify_package.py macos-dmg "$DMG"
+          hdiutil verify "$DMG"
+          MOUNT="$(mktemp -d)"
+          hdiutil attach "$DMG" -mountpoint "$MOUNT" -nobrowse
+          test -x "$MOUNT/MewPaw.app/Contents/MacOS/mewpaw"
+          "$MOUNT/MewPaw.app/Contents/MacOS/mewpaw" --startup-check
+          codesign --verify --deep "$MOUNT/MewPaw.app" || \
+            echo "::warning::ad-hoc codesign verify failed (labelled unsigned/not notarised)"
+          hdiutil detach "$MOUNT"
+          (cd dist && shasum -a 256 "MewPaw-${VERSION}-macOS-${{ matrix.arch }}.dmg" > SHA256SUMS.txt)
+          python3 scripts/verify_package.py sha256sums dist/SHA256SUMS.txt
 
       - uses: actions/upload-artifact@v4
         with:

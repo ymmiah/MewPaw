@@ -12,6 +12,10 @@ on:
       - "src/desktop/**"
       - "src/core/downloader/**"
       - "src/core/security/**"
+      - "packaging/**"
+      - "scripts/verify_package.py"
+      - "scripts/pe_inspect.py"
+      - "scripts/repair_packaging.py"
       - ".github/workflows/windows-build.yml"
   pull_request:
     paths:
@@ -19,6 +23,10 @@ on:
       - "src/desktop/**"
       - "src/core/downloader/**"
       - "src/core/security/**"
+      - "packaging/**"
+      - "scripts/verify_package.py"
+      - "scripts/pe_inspect.py"
+      - "scripts/repair_packaging.py"
       - ".github/workflows/windows-build.yml"
 
 env:
@@ -40,6 +48,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
 
       # Cache the EXTRACTED CEF tree, not the .tar.bz2. Extraction is the
       # slow step on Windows (run 50004404729: download 2s, tar extract
@@ -208,6 +219,19 @@ jobs:
             Measure-Object Length -Sum).Sum
           Write-Host "Staged $stageBytes bytes in stage/"
 
+      # The CEF bootstrap is renamed to mewpaw.exe but still carries
+      # ProductName "CEF Bootstrap Application" / OriginalFilename
+      # bootstrap.exe. Stamp MewPaw identity before smoke/sign/pack.
+      - name: Stamp mewpaw.exe VersionInfo
+        shell: pwsh
+        run: |
+          $ver = (Get-Content packaging/VERSION -Raw).Trim()
+          powershell -NoProfile -ExecutionPolicy Bypass -File packaging/windows/stamp-version.ps1 `
+            -Path stage/mewpaw.exe -Version $ver
+          if ($LASTEXITCODE -ne 0) { throw "stamp-version failed" }
+          python scripts/verify_package.py windows-stage stage
+          if ($LASTEXITCODE -ne 0) { throw "staged payload identity failed" }
+
       # Startup smoke: bootstrap must load mewpaw.dll and reach
       # client code (regression gate for the v0.2.0 blink-exit).
       - name: Startup smoke (bootstrap loads client DLL)
@@ -235,7 +259,11 @@ jobs:
           $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Recurse -Filter signtool.exe |
             Where-Object FullName -Match 'x64' | Select-Object -First 1
           if (-not $signtool) { throw "signtool.exe not found" }
-          foreach ($exe in Get-ChildItem stage -Include *.exe,*.dll -File) {
+          # -Include without a wildcard path matches nothing; recurse instead.
+          $bins = Get-ChildItem stage -Recurse -File |
+            Where-Object { $_.Extension -in ".exe", ".dll" }
+          if (-not $bins) { throw "no stage executables to sign" }
+          foreach ($exe in $bins) {
             & $signtool.FullName sign /f $certPath /p $env:CERT_PW `
               /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 $exe.FullName
             if ($LASTEXITCODE -ne 0) { throw "signing failed for $($exe.Name)" }
@@ -251,7 +279,8 @@ jobs:
         shell: pwsh
         timeout-minutes: 15
         run: |
-          choco install nsis -y --no-progress
+          $ver = (Get-Content packaging/VERSION -Raw).Trim()
+          choco install nsis --version=3.10.0 -y --no-progress
           if ($LASTEXITCODE -ne 0) { throw "NSIS install failed" }
           New-Item -ItemType Directory -Force packaging/windows/stage | Out-Null
           Copy-Item stage/* packaging/windows/stage/ -Recurse
@@ -262,10 +291,42 @@ jobs:
           & $makensis packaging/windows/mewpaw.nsi
           if ($LASTEXITCODE -ne 0) { throw "makensis failed" }
           New-Item -ItemType Directory -Force dist | Out-Null
-          Move-Item packaging/windows/MewPaw-Setup-0.2.2-Windows-x64.exe dist/
-          & "$env:ProgramFiles\7-Zip\7z.exe" a -tzip dist/MewPaw-0.2.2-Windows-x64-portable.zip ./stage/* -bso0
+          Move-Item "packaging/windows/MewPaw-Setup-$ver-Windows-x64.exe" dist/
+          & "$env:ProgramFiles\7-Zip\7z.exe" a -tzip "dist/MewPaw-$ver-Windows-x64-portable.zip" ./stage/* -bso0
           if ($LASTEXITCODE -ne 0) { throw "portable zip failed" }
           Get-ChildItem dist | ForEach-Object { Write-Host "$($_.Name) $($_.Length)" }
+
+      - name: Code sign installer (only when signing secrets are configured)
+        shell: pwsh
+        env:
+          CERT_B64: ${{ secrets.WINDOWS_SIGNING_CERT_BASE64 }}
+          CERT_PW: ${{ secrets.WINDOWS_SIGNING_CERT_PASSWORD }}
+        run: |
+          if (-not $env:CERT_B64) {
+            Write-Warning "UNSIGNED installer: WINDOWS_SIGNING_CERT_BASE64 secret not set (see docs/SIGNING.md)"
+            exit 0
+          }
+          $ver = (Get-Content packaging/VERSION -Raw).Trim()
+          $setup = "dist/MewPaw-Setup-$ver-Windows-x64.exe"
+          $certPath = "$env:RUNNER_TEMP\signing.pfx"
+          [IO.File]::WriteAllBytes($certPath, [Convert]::FromBase64String($env:CERT_B64))
+          $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Recurse -Filter signtool.exe |
+            Where-Object FullName -Match 'x64' | Select-Object -First 1
+          if (-not $signtool) { throw "signtool.exe not found" }
+          & $signtool.FullName sign /f $certPath /p $env:CERT_PW `
+            /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 $setup
+          if ($LASTEXITCODE -ne 0) { throw "installer signing failed" }
+          & $signtool.FullName verify /pa $setup
+          if ($LASTEXITCODE -ne 0) { throw "installer signature verify failed" }
+          Remove-Item $certPath
+          Write-Host "Installer signed + verified"
+
+      - name: Verify Windows packages (PE, identity, Defender, install)
+        shell: pwsh
+        timeout-minutes: 15
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File packaging/windows/verify-windows.ps1 -Dist dist -Stage stage
+          if ($LASTEXITCODE -ne 0) { throw "Windows package verification failed" }
 
       - uses: actions/upload-artifact@v4
         with:
@@ -278,3 +339,30 @@ jobs:
           name: mewpaw-desktop-windows-x64
           path: stage
           if-no-files-found: error
+
+  verify-windows-latest:
+    name: Verify packages on windows-latest
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v4
+        with:
+          name: mewpaw-installers-windows-x64
+          path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: mewpaw-desktop-windows-x64
+          path: stage
+      - name: Re-verify installer, portable zip, Defender, silent install
+        shell: pwsh
+        timeout-minutes: 15
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File packaging/windows/verify-windows.ps1 -Dist dist -Stage stage
+          if ($LASTEXITCODE -ne 0) { throw "windows-latest package verification failed" }

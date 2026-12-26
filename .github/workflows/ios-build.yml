@@ -48,6 +48,9 @@ jobs:
           APP=$(find ~/Library/Developer/Xcode/DerivedData -name 'MewPaw.app' -path '*iphonesimulator*' | head -1)
           test -n "$APP"
           ditto -c -k --keepParent "$APP" MewPaw-ios-simulator-unsigned.zip
+          python3 scripts/verify_package.py repo
+          python3 scripts/verify_package.py ios-zip MewPaw-ios-simulator-unsigned.zip
+          shasum -a 256 MewPaw-ios-simulator-unsigned.zip
       - uses: actions/upload-artifact@v4
         with:
           name: mewpaw-ios-simulator-unsigned

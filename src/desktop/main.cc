@@ -242,7 +242,7 @@ static mewpaw::sec::TabPromptStore<ProtocolPrompt> g_protocol_prompts;
 static std::set<std::string> g_protocol_allow_once;
 static double g_zoom = 1.0;
 static std::string g_selftest_tool;
-static const char* kVersion = "0.2.1";
+static const char* kVersion = "0.2.2";
 static mewpaw::Vault g_vault;
 static std::string g_vault_msg, g_generated, g_passkey_status;
 static std::string g_update_url, g_skipped_version;
@@ -8757,7 +8757,7 @@ static int MewPawMain(int argc, char* argv[], void* sandbox_info_ext) {
     else if (a.rfind("--agent-endpoint=", 0) == 0) g_agent_endpoint = a.substr(17);
     else if (a.rfind("--agent-task=", 0) == 0) g_agent_cli_task = a.substr(13);
     else if (a == "--update-demo") {
-      g_pending_update.version = "0.2.1";
+      g_pending_update.version = "0.2.2";
       g_pending_update.notes = "Demo popup layout. Real updates are signature + hash verified before this shows.";
       g_update_available = true;
     }

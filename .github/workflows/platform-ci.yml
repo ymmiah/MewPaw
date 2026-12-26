@@ -80,6 +80,8 @@ jobs:
           "./$exe"
       - name: PAW-06 CI gates (telemetry/perf/update/ghost)
         run: python src/desktop/tests/ci_gate_test.py
+      - name: Packaging identity and workflow gates
+        run: python src/desktop/tests/packaging_gate_test.py
       - name: Download core HTTP tests (PAW-03)
         run: python src/core/downloader/tests/dl_core_http_test.py
       - name: Download core unit tests

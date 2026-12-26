@@ -34,6 +34,9 @@ jobs:
           "$AAPT" dump badging "$APK" | tee /tmp/badging.txt
           grep -q "versionName='0.2.2'" /tmp/badging.txt
           grep -q "launchable-activity" /tmp/badging.txt
+          python3 scripts/verify_package.py repo
+          python3 scripts/verify_package.py android-apk "$APK"
+          sha256sum "$APK"
       - uses: actions/upload-artifact@v4
         with:
           name: mewpaw-android-debug-apk

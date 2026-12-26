@@ -36,6 +36,12 @@ Age ratings for MewPaw are live on the Microsoft Store.
 - CI de-duplicated so pull-request checks run once, not twice.
 - Every platform is the same version: 0.2.2. Microsoft Store package
   version: 1.2.2.0, PublisherDisplayName `ymmiah`.
+- Windows packaging: `mewpaw.exe` is stamped with MewPaw VersionInfo
+  (the CEF bootstrap was still labelled `bootstrap.exe`). NSIS uses
+  zlib instead of SOLID lzma. CI verifies PE identity, silent
+  install, `--startup-check`, and a Defender `MpCmdRun` scan before
+  artifacts upload. Direct `.exe` builds remain unsigned until
+  signing secrets exist; Store MSIX stays the Microsoft-signed path.
 
 ## Downloads (when published)
 

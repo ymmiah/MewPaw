@@ -16,7 +16,12 @@ OutFile "MewPaw-Setup-${VERSION}-Windows-x64.exe"
 InstallDir "$LOCALAPPDATA\Programs\MewPaw"
 InstallDirRegKey HKCU "Software\Mewlith\MewPaw" "InstallDir"
 RequestExecutionLevel user
-SetCompressor /SOLID lzma
+; zlib (not SOLID lzma): NSIS solid-LZMA stubs are a frequent
+; Windows Defender heuristic trigger. CRC stays on so a truncated
+; download cannot launch as a half-written installer.
+SetCompressor zlib
+CRCCheck on
+ManifestDPIAware true
 BrandingText "MewPaw by Mewlith - Browse safe. Stay private."
 
 !define MUI_ICON "mewpaw.ico"
@@ -44,6 +49,8 @@ VIAddVersionKey "FileDescription" "MewPaw - privacy-first browser by Mewlith"
 VIAddVersionKey "FileVersion" "0.2.2.0"
 VIAddVersionKey "LegalCopyright" "Copyright (c) 2026 Yasin Mohammed Miah"
 VIAddVersionKey "Comments" "https://github.com/ymmiah/MewPaw"
+VIAddVersionKey "InternalName" "MewPawSetup"
+VIAddVersionKey "OriginalFilename" "MewPaw-Setup-${VERSION}-Windows-x64.exe"
 
 Section "MewPaw" SecMain
   SetOutPath "$INSTDIR"

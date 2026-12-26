@@ -1,0 +1,5 @@
+self-hosted-runner:
+  labels:
+    # GitHub-hosted Intel Mac label used by macos-build.yml; newer
+    # than the actionlint 1.7.7 known-label list.
+    - macos-15-intel
