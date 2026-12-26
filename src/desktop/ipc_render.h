@@ -182,7 +182,10 @@ inline bool HandleRendererCommand(CefRefPtr<CefFrame> frame,
 
 inline bool RendererIsShellUrl(const std::string& url) {
   const char* ui = getenv("MEWPAW_UI_PATH");
-  if (ui && *ui) return shell::IsExactShellUrl(url, ui);
+  if (ui && *ui && shell::IsExactShellUrl(url, ui)) return true;
+  const char* settings = getenv("MEWPAW_SETTINGS_PATH");
+  if (settings && *settings && shell::IsExactSettingsUrl(url, settings))
+    return true;
   return false;
 }
 

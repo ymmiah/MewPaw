@@ -72,6 +72,18 @@ jobs:
           if [[ "$RUNNER_OS" == "Windows" ]]; then exe=paw15_test.exe; fi
           "$CXX" -std=c++17 -O1 -o "$exe" src/desktop/tests/paw15_test.cc
           "./$exe"
+      - name: PAW-16 Phase 4A settings and i18n tests
+        shell: bash
+        run: |
+          if command -v c++ >/dev/null 2>&1; then CXX=c++;
+          elif command -v g++ >/dev/null 2>&1; then CXX=g++;
+          else CXX=clang++; fi
+          exe=paw16_test
+          if [[ "$RUNNER_OS" == "Windows" ]]; then exe=paw16_test.exe; fi
+          "$CXX" -std=c++17 -O1 -o "$exe" src/desktop/tests/paw16_test.cc
+          "./$exe"
+      - name: Locale JSON and data-i18n coverage
+        run: python3 src/desktop/tests/i18n_gate_test.py
       - name: PAW-06 CI gates (telemetry/perf/update/ghost)
         run: python3 src/desktop/tests/ci_gate_test.py
       - name: Download core HTTP tests (PAW-03)

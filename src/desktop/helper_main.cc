@@ -29,7 +29,8 @@ class HelperApp : public CefApp, public CefRenderProcessHandler {
   void OnContextCreated(CefRefPtr<CefBrowser> browser,
                         CefRefPtr<CefFrame> frame,
                         CefRefPtr<CefV8Context> context) override {
-    if (mewpaw::ipc::RendererIsShellUrl(frame->GetURL().ToString())) {
+    if (mewpaw::ipc::RendererIsShellUrl(frame->GetURL().ToString()) ||
+        mewpaw::ipc::RendererIsSettingsUrl(frame->GetURL().ToString())) {
       router_->OnContextCreated(browser, frame, context);
       return;
     }
